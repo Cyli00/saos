@@ -148,7 +148,13 @@ def record(zos, name, directory=FIXTURES, *, steps=None):
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         folder = Path(temp)
-        for step in steps or (STEPS if name in ("rod", "singlet") else (.17,)):
+        if steps is None:
+            steps = (.17,)
+            if name in ("rod", "singlet"):
+                steps = STEPS
+            elif name in ("gradium", "tilted", "tilted_gk", "bisymmetric", "bisymmetric_gk", "cartesian20", "cartesian20_gk"):
+                steps = (.04, .17, .4)
+        for step in steps:
             stem = f"{name}-{step:g}"
             native = folder / f"{stem}.zmx"
             zos.build(_prescription(name, step))
@@ -163,7 +169,7 @@ def record(zos, name, directory=FIXTURES, *, steps=None):
             ref = _sample(zos)
             data = {"source": "OpticStudio 24.1 ZOS-API", "case": "sequential", "variant": name,
                     "step": step, "zmx": native.read_text(encoding="utf-16"), "rays": RAYS, **ref}
-            if name in ("gradium", "cartesian20", "cartesian20_gk"):
+            if step == .17 and name in ("gradium", "cartesian20", "cartesian20_gk"):
                 data["index_probes"] = []
                 for thickness, radius in ((.13, .27), (1.23, .91), (2.58, 1.71), (4.62, 2.3)):
                     for i in (1, 2):
@@ -182,7 +188,7 @@ def record(zos, name, directory=FIXTURES, *, steps=None):
                 sample.write_text(json.dumps(_environment(zos, native, folder), separators=(",", ":"),
                                              allow_nan=False) + "\n", encoding="utf-8")
                 sample.replace(probes / sample.name)
-            if name == "gradium":
+            if stem == "gradium-0.17":
                 zos.load(native)
                 probes = directory / "probes"
                 probes.mkdir(exist_ok=True)
