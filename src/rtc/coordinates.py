@@ -102,7 +102,7 @@ def _editable(lens, groups, first, last, absolute):
 
 
 def _install(lens, groups, generated):
-    from .tools import _indices, _remap
+    from .tools import _indices, remap_surface_references
 
     mapping, rows = {}, []
     replacements = {group[0]: new for group, new in zip(groups, generated, strict=True)}
@@ -111,12 +111,13 @@ def _install(lens, groups, generated):
         if row.index not in removed:
             mapping[row.index] = len(rows)
             rows.extend(replacements.get(row.index, (row,)))
-    _remap(lens, mapping)
+    remap_surface_references(lens, mapping)
     lens.surfaces = rows
     _indices(lens)
 
 
-def _label_surfaces(lens):
+def label_surfaces(lens):
+    """为未编号的面分配原生 SLAB 标签，返回最大的标签值。"""
     highest = max((int(s.raw.get("SLAB", "SLAB 0").split()[1]) for s in lens.surfaces), default=0)
     for s in (*lens.surfaces[1:], lens.surfaces[0]):
         if "SLAB" not in s.raw:
@@ -127,7 +128,7 @@ def _label_surfaces(lens):
 
 def local_to_global(lens, first, last, reference):
     """将选区断点改为返回参考面、三轴位移及倾斜三个断点。面号从物面 0 起。"""
-    from .tools import _new_surface
+    from .tools import new_surface
 
     result, groups = _groups(lens, first, last)
     if not 0 <= reference <= first:
@@ -139,7 +140,7 @@ def local_to_global(lens, first, last, reference):
     _editable(result, groups, first, last, True)
     arrivals, vertices = _frames(result)
     anchor = arrivals[reference] if result.surfaces[reference].type == "COORDBRK" else vertices[reference]
-    highest = _label_surfaces(result)
+    highest = label_surfaces(result)
     generated = []
     for group in groups:
         head = result.surfaces[group[0]]
@@ -148,8 +149,8 @@ def local_to_global(lens, first, last, reference):
         head.comment = f"Return to {reference}"
         _set_break(head, returning, True)
         head.raw["SCBD"] = f"SCBD 3 3 {reference}"
-        tilt = _new_surface(result, "COORDBRK", "Tilt")
-        shift = _new_surface(result, "COORDBRK", "Decenter")
+        tilt = new_surface(result, "COORDBRK", "Tilt")
+        shift = new_surface(result, "COORDBRK", "Decenter")
         for s in (tilt, shift):
             highest += 1
             s.raw["SLAB"] = f"SLAB {highest}"
@@ -190,7 +191,7 @@ def global_to_local(lens, first, last, order="Forward"):
 
 def _tilt_about_pivot(lens, first, last, pose, pivot, global_coordinates):
     from . import solves
-    from .tools import _copy, _indices, _new_surface, _remap, _transfer_gap, tilt_decenter_elements, update_editor
+    from .tools import _copy, _indices, new_surface, remap_surface_references, transfer_gap, tilt_decenter_elements, update_editor
 
     result = _copy(lens)
     offset = np.asarray(pivot, dtype=float)
@@ -202,14 +203,14 @@ def _tilt_about_pivot(lens, first, last, pose, pivot, global_coordinates):
         offset = local[:3, :3] @ offset + local[:3, 3]
     if not np.any(offset):
         return tilt_decenter_elements(lens, first, last, *pose.values())
-    highest = _label_surfaces(result)
-    _remap(result, {i: i + 3 * (i >= first) + 3 * (i > last) for i in range(len(result.surfaces))})
-    pivot_return = _new_surface(result, "COORDBRK", "Pivot Point:return")
-    tilt = _new_surface(result, "COORDBRK", "Element Tilt")
-    start = _new_surface(result, "COORDBRK", "Pivot Point")
-    propagate = _new_surface(result, comment="Dummy: Propagate to next surface")
-    move = _new_surface(result, comment="Dummy: Move to end of group")
-    end = _new_surface(result, "COORDBRK", "Element Tilt:return")
+    highest = label_surfaces(result)
+    remap_surface_references(result, {i: i + 3 * (i >= first) + 3 * (i > last) for i in range(len(result.surfaces))})
+    pivot_return = new_surface(result, "COORDBRK", "Pivot Point:return")
+    tilt = new_surface(result, "COORDBRK", "Element Tilt")
+    start = new_surface(result, "COORDBRK", "Pivot Point")
+    propagate = new_surface(result, comment="Dummy: Propagate to next surface")
+    move = new_surface(result, comment="Dummy: Move to end of group")
+    end = new_surface(result, "COORDBRK", "Element Tilt:return")
     for n, surface in enumerate((pivot_return, tilt, start, propagate, move, end), highest + 1):
         surface.raw["SLAB"] = f"SLAB {n}"
         for key in ("FIMP", "HIDE", "MIRR", "POPS"):
@@ -228,7 +229,7 @@ def _tilt_about_pivot(lens, first, last, pose, pivot, global_coordinates):
     pivot_return.params = dict(enumerate((*pivot_pose.reverse().values(), 1.), 1))
     pivot_return.solves = {f"par{k}": solves.Solve("SurfacePickup", reference=first, scale=-1.) for k in (1, 2)}
     rear = result.surfaces[last]
-    _transfer_gap(rear, propagate)
+    transfer_gap(rear, propagate)
     rear.thickness = -sum(s.thickness for s in result.surfaces[first:last])
     rear.solves["thickness"] = solves.Solve("Position", reference=first + 3)
     for dummy in (move, propagate):

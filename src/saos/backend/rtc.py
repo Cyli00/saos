@@ -164,6 +164,7 @@ class _Source:
 
     def __init__(self, backend: "RtcBackend"):
         self.backend = backend
+        self.pop_settings = backend.pop_settings
 
     def lens_view(self):
         return self.backend._lens_view()
@@ -193,18 +194,20 @@ class _Source:
 class RtcBackend(Backend):
     """一份镜头在 rtc 里的内存模型。model 是同一镜头的 ZosBackend.describe_model(None)；给出时逐项核对。
     freeze_solves=False 时镜头带有 rtc 不重算的求解就拒绝改参数，True 时这些求解保持存盘时的值。
+    pop_settings 可给出 rtc.pop.PopSettings 以指定 POPD、POPI 和 FICP 的源场、采样与接收模。
     An in-memory rtc model of one lens. model is ZosBackend.describe_model(None) of the same lens and is compared
     item by item. With freeze_solves False, parameter changes are refused while the lens holds solves rtc does not
     recompute; with True those solved values stay as saved."""
 
     def __init__(self, path: Path | None, model: dict[str, Any] | None = None, *, glass_dir: Path | None = None,
-                 freeze_solves: bool = False, standalone: bool = False):
+                 freeze_solves: bool = False, standalone: bool = False, pop_settings=None):
         from rtc import zmx
         from rtc.material import GlassCatalog, MaterialInvalid, MaterialUnsupported
 
         # standalone：SAOS_BACKEND=rtc 的实例自己持有镜头（处方搭建、读写 .zmx），没有 OpticStudio 可对照；
         # 按手册定义实现、未对账的路径照算，用到的列进 unverified()
         self.standalone = bool(standalone)
+        self.pop_settings = pop_settings
         # standalone 镜头改过、还没存盘
         self._dirty = False
         # 本次脚本用到的操作数，provenance() 取走后清空
@@ -252,7 +255,16 @@ class RtcBackend(Backend):
             raise _unsupported(f"rtc cannot read the lens data of {self.path}: {exc}") from exc
         self._adopt(lens)
 
-    def _adopt(self, lens) -> None:
+    @classmethod
+    def from_lens(cls, lens, *, recompute=True):
+        """从内存处方建立独立编辑器。已求解的处方可用 recompute=False 保留光学状态。"""
+        import copy
+
+        backend = cls(None, standalone=True)
+        backend._adopt(copy.deepcopy(lens), recompute=recompute)
+        return backend
+
+    def _adopt(self, lens, *, recompute=True) -> None:
         """核对并接手一份 rtc 镜头：适用范围、与 OpticStudio 描述的逐项比较（有 model 时）、逐波长建系统；
         standalone 时再重算求解与自动半口径。失败时不留下半接手的镜头。
         Check and take over an rtc lens: scope, item-by-item comparison with OpticStudio's description (with a model),
@@ -273,7 +285,7 @@ class RtcBackend(Backend):
             self._check_lens()
             for s in lens.surfaces:
                 self.held.update({f"{s.index}.{col}": solve.kind for col, solve in s.solves.items()})
-            if self.standalone:
+            if self.standalone and recompute:
                 self._recompute(from_file=bool(lens.path))
         except BaseException:
             self.lens, self.config, self.held, self.unverified_paths, self.confirmed, self.handover = previous
@@ -1749,7 +1761,7 @@ class RtcBackend(Backend):
         return self._need_lens()
 
     def variables(self) -> list[str]:
-        """当前的变量（get_param 的键），按面序：曲率、厚度、圆锥、Par 列、模型玻璃的 nd 与 vd。换料变量不在其中。
+        """当前的变量（get_param 的键），按面序：曲率、厚度、圆锥、Par 列、格点、模型玻璃的 nd 与 vd。换料变量不在其中。
         The current variables as get_param keys, in surface order; substituted materials are not among them."""
         lens = self._designing("variables")
         out = []
@@ -1764,6 +1776,7 @@ class RtcBackend(Backend):
             if s.semi_variable:
                 out.append(f"{i}.semi_diameter")
             out += [f"{i}.par{n}" for n in sorted(s.variable_params)]
+            out += [f"{i}.grid{n}" for n in sorted(s.variable_grid)]
             if self.material_vars.get(i, {}).get("mode") == "model":
                 out += [f"{i}.nd", f"{i}.vd"]
         per_config = [lens.operand_cells(c) for c in range(1, self.configuration_count() + 1)]
@@ -1772,11 +1785,12 @@ class RtcBackend(Backend):
         return out
 
     def vary(self, surface: int, param: str, on: bool, mode: str | None = None, catalog: str | None = None) -> str:
-        from saos.lensdata import PAR_RE
+        from saos.lensdata import GRID_RE, PAR_RE
 
         lens = self._designing("saos opt vary")
-        if param not in ("radius", "curvature", "thickness", "conic", "material", "semi_diameter") and not PAR_RE.match(param):
-            raise SaosError(ErrorCode.BAD_ARGS, "可调参数为 radius、thickness、conic、par<N>、material 或浮动孔径光阑的 semi_diameter")
+        grid = GRID_RE.fullmatch(param)
+        if param not in ("radius", "curvature", "thickness", "conic", "material", "semi_diameter") and not (PAR_RE.match(param) or grid):
+            raise SaosError(ErrorCode.BAD_ARGS, "可调参数为 radius、thickness、conic、par<N>、grid<N>、material 或浮动孔径光阑的 semi_diameter")
         image = len(lens.surfaces) - 1
         if not (0 < surface < image or (surface == 0 and param == "thickness")):
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {param} cannot be a variable")
@@ -1802,6 +1816,15 @@ class RtcBackend(Backend):
             if on and (lens.aperture_type != "FLOA" or not s.is_stop or s.semi_diameter <= 0):
                 raise SaosError(ErrorCode.BAD_ARGS, "semi_diameter 变量仅用于 Float By Stop Size 的光阑，数值必须大于零")
             s.semi_variable, s.semi_fixed = bool(on), True
+        elif grid:
+            n = int(grid[1])
+            row = self._grid_node(s, n)
+            if on and row[4]:
+                raise SaosError(ErrorCode.BAD_ARGS, f"grid node {n} is marked invalid")
+            if on:
+                s.variable_grid.add(n)
+            else:
+                s.variable_grid.discard(n)
         elif name == "radius":
             s.solve_radius = 1 if on else 0
         elif param == "thickness":
@@ -1881,7 +1904,7 @@ class RtcBackend(Backend):
                 raise _unsupported(f"surface {index}: thermal rows for {kind} have not been reconciled")
             from rtc import geometry
 
-            candidate = replace(s, type=kind, grid=None, grid_records=[], params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})),
+            candidate = replace(s, type=kind, grid=None, grid_records=[], variable_grid=set(), params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})),
                                 extra={}, variable_params=set(), raw={k: v for k, v in s.raw.items() if k not in ("FIMP", "XDAT")})
             if kind == "ZONEPLAT":
                 candidate.params[3] = lens.wavelengths[lens.primary_wave-1][0]
@@ -2131,18 +2154,20 @@ class RtcBackend(Backend):
                  "contribution": result.contributions[k], **({"error": result.failed[k]} if k in result.failed else {})}
                 for k, r in enumerate(self.merit) if r.type != "BLNK"]
 
-    def merit_jacobian(self) -> dict[str, Any]:
-        """当前镜头处评价函数对各变量的雅可比，局部优化每一步用的就是它（前向差分，步长见 steps）。
+    def merit_jacobian(self, *, method: str = "hybrid") -> dict[str, Any]:
+        """当前镜头处评价函数对各变量的雅可比，局部优化每一步用的就是它（切向与逐行差分回退，可用 difference 强制前向差分）。
         residuals[i] = √权重·(值 − 目标)，对应 rows[i] 行；jacobian[i][j] = ∂residuals[i]/∂variables[j]。边界类行不进残差，
         在 constraints 里：values ≥ 0 为满足，jacobian 同样按变量排列。镜头算完后回到原值。
-        The Jacobian of the merit function at the current lens, the one each local-optimisation step uses (forward
-        differences with the steps given). residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
+        The Jacobian of the merit function at the current lens, the one each local-optimisation step uses. method="difference" requests forward differences.
+        differenced_rows lists the one-based fallback rows. residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
         jacobian[i][j] = d residuals[i] / d variables[j]. Boundary rows are constraints (values >= 0 when met) with their
         own Jacobian. variable_effects gives the change of every raw row value and the merit per unit variable.
         Singular values use the unscaled residual Jacobian; condition_number is null for a deficient column rank.
         The lens is back at its values afterwards."""
         from saos.backend import rtc_optim
 
+        if method not in ("hybrid", "difference"):
+            raise SaosError(ErrorCode.BAD_ARGS, "Jacobian method must be hybrid or difference")
         problem = self._problem()
         dirty = self._dirty
         base = problem.measure(problem.values())
@@ -2151,11 +2176,11 @@ class RtcBackend(Backend):
                             "misses or is totally internally reflected)", {"rows_failed": rtc_optim._failed_rows(problem)})
         effects = {}
         try:
-            jacobian, constraints = problem.jacobian(base, effects=effects)
+            jacobian, constraints = problem.jacobian(base, effects=effects, method=method)
         finally:
             self._dirty = dirty
         return {"variables": list(problem.keys), "steps": [float(v) for v in problem.steps], "rows": problem.targets(),
-                "variable_effects": effects, **rtc_optim.spectrum(jacobian),
+                "differenced_rows": problem.differenced_rows, "variable_effects": effects, **rtc_optim.spectrum(jacobian),
                 "residuals": [float(v) for v in base.r], "jacobian": jacobian.tolist(), "merit": float(base.merit),
                 "constraints": {"labels": list(base.labels), "values": [float(v) for v in base.g], "jacobian": constraints.tolist()},
                 "evaluations": problem.evaluations, "backend": "rtc"}
@@ -2173,9 +2198,9 @@ class RtcBackend(Backend):
 
     def optimize(self, cycles: str, cores: int | None = None, *, max_seconds: float | None = None,
                  on_progress=None, should_cancel=None, algorithm: str | None = None) -> dict[str, Any]:
-        """带精确约束的阻尼最小二乘（rtc_optim.local）；cycles 换成迭代次数（auto 到收敛，至多 CYCLES["auto"] 次）。
+        """默认用带精确约束的阻尼最小二乘，od 沿正交方向采样；cycles 换成迭代次数（auto 到收敛，至多 CYCLES["auto"] 次）。
         结果字段同 ZosBackend.optimize，另有约束数、违背量和是否收敛。cores 不用（单线程）。
-        Damped least squares with exact constraints; cycles become iterations. Result fields as ZosBackend.optimize plus
+        Damped least squares with exact constraints or derivative-free orthogonal sampling (od). Cycles count iterations. Result fields as ZosBackend.optimize plus
         constraint counts, violation and convergence. constraint_diagnostics gives tight bounds and endpoint multipliers
         for half the squared weighted residual norm, plus the norm of its stationarity residual. cores is unused (single thread)."""
         import time
@@ -2185,23 +2210,24 @@ class RtcBackend(Backend):
         self._designing("local optimisation")
         if cycles not in CYCLES:
             raise SaosError(ErrorCode.BAD_ARGS, f"cycles must be one of {list(CYCLES)}")
-        if algorithm not in (None, "auto", "dls"):
-            raise _unsupported(f"rtc optimises with damped least squares only (dls), got {algorithm!r}")
+        if algorithm not in (None, "auto", "dls", "od"):
+            raise SaosError(ErrorCode.BAD_ARGS, f"algorithm must be auto, dls or od, got {algorithm!r}")
         problem = self._problem()
         deadline = time.monotonic() + float(max_seconds) if max_seconds is not None else None
-        run = rtc_optim.local(problem, iterations=CYCLES[cycles], deadline=deadline, should_cancel=should_cancel, on_progress=on_progress, diagnostics=True)
+        solver = rtc_optim.orthogonal_sampling if algorithm == "od" else rtc_optim.local
+        run = solver(problem, iterations=CYCLES[cycles], deadline=deadline, should_cancel=should_cancel, on_progress=on_progress, diagnostics=True)
         return {**rtc_optim.summary(run, problem), "backend": "rtc"}
 
     def optimize_search(self, kind: str, cores: int | None = None, *, max_seconds: float,
                         on_progress=None, should_cancel=None, rel: float | None = None) -> dict[str, Any]:
-        """Hammer 或全局搜索（rtc_optim.search），到 max_seconds 或取消为止；结束后镜头是找到的最好解。找到的系统写在镜头文件旁
-        （全局搜索 GLOPT_NNNN.zmx 按评价函数从小到大，Hammer 为 <镜头>_0000_HAMMER.zmx），由后台进程归档，同 OpticStudio。
-        Hammer or global search until max_seconds or a cancel; the lens ends on the best solution. The systems found are
+        """Hammer、多启动或逃逸函数搜索（rtc_optim.search），到 max_seconds 或取消为止；结束后镜头是找到的最好解。找到的系统写在镜头文件旁
+        （多启动和逃逸搜索 GLOPT_NNNN.zmx 按评价函数从小到大，Hammer 为 <镜头>_0000_HAMMER.zmx），由后台进程归档，同 OpticStudio。
+        Hammer, multi-start or escape-function search until max_seconds or a cancel; the lens ends on the best solution. The systems found are
         written next to the lens file for the daemon to archive, as OpticStudio does."""
         from saos.backend import rtc_optim
         from saos.budget import outcome
 
-        lens = self._designing("Hammer and global search")
+        lens = self._designing("optimisation search")
         problem = self._problem()
         before = [self._material_text(s) for s in lens.surfaces]
         result = rtc_optim.search(problem, kind, max_seconds=max_seconds, substitutes=self._substitutes(),
@@ -2219,7 +2245,7 @@ class RtcBackend(Backend):
                "substitutes": {str(s): len(names) for s, names in self._substitutes().items()}, "backend": "rtc"}
         if not found:
             out["note"] = "no solution met every constraint; the lens is back at its start"
-        if kind == "global":
+        if kind in ("global", "escape"):
             out["best_merits"] = [c.merit for c in result["kept"]]
         out["materials_changed"] = [{"surface": i, "before": a, "after": b, "status": self.glass_status(b, list(lens.catalogs))}
                                     for i, (a, b) in enumerate(zip(before, (self._material_text(s) for s in lens.surfaces)))
@@ -2232,13 +2258,13 @@ class RtcBackend(Backend):
             return
         best = result["best"]
         folder, stem = self.path.parent, self.path.stem
-        chosen = result["kept"] if kind == "global" else ([best] if math.isfinite(best.merit) else [])
+        chosen = result["kept"] if kind in ("global", "escape") else ([best] if math.isfinite(best.merit) else [])
         try:
             for k, candidate in enumerate(chosen):
                 for s, name in candidate.glasses.items():
                     self.set_param(f"{s}.material", name)
                 problem.apply(candidate.x)
-                self._write(folder / (f"GLOPT_{k:04d}.zmx" if kind == "global" else f"{stem}_{k:04d}_HAMMER.zmx"))
+                self._write(folder / (f"GLOPT_{k:04d}.zmx" if kind in ("global", "escape") else f"{stem}_{k:04d}_HAMMER.zmx"))
         finally:
             for s, name in best.glasses.items():
                 self.set_param(f"{s}.material", name)
@@ -2504,10 +2530,17 @@ class RtcBackend(Backend):
 
         return surface(self, ref)
 
-    def get_param(self, key: str) -> Any:
-        from saos.lensdata import PAR_RE, parse_key
+    @staticmethod
+    def _grid_node(surface, n):
+        grid = surface.grid
+        if grid is None or not 0 <= n < grid.nx * grid.ny:
+            raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface.index} has no grid node {n}")
+        return grid.nodes[n // grid.nx, n % grid.nx]
 
-        kind, ref, param = parse_key(key)
+    def get_param(self, key: str) -> Any:
+        from saos.lensdata import GRID_RE, PAR_RE, parse_key
+
+        kind, ref, param = parse_key(key, grid_nodes=True)
         lens = self.lens
         if kind == "system":
             if ref == "aperture":
@@ -2547,6 +2580,8 @@ class RtcBackend(Backend):
 
             spec = _material_call(as_model, s.material, self._catalog(), lens.catalogs)
             return getattr(spec, param)
+        if grid := GRID_RE.fullmatch(param):
+            return float(self._grid_node(s, int(grid[1]))[0])
         m = PAR_RE.match(param)
         if m:
             return float(s.params.get(int(m.group(1)), 0.0))
@@ -2566,9 +2601,9 @@ class RtcBackend(Backend):
             raise
 
     def _set_param(self, key: str, value: Any) -> None:
-        from saos.lensdata import PAR_RE, parse_key
+        from saos.lensdata import GRID_RE, PAR_RE, parse_key
 
-        kind, ref, param = parse_key(key)
+        kind, ref, param = parse_key(key, grid_nodes=True)
         lens = self.lens
         if kind == "system":
             self._guard(key)
@@ -2658,6 +2693,12 @@ class RtcBackend(Backend):
                 s.semi_fixed = True
                 if s.aperture_code == 10:
                     s.ap_max = number
+        elif grid := GRID_RE.fullmatch(param):
+            row = self._grid_node(s, int(grid[1]))
+            number = parse_numeric(param, value)
+            if not math.isfinite(number):
+                raise SaosError(ErrorCode.BAD_ARGS, "grid node values must be finite")
+            row[0] = number
         elif PAR_RE.match(param):
             n = int(PAR_RE.match(param).group(1))
             number = parse_numeric(param, value)

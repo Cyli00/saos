@@ -10,7 +10,7 @@ from .formulas import FORMULAS, wavelengths
 from .model import model_index
 from .table import Table
 from .thermal import delta_absolute_index
-from .types import Catalog, Environment, MaterialInvalid, MaterialSpec, MaterialUnsupported, Mirror, Model
+from .types import Catalog, CatalogOffset, Environment, MaterialInvalid, MaterialSpec, MaterialUnsupported, Mirror, Model
 
 
 class Medium:
@@ -88,6 +88,23 @@ class CatalogGlass(Medium):
 
 
 @dataclass(frozen=True)
+class OffsetMedium(CatalogGlass):
+    spec: CatalogOffset
+
+    def path(self, environment):
+        return super().path(environment) + ":offset"
+
+    def _index(self, w, env, ref):
+        n = super()._index(w, env, ref)
+        g = self.glass
+        if not self.spec.dispersive or not g.vd:
+            return n + self.spec.nd_offset
+        a = model_index(w, g.nd, g.vd, g.dpgf)
+        b = model_index(w, g.nd + self.spec.nd_offset, g.vd + self.spec.vd_offset, g.dpgf)
+        return n + (b - a)
+
+
+@dataclass(frozen=True)
 class ModelGlass(Medium):
     spec: Model
 
@@ -152,7 +169,7 @@ def resolve(spec: MaterialSpec, catalog=None, catalogs=None) -> Medium:
         raise MaterialUnsupported(f"{spec.name}: 目录参考线计算失败：{glass.reference_error}")
     if glass.negative_index:
         raise MaterialUnsupported(f"{spec.name}: ED 负折射率材料尚未接入追迹符号约定")
-    return CatalogGlass(glass)
+    return OffsetMedium(glass, spec) if isinstance(spec, CatalogOffset) else CatalogGlass(glass)
 
 
 def as_model(spec: MaterialSpec, catalog=None, catalogs=None) -> Model:
@@ -165,5 +182,7 @@ def as_model(spec: MaterialSpec, catalog=None, catalogs=None) -> Model:
         if g.vd == 0.0:
             # LD 不覆盖 F–C 线时加载器把 nd/Vd 记为 1/0（红外材料常见），没有可扰动的可见光常数
             raise MaterialUnsupported(f"{g.name}: LD {g.wavelength_range} 不覆盖 F–C 线，没有可转成模型玻璃的 nd/Vd")
+        if isinstance(spec, CatalogOffset):
+            return Model(g.nd + spec.nd_offset, g.vd + spec.vd_offset, 0.)
         return Model(g.nd, g.vd, 0.0)
     raise MaterialInvalid("空气没有可读取或扰动的 nd/Vd/dPgF")

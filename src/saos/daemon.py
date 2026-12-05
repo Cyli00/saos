@@ -36,7 +36,7 @@ def _t(zh: str, en: str) -> str:
 
 REQUEST_READ_TIMEOUT_S = 30
 # 可能跑很久的操作：开始和结束都写进 progress.json，开始前清掉旧的取消请求
-LONG_OPS = frozenset({"opt.local", "opt.hammer", "opt.global", "script.exec", "round.record", "round.confirm", "demand.check", "scan.run"})
+LONG_OPS = frozenset({"opt.local", "opt.hammer", "opt.global", "opt.escape", "script.exec", "round.record", "round.confirm", "demand.check", "scan.run"})
 # 不改镜头的操作；其余操作（含以后新加的）回复之后都重写 view.json 并测当前镜头的指标
 VIEW_KEEPS = frozenset({"ping", "shutdown", "daemon.use", "lens.import", "lens.info", "lens.surfaces", "lens.describe", "lens.approve",
                         "lens.save", "lens.operand", "lens.analysis", "demand.check", "scan.run",
@@ -46,12 +46,12 @@ VIEW_KEEPS = frozenset({"ping", "shutdown", "daemon.use", "lens.import", "lens.i
 VIEW_DURING_OPT_S = 5.0
 VIEW_SHARE = 0.1
 # 全局搜索与 rtc 的 Hammer 在镜头文件旁写出的系统（文件名模式；OpticStudio 的 Hammer 实测不写文件）
-SEARCH_FILES = {"hammer": "{stem}_*_HAMMER.zmx", "global": "GLOPT_*.zmx"}
+SEARCH_FILES = {"hammer": "{stem}_*_HAMMER.zmx", "global": "GLOPT_*.zmx", "escape": "GLOPT_*.zmx"}
 # 距上次记轮次累计到这么多次优化（或脚本）时，结果里提醒记一轮：执行记录很多而账本几乎空着，停止判断就没有依据
 ROUND_REMINDER = {"opt": 2, "exec": 15}
 # 结果里给出 computed_by 与 trust 的操作（lens analysis --list 除外）；exec、check、round 自己给（判定按项分档）
-STAMPED = frozenset({"lens.operand", "lens.analysis", "metrics.get", "opt.merit", "opt.local", "opt.hammer", "opt.global"})
-RUN_KINDS = {"opt.local": "opt", "opt.hammer": "opt", "opt.global": "opt", "script.exec": "exec", "scan.run": "scan"}
+STAMPED = frozenset({"lens.operand", "lens.analysis", "metrics.get", "opt.merit", "opt.local", "opt.hammer", "opt.global", "opt.escape"})
+RUN_KINDS = {"opt.local": "opt", "opt.hammer": "opt", "opt.global": "opt", "opt.escape": "opt", "script.exec": "exec", "scan.run": "scan"}
 COMPARED_TEXT_KEYS = ("type", "comment", "material", "is_stop", "solves")
 # 交付之前的计算都在 rtc 上（模型页的布局图在 rtc 上由 saos 自己画）；复测要 OpticStudio
 OPTICSTUDIO_ONLY = frozenset({"round.confirm"})
@@ -198,6 +198,7 @@ class Daemon:
             "opt.merit": self.op_merit,
             "opt.local": self.op_optimize,
             "opt.hammer": lambda args: self.op_search({**args, "kind": "hammer"}),
+            "opt.escape": lambda args: self.op_search({**args, "kind": "escape"}),
             "opt.global": lambda args: self.op_search({**args, "kind": "global"}),
             "script.exec": self.op_exec,
             "demand.check": self.op_check,
@@ -1210,9 +1211,9 @@ class Daemon:
         before = self._search_stamps(lens_dir, pattern)
         # GLOPT 的编号跟文件夹里已有的文件无关（实测每次运行前文件夹为空，编号仍是 0000、0001、0002），同名直接覆盖：
         # 镜头取自 lenses/global/NNN/ 时会冲掉上一次的结果，甚至当前镜头本身
-        if kind == "global" and before:
+        if kind in ("escape", "global") and before:
             raise SaosError(ErrorCode.BAD_ARGS, f"{len(before)} GLOPT_*.zmx files already lie next to {job.relative_lens(loaded.path)}; "
-                            "global search would overwrite them. Save the lens elsewhere first (saos lens save --as NAME)")
+                            f"{kind} search would overwrite them. Save the lens elsewhere first (saos lens save --as NAME)")
         rel = _arg(args, "rel", (int, float), default=None)
         if rel is not None and (not math.isfinite(rel) or rel < 0):
             raise SaosError(ErrorCode.BAD_ARGS, f"rel must be a finite non-negative number, got {rel!r}")

@@ -36,6 +36,8 @@ class Variable:
 
     def value(self, system: OpticalSystem) -> float:
         it = system.items[self.item]
+        if self.field in ("nd","vd"):
+            return getattr(it.surface.material, self.field)
         if self.field == "thickness":
             return float(it.thickness)
         if self.field == "semi_diameter":
@@ -74,6 +76,7 @@ def variables_from_lens(system: OpticalSystem) -> list[Variable]:
             out.append(Variable(k, "curvature"))
         if getattr(s, "solve_thickness", 0) == 1:
             out.append(Variable(k, "thickness"))
+        out.extend(Variable(k, "grid", n) for n in sorted(s.variable_grid))
         if s.semi_variable:
             out.append(Variable(k, "semi_diameter"))
         for p in sorted(s.variable_params):
@@ -112,6 +115,11 @@ def system_with_variables(system: OpticalSystem, variables: list[Variable], thet
                 raise ValueError("only explicit surface tilt/decenter parameters 1–5 can vary")
             spec = getattr(s, v.field) or TiltDecenter()
             setattr(s, v.field, replace(spec, **{TILT_FIELDS[v.param - 1]: float(value)}))
+        elif v.field in ("nd", "vd"):
+            from .material.types import Model
+            if not isinstance(s.material, Model):
+                raise ValueError("index and Abbe variables require model glass")
+            s.material = replace(s.material, **{v.field:float(value)})
         elif v.field in ("curvature", "conic", "thickness", "semi_diameter"):
             if v.field == "semi_diameter":
                 if lens.aperture_type != "FLOA" or not s.is_stop or value <= 0:
@@ -189,9 +197,34 @@ class _GradientTangents(geometry.Gradient):
         return tuple(D.Dual(v, derivatives[:, i]) for i, v in enumerate(values))
 
 
+def index_derivatives(system, variables):
+    """面后有符号折射率的导数；反射与坐标断点沿用入射介质。"""
+    from .material.model import dispersion
+
+    result = np.zeros((len(system.items),len(variables)))
+    for j,v in enumerate(variables):
+        if v.field not in ("nd","vd"):
+            continue
+        it = system.items[v.item]
+        spec = it.surface.material
+        if spec.vd <= 0:
+            relative = float(v.field == "nd")/spec.nd
+        else:
+            value = dispersion(system.wavelength, spec.nd + (1e-30j if v.field == "nd" else 0.),
+                              spec.vd + (1e-30j if v.field == "vd" else 0.), spec.dpgf)
+            relative = value.imag/(1e-30*value.real)
+        for k in range(v.item,len(system.items)):
+            after = system.items[k]
+            if k != v.item and not after.reflect and after.type != "COORDBRK":
+                break
+            result[k,j] = after.n_after*relative
+    return result
+
+
 def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickness: np.ndarray):
     """面属性换成 Dual 的 items，只给近轴追迹和理想透镜相位用；原件不动。"""
     p = len(variables)
+    indices = index_derivatives(system, variables)
     tang = {v.key(): D.Dual.param(float(theta[i]), i, p) for i, v in enumerate(variables)}
     items = []
     for k, it in enumerate(system.items):
@@ -209,15 +242,17 @@ def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickne
         if it.type == "GRID_SAG":
             local = [(field, pa, val) for (i, field, pa), val in tang.items() if i == k]
             shape = geometry.GridSag(it.surface, local)
-        n_after = it.n_after
         if isinstance(shape, geometry.Gradient):
             shape = _GradientTangents(surf, it, variables, k)
             from .grin import interface_index
 
             dn = np.array([interface_index(seed, 0j, 0j, 0j).imag*1e24 for seed in shape.seeds])
-            n_after = D.Dual(n_after, it.sign*dn)
+            indices[k] += it.sign*dn
+        if it.type == "ZONEPLAT":
+            shape.media = it.shape.media
         shape.sag_normals = it.shape.sag_normals
-        items.append(replace(it, surface=surf, shape=shape, thickness=thick, focal=focal, n_after=n_after,
+        items.append(replace(it, surface=surf, shape=shape, thickness=thick, focal=focal,
+                             n_after=D.Dual(np.asarray(it.n_after),indices[k]) if np.any(indices[k]) else it.n_after,
                              semi=tang.get((k, "semi_diameter", 0), it.semi)))
     return items
 
@@ -409,6 +444,11 @@ def _links(system, variables):
     for j, v in enumerate(variables):
         for col, mult in system.items[v.item].shape.links(v.field, v.param):
             per_surface[v.item].append((j, col, mult))
+    indices = index_derivatives(system,variables)
+    for k,j in zip(*np.nonzero(indices)):
+        per_surface[k].append((j,kernel.INDEX_AFTER,indices[k,j]))
+        if k+1 < len(per_surface):
+            per_surface[k+1].append((j,kernel.INDEX_BEFORE,indices[k,j]))
     ptr = np.zeros(len(system.items) + 1, np.int64)
     ptr[1:] = np.cumsum([len(rows) for rows in per_surface])
     flat = [row for rows in per_surface for row in rows]
@@ -453,10 +493,13 @@ def _posed_pupil(primary, variables, thickness, reference):
         raise ValueError("entrance pupil derivative is singular")
     dz, dr = np.zeros(p), np.zeros(p)
     distances = np.array([it.thickness for it in primary.items])
+    indices = index_derivatives(primary,variables)
     for j, var in enumerate(variables):
         probe = copy.copy(primary)
         items = list(primary.items)
         items[var.item] = _seeded_surface(items[var.item], var)
+        if np.any(indices[:,j]):
+            items = [replace(it,n_after=it.n_after+1e-30j*dn) for it,dn in zip(items,indices[:,j])]
         poses = geometry.relative_poses(items, distances + 1e-30j * thickness[:, j])
         probe.items = [replace(it, _relative=pose) for it, pose in zip(items, poses)]
         dz[j] = probe.paraxial_path((0, height + 0j), (0, slope), stop)[-1][1].imag / (1e-30 * y_h * slope)
@@ -498,7 +541,7 @@ def _vertex_tangent(thickness: np.ndarray, extra: int) -> np.ndarray:
     return out
 
 
-def _run(system, primary, reference, variables, qx, qy, hx, hy, do_aim, thickness, primary_thickness, links, wanted):
+def _run(system, primary, reference, variables, qx, qy, hx, hy, do_aim, thickness, primary_thickness, links, wanted, pupil):
     """追一批光线，返回 (out, 切向 (光线, 记录的面, P, 7), slot, error, vig)，切向里已含瞄准的隐函数项，没瞄准到的光线为 NaN。"""
     P = len(variables)
     n_ray = qx.size
@@ -507,11 +550,8 @@ def _run(system, primary, reference, variables, qx, qy, hx, hy, do_aim, thicknes
     x0, y0, z0, d = launched(system, qx, qy, hx, hy, do_aim)
     x0, y0, z0 = (np.ascontiguousarray(np.broadcast_to(v, qx.shape), dtype=float) for v in (x0, y0, z0))
     d = np.ascontiguousarray(d, dtype=float)
-    if primary.consider_breaks and system.stop is not None:
-        dr, dz_ep = _posed_pupil(primary, variables, primary_thickness, reference)
-    else:
-        dr, dz_ep = _pupil(system, reference, primary, P) if system.stop is not None else (np.zeros(P), np.zeros(P))
-    real_slopes = (_image_slope_derivatives(primary, variables, primary_thickness, links, hx, hy, dz_ep)
+    dr, dz_ep = pupil
+    real_slopes = (_image_slope_derivatives(primary, variables, primary_thickness, links if system is primary else _links(primary,variables), hx, hy, dz_ep)
                    if system.lens.field_type == "OP3" else None)
     seed = _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_aim, x0, y0, z0, reference, real_slopes)
     if do_aim:
@@ -525,7 +565,7 @@ def _run(system, primary, reference, variables, qx, qy, hx, hy, do_aim, thicknes
     if not do_aim:
         return out, tangents, slot, error, vig
     k = system.stop
-    target = _target_tangent(system, primary, reference, variables, links, primary_thickness, dr, dz_ep)
+    target = _target_tangent(system, primary, reference, variables, links if system is primary else _links(primary,variables), primary_thickness, dr, dz_ep)
     tx, ty = system.aim_target(qx, qy)
     # G = 0 只看光阑面：光阑之后才丢失的光线照样瞄准成功，它在丢失之前各面的导数要带隐函数项
     solved = (np.abs(out[:, k, 0] - tx) < 1e-8) & (np.abs(out[:, k, 1] - ty) < 1e-8)
@@ -554,7 +594,7 @@ def _phases(system, out, tangents, slot, chief_out, chief_tangents, row, referen
         if it.type == "PARAX_XY" or (it.type == "PARAXIAL" and it.focal):
             ray = [column(out, tangents, k, c) for c in (0, 1, 3, 4, 5)]
             chief = [column(chief_out, chief_tangents, k, c)[row] for c in (0, 1, 3, 4, 5)]
-            accumulated = accumulated + lens_phase(reference[k], system.n_before(k), it.n_after, *ray, *chief)
+            accumulated = accumulated + lens_phase(reference[k], reference[k-1].n_after if k else 1., reference[k].n_after, *ray, *chief)
         result.append(accumulated)
     return result
 
@@ -563,25 +603,56 @@ def trace_ad(system: OpticalSystem, px, py, variables: list[Variable], theta,
              hx=0.0, hy=0.0, aim: bool | None = None, surfaces: list[int] | None = None) -> ADBlock:
     """一批光线的值和对变量的导数。``surfaces`` 是要切向的面号（默认全部）；光线多、变量多时只要像面能省内存。
     ``phase`` 列同 ``trace``，以同视场主光线为零。"""
+    system = system_with_variables(system, variables, theta)
+    return trace_at(system, px, py, variables, hx, hy, aim, surfaces, configuration_pickups=True)
+
+
+def reference_at(primary, variables, *, configuration_pickups=False):
+    """同一处方与变量表共用的主波长入瞳、近轴量及其偏导。"""
+    p = len(variables)
+    theta = [v.value(primary) for v in variables]
+    thickness = np.zeros((len(primary.items),p))
+    if configuration_pickups:
+        thickness = thickness_sensitivity(primary,variables,theta)
+    else:
+        for j,v in enumerate(variables):
+            if v.field == "thickness":
+                thickness[v.item,j] = 1.
+    items = _dual_items(primary,variables,theta,thickness)
+    if primary.stop is None:
+        pupil = np.zeros(p),np.zeros(p)
+    elif primary.consider_breaks:
+        pupil = _posed_pupil(primary,variables,thickness,items)
+    else:
+        pupil = _pupil(primary,items,primary,p)
+    return items, thickness, pupil
+
+
+def trace_at(system: OpticalSystem, px, py, variables: list[Variable], hx=0., hy=0.,
+             aim: bool | None = None, surfaces: list[int] | None = None, *, configuration_pickups=False, prepared=None) -> ADBlock:
+    """在已经应用结构与求解的处方上求局部偏导。"""
     from .trace import aiming
 
-    theta = np.asarray(theta, dtype=float)
-    system = system_with_variables(system, variables, theta)
+    theta = [v.value(system) for v in variables]
     px, py, hx, hy = np.broadcast_arrays(*(np.atleast_1d(np.asarray(v, dtype=float)) for v in (px, py, hx, hy)))
     px, py, hx, hy = (np.ascontiguousarray(v.ravel()) for v in (px, py, hx, hy))
     qx, qy = (np.ascontiguousarray(v.ravel(), dtype=float) for v in system.vignetted_pupil(px, py, hx, hy))
     do_aim = aiming(system) if aim is None else bool(aim) and system.stop is not None
     P = len(variables)
-    thickness = thickness_sensitivity(system, variables, theta)
     primary = system.primary_system()
-    primary_thickness = thickness if primary is system else thickness_sensitivity(primary, variables, theta)
-    reference = _dual_items(primary, variables, theta, primary_thickness)
+    if prepared is None:
+        prepared = reference_at(primary,variables,configuration_pickups=configuration_pickups)
+    reference, primary_thickness, pupil = prepared
+    thickness = (thickness_sensitivity(system,variables,theta) if configuration_pickups and system is not primary
+                 else primary_thickness)
+    if aim is None and system.lens.direct_stop_aim and any(v.item == system.stop and v.field in ("curvature","param","before") for v in variables):
+        do_aim = True
     links = _links(system, variables)
     index = [it.index for it in system.items]
     wanted = set(range(len(index))) if surfaces is None else {index.index(s) for s in surfaces}
     lenses = [k for k, it in enumerate(system.items) if it.type == "PARAX_XY" or (it.type == "PARAXIAL" and it.focal)]
     common = (primary, reference, variables)
-    tail = (do_aim, thickness, primary_thickness, links, wanted | set(lenses))
+    tail = (do_aim, thickness, primary_thickness, links, wanted | set(lenses), pupil)
     out, tangents, slot, error, vig = _run(system, *common, qx, qy, hx, hy, *tail)
     if lenses:
         fields, row = np.unique(np.stack([hx, hy], axis=1), axis=0, return_inverse=True)
@@ -590,7 +661,8 @@ def trace_ad(system: OpticalSystem, px, py, variables: list[Variable], theta,
         cx, cy = (np.ascontiguousarray(np.ravel(v), dtype=float) for v in system.vignetted_pupil(zero, zero, fx, fy))
         chief_out, chief_tangents, _, _, _ = _run(system, *common, cx, cy, fx, fy, *tail)
         with np.errstate(divide="ignore", invalid="ignore"):
-            phases = _phases(system, out, tangents, slot, chief_out, chief_tangents, np.ravel(row), reference, P)
+            local_items = reference if system is primary else _dual_items(system, variables, theta, thickness)
+            phases = _phases(system, out, tangents, slot, chief_out, chief_tangents, np.ravel(row), local_items, P)
     else:
         phases = [D.Dual(np.zeros(px.size), np.zeros((P, px.size)))] * len(index)
     if out.shape[-1] > kernel.TANGENT:

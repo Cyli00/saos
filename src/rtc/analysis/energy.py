@@ -122,7 +122,8 @@ def _pupil_grids(systems, size):
     return {w: _grid(density * np.sqrt(wt / max(weights.values())), "square") for w, wt in weights.items() if wt}
 
 
-def _cutoff(system, hx, hy):
+def geometric_cutoff(system, hx, hy):
+    """几何 MTF 在两个局部像面方向上的衍射截止频率。"""
     if system.lens.afocal_unit:
         return system.angular_frequency_cutoff()
     c = trace(system, 0., 0., hx, hy)
@@ -150,7 +151,7 @@ def _field_mtf(systems, grids, hx, hy, frequency, diffraction, freeze=False):
             hits = np.column_stack((block.x[valid, -1], block.y[valid, -1]))
         count += len(hits)
         if diffraction:
-            u = np.minimum(1., frequency[:, None] / _cutoff(sys, hx, hy))
+            u = np.minimum(1., frequency[:, None] / geometric_cutoff(sys, hx, hy))
             factor = (2 / np.pi) * (np.arccos(u) - u*np.sqrt(1 - u*u))
         for i, freq in enumerate(frequency):
             response = np.sum(np.exp(2j * np.pi * freq * hits), axis=0)
@@ -195,7 +196,7 @@ def geometric_mtf_curve(lens, *, field=0, wave=0, sample_size=64, max_frequency=
         system = primary[lens.primary_wave]
         shortest = min(um for um, wt in system.lens.active_wavelengths if wt > 0)
         if lens.afocal_unit:
-            cutoff = _cutoff(system, 0., 0.) * system.wavelength / shortest
+            cutoff = geometric_cutoff(system, 0., 0.) * system.wavelength / shortest
         else:
             fastest = min(min(working_f_numbers(system, hx, hy)) for _, hx, hy in all_fields)
             cutoff = 1000. / (shortest * fastest)

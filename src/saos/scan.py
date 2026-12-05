@@ -105,7 +105,7 @@ Structure candidates (1 to 12; no workflow quota):
   Each candidate has a unique id and exactly one job-relative lens or prescription.
   First screen every candidate with stages: []; then run all on the same short stage budget,
   e.g. [{"local": {"max_seconds": 60}}]. Each stage needs positive max_seconds.
-  Local stages accept algorithm auto/dls/od as opt local does; rtc has dls only.
+  Local stages accept algorithm auto/dls/od as opt local does; rtc OD samples orthogonal directions. rtc search stages also accept escape.
   prepare defines run(w) and sets variables/merit consistently. It is required for
   prescriptions with optimisation stages. It is optional for stages: [] and saved
   lenses that already have a merit function. Empty merit before a required stage

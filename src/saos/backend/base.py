@@ -269,7 +269,7 @@ class Backend(ABC):
         """清空评价函数的所有行。/ Delete all merit function rows."""
         raise SaosError(ErrorCode.BACKEND_UNSUPPORTED, f"{type(self).__name__} has no merit function")
 
-    def merit_jacobian(self) -> dict[str, Any]:
+    def merit_jacobian(self, *, method: str = "hybrid") -> dict[str, Any]:
         """当前镜头处评价函数残差对各变量的雅可比；只有 rtc 给。/ The Jacobian of the merit residuals; rtc only."""
         raise SaosError(ErrorCode.BACKEND_UNSUPPORTED, f"{type(self).__name__} gives no merit Jacobian; rtc does (the stages before "
                         "delivery, or saos daemon use rtc)")

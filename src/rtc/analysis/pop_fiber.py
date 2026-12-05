@@ -48,18 +48,33 @@ class PopField:
 
 
 def read_zbf(path, *, input_power: float) -> PopField:
-    """读 OpticStudio v1 二进制 ZBF 终面场，input_power 为发射功率（W）。返回 mm 网格和 √W/mm 复振幅。
+    """读 OpticStudio v1 二进制或文本 ZBF 终面场，input_power 为发射功率（W）。返回 mm 网格和 √W/mm 复振幅。
 
     采样的复相位已相对于各轴的导引光束参考面。瑞利范围内取平面，范围外取束腰至本面的有符号距离。
     """
+    return _read_zbf(path, input_power)[0]
+
+
+def _read_zbf(path, input_power):
     if not math.isfinite(input_power) or input_power <= 0:
         raise ValueError("input power must be finite and positive")
     header = struct.Struct("<9i20d")
     with Path(path).open("rb") as stream:
-        raw = stream.read(header.size)
-        if len(raw) != header.size:
-            raise ValueError("incomplete binary ZBF header")
-        values = header.unpack(raw)
+        prefix = stream.read(3)
+        stream.seek(0)
+        ascii_file = prefix.startswith((b"A\n", b"A\r\n"))
+        if ascii_file:
+            stream.readline()
+            tokens = (word for line in stream for word in line.split())
+            try:
+                values = tuple(int(next(tokens)) for _ in range(9)) + tuple(float(next(tokens)) for _ in range(20))
+            except (RuntimeError, StopIteration, ValueError) as exc:
+                raise ValueError("invalid text ZBF header") from exc
+        else:
+            raw = stream.read(header.size)
+            if len(raw) != header.size:
+                raise ValueError("incomplete binary ZBF header")
+            values = header.unpack(raw)
         version, nx, ny, polarized, units = values[:5]
         if version != 1:
             raise NotImplementedError("only binary ZBF version 1 is supported")
@@ -74,18 +89,25 @@ def read_zbf(path, *, input_power: float) -> PopField:
         if not math.isfinite(zx) or not math.isfinite(zy):
             raise ValueError("invalid ZBF pilot beam position")
         count = nx * ny * (1 + polarized)
-        if os.fstat(stream.fileno()).st_size != header.size + count * 16:
-            raise ValueError("ZBF file length disagrees with its grid and polarization")
-        samples = np.fromfile(stream, dtype="<c16", count=count)
-        if samples.size != count or stream.read(1):
-            raise ValueError("incomplete or extended ZBF payload")
+        if ascii_file:
+            if os.fstat(stream.fileno()).st_size < 4*count:
+                raise ValueError("text ZBF is too short for its dimensions")
+            samples = np.fromiter((float(word) for word in tokens), dtype=np.float64, count=2*count).view(np.complex128)
+            if next(tokens, None) is not None:
+                raise ValueError("extended text ZBF payload")
+        else:
+            if os.fstat(stream.fileno()).st_size != header.size + count * 16:
+                raise ValueError("ZBF file length disagrees with its grid and polarization")
+            samples = np.fromfile(stream, dtype="<c16", count=count)
+            if samples.size != count or stream.read(1):
+                raise ValueError("incomplete or extended ZBF payload")
     dx, dy = dx * scale, dy * scale
     samples = samples.reshape(1 + polarized, ny, nx)
     samples /= math.sqrt(dx * dy)
     radii = tuple(z * scale if abs(z) > distance else math.inf
                   for z, distance in ((zx, rayleigh_x), (zy, rayleigh_y)))
     return PopField(samples[0], dx, dy, -(nx // 2) * dx, -(ny // 2) * dy, wavelength * scale,
-                    input_power, samples[1] if polarized else None, radii)
+                    input_power, samples[1] if polarized else None, radii), values, scale
 
 
 def gaussian_receiver(field: PopField, waist_x, waist_y):

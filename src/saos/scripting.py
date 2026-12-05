@@ -93,19 +93,20 @@ class ScriptContext(KitMethods, MetricMethods, ExpertMethods):
         self.mark_dirty()
         return added
 
-    def merit_jacobian(self) -> dict[str, Any]:
+    def merit_jacobian(self, *, method: str = "hybrid") -> dict[str, Any]:
         """当前镜头处评价函数对各变量的雅可比（rtc 上）：variables、rows（残差对应的评价函数行号）、residuals、
         jacobian[行][变量]、constraints（边界类行的 labels、values、jacobian）、steps、merit。镜头不变。
         用来在优化前后看结构：对 jacobian 按列归一后做奇异值分解，接近 0 的奇异值是变量之间的简并（放开再多也只算一个自由度），
         某一行整行接近 0 表示没有变量管这个目标；constraints 里 values 接近 0 的行是当前顶住的边界。
         The Jacobian of the merit function at the current lens, the one each opt local step uses: variables, rows (the
         merit row of each residual), residuals (sqrt(weight) x (value - target)), jacobian[row][variable], steps, merit,
-        and constraints (labels, values >= 0 when met, jacobian) for the boundary rows. The lens is unchanged. rtc only.
+        and constraints (labels, values >= 0 when met, jacobian) for the boundary rows.
+        differenced_rows identifies rows using numerical fallback. Set method="difference" for a forward-difference check. The lens is unchanged. rtc only.
 
         Use it to see the structure of a problem: after normalising the columns, singular values near zero are variables
         that act as one, a row near zero is a target no variable moves, and constraints with values near zero are the
         bounds now holding the design."""
-        return self.backend.merit_jacobian()
+        return self.backend.merit_jacobian(method=method)
 
     def merit_clear(self) -> None:
         """清空评价函数的所有行。/ Delete all merit function rows."""

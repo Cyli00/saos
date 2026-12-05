@@ -371,9 +371,8 @@ SURFACE_MODELLED = frozenset({"XDAT", "COAT", "VDSZ", "VCON", "CLAP", "FLAP", "O
 
 
 def carried_lines(text: str) -> dict[str, list[str]]:
-    """读入的 .zmx 里 dump 不生成、要原样带过去的行：第一个 SURF 之前的文件头行，和公差行（TOL，在评价函数之后）。
-    Lines of a read .zmx that dump does not generate and carries over: header lines before the first SURF and TOL rows."""
-    header, tail = [], []
+    """收集读入处方中需要原样带回的文件头行。"""
+    header = []
     seen_surface = False
     for line in text.lstrip("﻿").splitlines():
         if not line.strip() or line[:1].isspace():
@@ -383,9 +382,7 @@ def carried_lines(text: str) -> dict[str, list[str]]:
             seen_surface = True
         elif not seen_surface and key not in GENERATED_HEADER:
             header.append(line.strip())
-        elif seen_surface and key == "TOL":
-            tail.append(line.strip())
-    return {"header": header, "tail": tail}
+    return {"header": header}
 
 
 SAVED_INERT_HEADER = frozenset({"NOTE"})
@@ -422,7 +419,7 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     带过去的行，其余行由 OpticStudio 打开时取默认值。
     An rtc lens → .zmx text in the line format OpticStudio 24.1 saves: what the rtc lens model holds plus the lines in
     carried (from carried_lines); OpticStudio takes defaults for the rest."""
-    from rtc.material.types import Catalog, Mirror, Model
+    from rtc.material.types import Catalog, CatalogOffset, Mirror, Model
     from rtc.zmx import AFOCAL_CODES, TiltDecenter
 
     unit = next((k for k, v in AFOCAL_CODES.items() if v == lens.afocal_unit), "MR")
@@ -524,6 +521,8 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
             lines.append(f"  GLAS ___BLANK 1 0 {_num(spec.nd)} {_num(spec.vd)} {_num(spec.dpgf)} 0 0 0 0 0 ")
         elif isinstance(spec, Mirror):
             lines.append("  GLAS MIRROR 0 0 1.5 40 0 0 0 0 0 0 ")
+        elif isinstance(spec, CatalogOffset):
+            lines.append(f"  GLAS {spec.name} 4 0 1.5 40 0 0 0 0 {_num(spec.nd_offset)} {_num(spec.vd_offset)}")
         elif isinstance(spec, Catalog):
             lines.append(f"  GLAS {spec.name} 0 0 1.5 40 0 0 0 0 0 0 ")
         if s.conic:
@@ -551,7 +550,10 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     # 评价函数行在面之后、多重结构之前（OpticStudio 存盘的顺序；放在 MNUM 之后会被读成多重结构行）
     lines.extend(row.raw for row in lens.mfe)
     # 公差行在评价函数之后、MNUM 之前（同 OpticStudio 存盘的顺序）
-    lines.extend((carried or {}).get("tail", []))
+    for row in lens.tolerances:
+        lines.append(row.record())
+        if row.comment:
+            lines.append(f"TCMM {row.comment}")
     if lens.mce:
         lines.append(f"MNUM {lens.num_configs} {lens.current_config}")
         from rtc import thermal

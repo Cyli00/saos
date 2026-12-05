@@ -9,15 +9,16 @@ from __future__ import annotations
 
 import copy
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite, pi
 from pathlib import Path
 from typing import Any, Callable
 
 from .grid_data import GridData, dat_output, dat_path
+from .tolerance.rows import Row as ToleranceRow
 from .solves import Solve, read_record
 from .textio import decode_text
-from .material.types import Catalog, Environment, MaterialSpec, MaterialUnsupported, Mirror, Model
+from .material.types import Catalog, CatalogOffset, Environment, MaterialSpec, MaterialUnsupported, Mirror, Model
 
 
 # ---------------------------------------------------------------- 解码
@@ -115,6 +116,9 @@ class Surface:
     component_records: list[str] = field(default_factory=list)
     grid_records: list[str] = field(default_factory=list)
     local_environment: Environment | None = None
+    variable_grid: set[int] = field(default_factory=set)
+
+    glass_offset: CatalogOffset | None = None
 
     @property
     def has_pose(self) -> bool:
@@ -139,10 +143,13 @@ class Surface:
             if self.model_vd is None:
                 raise MaterialUnsupported(f"面 {self.index}: 模型玻璃缺少 Vd")
             return Model(self.model_nd, self.model_vd, self.model_dpgf)
+        if self.glass_offset is not None and self.glass_offset.name == self.glass:
+            return self.glass_offset
         return Catalog(self.glass) if self.glass else None
 
     @material.setter
     def material(self, spec: MaterialSpec):
+        self.glass_offset = spec if isinstance(spec, CatalogOffset) else None
         if isinstance(spec, Mirror):
             self.glass, self.model_nd, self.model_vd, self.model_dpgf = "", None, None, 0.0
             self.mirror = True
@@ -264,6 +271,8 @@ class Lens:
     gradium_file: str = "PROFILE.GRD"
     _cells: dict = field(default_factory=dict, repr=False, compare=False)
     _cells_size: int = field(default=-1, repr=False, compare=False)
+
+    tolerances: list[ToleranceRow] = field(default_factory=list)
 
     def __deepcopy__(self, memo: dict) -> "Lens":
         # glass_lookup 常是后端的绑定方法，deepcopy 默认会连后端和玻璃库一起复制
@@ -534,7 +543,13 @@ def parse_text(text: str, path: str = "") -> Lens:
                     else:
                         cur.material = Model(float(parts[4]), float(parts[5]), float(parts[6]) if len(parts) > 6 else 0.0)
                 else:
-                    cur.material = Catalog(parts[1])
+                    if len(parts) > 2 and parts[2] == "4":
+                        if len(parts) < 12:
+                            raise ValueError("missing glass index or Abbe offset")
+                        band = all(.3 <= w <= 2.5 for w, _ in lens.active_wavelengths)
+                        cur.material = CatalogOffset(parts[1], float(parts[10]), float(parts[11]), band)
+                    else:
+                        cur.material = Catalog(parts[1])
             elif key == "DIAM":
                 cur.semi_diameter = float(parts[1])
                 cur.semi_fixed = len(parts) > 2 and parts[2] == "1"
@@ -675,6 +690,10 @@ def parse_text(text: str, path: str = "") -> Lens:
                 raise ValueError("PUSH requires six finite pupil shift and compression values")
             lens.pupil_shift = shift
             lens.pupil_shift_calibrated = True
+        elif key == "TOL":
+            lens.tolerances.append(ToleranceRow.parse(raw_line))
+        elif key == "TCMM" and lens.tolerances:
+            lens.tolerances[-1] = replace(lens.tolerances[-1], comment=raw_line.strip()[4:].strip())
         elif key == "MNUM":
             # MNUM <结构数> <当前结构>：第二个数就是保存文件时选中的结构（实测 piA 1 / codex 5，
             # 与 golden info.csv 的 current_config 一致），不是行数。
