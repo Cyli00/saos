@@ -37,7 +37,7 @@ def test_fan_series(recorded):
             continue
         kind = kinds[analysis["analysis"]]
         opt = analysis["options"]
-        fans = ray_fans(lens, kind, rays=opt.get("NumberOfRays", 20), wave=opt.get("Wavelength", 0),
+        fans = ray_fans(lens, kind, field=opt.get("Field", 0), surface=opt.get("Surface"), rays=opt.get("NumberOfRays", 20), wave=opt.get("Wavelength", 0),
                         tangential=opt.get("Tangential", "Y")[-1].lower(), sagittal=opt.get("Sagittal", "X")[-1].lower(),
                         check_apertures=opt.get("CheckApertures", True), vignetted_pupil=opt.get("VignettedPupil", True))
         curves = {(f.field, f.direction, f.wave): f for f in fans}
@@ -46,7 +46,7 @@ def test_fan_series(recorded):
             for label, values in series["y"].items():
                 if label == "None":
                     continue
-                curve = curves.pop((i // 2 + 1, ("tangential", "sagittal")[i % 2], waves[label]))
+                curve = curves.pop((opt.get("Field", i // 2 + 1), ("tangential", "sagittal")[i % 2], waves[label]))
                 np.testing.assert_allclose(curve.pupil, series["x"], atol=1e-14, rtol=0)
                 np.testing.assert_allclose(curve.values, np.asarray(values, float), atol=1e-6, rtol=0,
                                            err_msg=f"{file.stem} {kind} {opt} curve {i} {label}")
@@ -115,3 +115,95 @@ def test_field_curves(recorded):
             for k, values in (("Sag Shift", c.sagittal), ("Tan Shift", c.tangential), ("Real Height", c.real_height),
                               ("Ref. Height", c.reference_height), ("Distortion", c.distortion)):
                 np.testing.assert_allclose(values, series["y"][k], atol=1e-9, rtol=0, err_msg=f"{file.stem} {opts} {k}")
+
+
+def test_colour_curves_and_operands(recorded):
+    from rtc.analysis.colour import chromatic_focal_shift, lateral_color, longitudinal_aberration
+
+    _, path = recorded
+    g = json.loads((TRUTH / f"{path.stem}_geometry.json").read_text(encoding="utf-8"))
+    lens = zmx.parse(path)
+    backend = RtcBackend(path, standalone=True)
+    for op, i, j, h, value in g["operands"]:
+        if op in ("AXCL", "LONA", "SPCH", "LACL", "FCGS", "FCGT"):
+            assert backend.operand(op, i, j, h) == pytest.approx(value, abs=1e-9, rel=0)
+    for a in g["analyses"]:
+        if a["analysis"] not in ("LateralColor", "LongitudinalAberration", "FocalShiftDiagram"):
+            continue
+        s, = a["series"]
+        if a["analysis"] == "LongitudinalAberration":
+            x, series = longitudinal_aberration(lens)
+            rows = list(series.values())
+        elif a["analysis"] == "LateralColor":
+            x, offsets, airy = lateral_color(lens, all_wavelengths=a["options"].get("AllWavelengths", False),
+                                             real=a["options"].get("UseRealRays", True))
+            rows = [*(offsets.values() if isinstance(offsets, dict) else [offsets]), airy, -airy]
+        else:
+            x, shift = chromatic_focal_shift(lens)
+            rows = [shift]
+        np.testing.assert_allclose(x, s["x"], atol=1e-13, rtol=0)
+        for predictions, values in zip(rows, s["y"].values(), strict=True):
+            np.testing.assert_allclose(predictions, values, atol=1e-6, rtol=0, err_msg=a["analysis"])
+
+
+@pytest.mark.parametrize("file", sorted(TRUTH.glob("*_cardinal.json")), ids=lambda f: f.stem)
+def test_cardinal_subgroups(file, tmp_path):
+    data = json.loads(file.read_text(encoding="utf-8"))
+    path = tmp_path / "cardinal.zmx"
+    path.write_text(data["zmx"], encoding="utf-8")
+    backend = RtcBackend(path, standalone=True)
+    for name, i, j, h, value in data["operands"]:
+        assert backend.operand(name, i, j, h) == pytest.approx(value, rel=1e-9, abs=1e-12), (name, i, j, h)
+
+
+def test_paraxial_operands(recorded):
+    _, path = recorded
+    data = json.loads((TRUTH / f"{path.stem}_geometry.json").read_text(encoding="utf-8"))
+    backend = RtcBackend(path, standalone=True)
+    for name, i, j, h, value in data["operands"]:
+        if name in ("EFLX", "EFLY", "POWR", "PARX", "PARZ", "PARR", "PARA", "PARB", "PARC", "PANA", "PANB", "PANC", "PATX"):
+            assert backend.operand(name, i, j, h) == pytest.approx(value, rel=1e-9, abs=1e-12), (name, i, j, h)
+
+
+def test_footprint_and_vignetting_text(recorded):
+    import re
+
+    from rtc.analysis.footprint import footprint, vignetting_plot
+
+    _, path = recorded
+    lens = zmx.parse(path)
+    analyses = json.loads((TRUTH / f"{path.stem}_geometry.json").read_text(encoding="utf-8"))["analyses"]
+    texts = {a["analysis"]: a["text"].replace("\r", "") for a in analyses if not a["options"]}
+    f = footprint(lens)
+    rows = dict(re.findall(r"(?m)^([A-Za-z ]+?)\s*=\s*([-+0-9E.]+)", texts["FootprintSettings"]))
+    for i, axis in enumerate("XY"):
+        for label, value in (("Minimum", f.minimum[i]), ("Maximum", f.maximum[i])):
+            assert value == pytest.approx(float(rows[f"Ray {axis} {label}"]), rel=5e-7, abs=5e-13)
+    assert f.max_radius == pytest.approx(float(rows["Maximum Radius"]), rel=5e-7)
+    v = vignetting_plot(lens)
+    fields, frac = np.array(re.findall(r"(?m)^\s*([-+.0-9]+)\s+([-+.0-9]+)\s*$", texts["VignettingDiagramSettings"]), float).T
+    np.testing.assert_allclose(v["field"], fields, atol=5e-7, rtol=0)
+    np.testing.assert_array_equal(v["count"], np.rint(frac*v["total"]))
+    np.testing.assert_allclose(v["fraction"], frac, atol=5e-7, rtol=0)
+
+
+def test_grid_distortion_and_operands(recorded):
+    import re
+
+    from rtc.analysis.distortion import grid_distortion
+
+    _, path = recorded
+    data = json.loads((TRUTH / f"{path.stem}_geometry.json").read_text(encoding="utf-8"))
+    backend = RtcBackend(path, standalone=True)
+    for name, i, j, h, value in data["operands"]:
+        if name in ("DIMX", "DISA", "DISC", "DISG", "ABCD"):
+            tol = {"ABCD": 5e-8, "DISG": 5e-7}.get(name, 1e-9)
+            assert backend.operand(name, i, j, h) == pytest.approx(value, abs=tol, rel=1e-9), (name, i, j, h)
+    for a in data["analyses"]:
+        if a["analysis"] != "GridDistortion":
+            continue
+        g = grid_distortion(zmx.parse(path), wave=a["options"].get("Wavelength"))
+        table = [line.split() for line in a["text"].splitlines() if re.match(r"\s*-?\d+\s+-?\d+\s+", line)]
+        np.testing.assert_allclose(g.percent.ravel(), [float(row[-1].rstrip("%")) for row in table], atol=5.01e-7, rtol=0)
+        smia = float(re.search(r"SMIA TV distortion:\s*([-+0-9.eE]+)", a["text"])[1])
+        assert g.smia_tv == pytest.approx(smia, abs=5.01e-5, rel=0)

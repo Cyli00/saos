@@ -143,6 +143,8 @@ def record(zos, names):
                 saved = folder / "variant.zmx"
                 zos.export_native(saved)
                 _save(DEST / f"{label}_cardinal.json", _cardinal(zos, zmx.parse(saved), label, folder))
+            if name == "sequential":
+                _save(DEST / "illumination_slits.json", _illumination_slits(zos, folder))
             print(f"{name}: {len(data['analyses'])} analyses, {len(data['operands'])} operands", flush=True)
 
 
@@ -256,3 +258,17 @@ def _cardinal(zos, lens, case, folder):
     path = folder / f"{case}.zmx"
     zos.export_native(path)
     return {"case": case, "zmx": zmx.decode_zmx_bytes(path.read_bytes()), "operands": rows}
+
+
+def _illumination_slits(zos, folder):
+    rows = []
+    for step in range(1, 21):
+        raw = case_variants.base("sequential")
+        width = 5*step/20
+        raw["surfaces"][0]["aperture"] = {"type": "rectangular", "x_half": width, "y_half": 5.}
+        zos.build(prescription.normalize(raw))
+        native = folder / "slit.zmx"
+        zos.export_native(native)
+        rows.append({"x_half": width, "zmx": zmx.decode_zmx_bytes(native.read_bytes()),
+                     "efno": zos.operand("EFNO", 10, 2, [1., 0.])})
+    return rows

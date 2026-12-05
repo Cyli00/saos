@@ -11,6 +11,8 @@
 - :mod:`rtc.analysis.fans`：横向、OPD 和入瞳像差的光线扇图
 - :mod:`rtc.analysis.spot`：点列、RMS/GEO 半径与像方光锥
 - :mod:`rtc.analysis.fieldcurve`：单边差分场曲、Coddington 焦移与校准畸变
+- :mod:`rtc.analysis.distortion` / :mod:`rtc.analysis.colour`：网格畸变、垂轴与纵向色差、色焦移
+- :mod:`rtc.analysis.footprint` / :mod:`rtc.analysis.cardinal`：足迹、渐晕与一阶基点
 - :mod:`rtc.registry`：按 OpticStudio 评价函数参数约定登记的操作数，saos 的 rtc 后端按名字求值
 - :mod:`rtc.adtrace`：优化雅可比，给内核的单步播设计变量的切向种子
 - :mod:`rtc.optimize`：最小二乘设计（残差和雅可比），带约束的生产优化器在 :mod:`saos.backend.rtc_optim`

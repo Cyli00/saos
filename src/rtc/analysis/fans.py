@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import operator
 from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .. import psf
+from .. import psf, seidel, zmx
+from ..system import OpticalSystem
 from ..registry import register
 from ..trace import trace
 from .sampling import reaches, selection
@@ -24,8 +26,40 @@ class Fan:
     values: np.ndarray
 
 
+def _intermediate(lens, surface):
+    system = OpticalSystem(lens)
+    ids = [it.index for it in system.items]
+    k = ids.index(surface)
+    it = system.items[k]
+    if it.is_image:
+        return lens
+    image = copy.deepcopy(system.lens)
+    image.current_config, image.num_configs, image.mce = 1, 1, []
+    image.surfaces = [s for s in image.surfaces if s.index <= surface]
+    for s, item in zip(image.surfaces[1:], system.items):
+        s.thickness = item.thickness
+    h, _, u = seidel.paraxial(system)[0][k]
+    if u == 0:
+        raise ValueError("intermediate group has no finite paraxial focus")
+    image.surfaces[-1].thickness = -h/u
+    medium = next((item.surface.material for item in reversed(system.items[:k+1]) if not item.reflect), None)
+    plane = zmx.Surface(index=surface+1)
+    plane.material = medium
+    image.surfaces.append(plane)
+    if system.stop is not None and k < system.stop:
+        if system.lens.ray_aiming or system.lens.aperture_type == "OBNA":
+            raise NotImplementedError("pre-stop intermediate focus with aiming or object-space NA")
+        z, radius = system.pupil_reference()
+        image.surfaces.insert(1, zmx.Surface(index=1, thickness=-z, is_stop=True, semi_diameter=radius))
+        for j, s in enumerate(image.surfaces):
+            s.index = j
+        image.surfaces[0].thickness += z
+        image.aperture_type, image.aperture_value = "EPD", 2*radius
+    return image
+
+
 def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y", sagittal="x",
-             check_apertures=True, vignetted_pupil=True):
+             check_apertures=True, vignetted_pupil=True, surface=None):
     """像面扇图；kind 为 transverse（µm）、opd（波）或 pupil（%）。编号从 1 起，0 选全部视场或波长。
 
     rays 为每半轴采样数。横向扇图可分别选 x、y 分量；渐晕光瞳选项控制横坐标。多色横向扇图
@@ -38,6 +72,10 @@ def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y
     rays = operator.index(rays)
     if rays < 1:
         raise ValueError("rays must be positive")
+    if surface is not None:
+        if kind == "pupil":
+            raise ValueError("pupil fan is always evaluated at the stop")
+        lens = _intermediate(lens, surface)
     fields, systems = selection(lens, field, wave)
     rays = max(rays, 5)
     u = np.arange(-rays, rays + 1, dtype=float) / rays
