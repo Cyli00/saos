@@ -17,9 +17,9 @@ import numpy as np
 
 from . import dual as D
 from . import geometry, kernel
-from .system import OpticalSystem, fno_pupil_radius, na_pupil_radius, stop_transfer
+from .system import OpticalSystem, conjugate_power, fno_pupil_radius, na_pupil_radius, stop_transfer
 from .zmx import TILT_FIELDS, TiltDecenter
-from .trace import aim_by_position, launched, paraxial_lens_phase
+from .trace import aim_by_position, cone_direction, launched, paraxial_lens_phase
 
 
 @dataclass(frozen=True)
@@ -188,6 +188,8 @@ def _pupil(system: OpticalSystem, reference, primary: OpticalSystem, P: int):
     """入瞳半径和位置对变量的导数 (dr, dz_ep)，形状 (P,)。入瞳按主波长定（见 OpticalSystem.pupil_reference）。"""
     a, b = (D._as(v) for v in stop_transfer(reference, system.stop))
     z_ep = b / a if abs(float(np.ravel(a.v)[0])) >= 1e-12 else None
+    if system.lens.telecentric_object:
+        z_ep = 1e10
     r = None
     if system.lens.aperture_type == "FLOA":
         primary.stop_semi_diameter()
@@ -198,28 +200,58 @@ def _pupil(system: OpticalSystem, reference, primary: OpticalSystem, P: int):
         r = fno_pupil_radius(reference, system.lens.aperture_value)
     elif system.lens.aperture_type == "OBNA" and z_ep is not None:
         r = na_pupil_radius(z_ep, system.object_thickness if system.finite_object else 0.0, system.lens.aperture_value)
+    elif system.lens.aperture_type == "WFNO":
+        r = 0.5 / (abs(conjugate_power(reference, system.object_thickness, z_ep)) * system.lens.aperture_value)
+    elif system.lens.aperture_type == "CONE":
+        r = (system.object_thickness + z_ep) * np.tan(np.deg2rad(system.lens.aperture_value))
     return _vector(r, P), _vector(z_ep, P)
 
 
-def _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_aim, x0, y0, z0):
+def _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_aim, x0, y0, z0, reference, real_slopes):
     """发射光线对变量的切向种子，形状 (光线, P + extra, 7)。瞄准解的那一部分由隐函数项补上。"""
     seed = np.zeros((n_ray, P + extra, kernel.TANGENT))
+    dtx = np.zeros((n_ray, P))
+    dty = np.zeros_like(dtx)
+    z_ep, r = system.pupil_reference()
+    if system.lens.field_type == "OP2":
+        sx, sy = system._field_scale()
+        ep = D.Dual(np.asarray(z_ep), dz_ep)
+        for deriv, coord, axis in ((dtx, hx * sx, "x"), (dty, hy * sy, "y")):
+            deriv[:] = coord[:, None] * _vector(conjugate_power(reference, system.object_thickness, ep, axis), P)
+    if real_slopes is not None:
+        dtx, dty = real_slopes
     if not system.finite_object:
-        if system.lens.aperture_type in ("EPD", "FLOA", "FNO"):
+        if system.lens.aperture_type in ("EPD", "FLOA", "FNO", "WFNO"):
             seed[:, :P, 2] = dz_ep
             if not position_aim:
                 seed[:, :P, 0] = qx[:, None] * dr
                 seed[:, :P, 1] = qy[:, None] * dr
+        if system.lens.field_type in ("OP2", "OP3"):
+            tx, ty = system.field_slopes(hx, hy)
+            d = np.stack((tx, ty, np.ones_like(tx)), axis=-1)
+            length = np.linalg.norm(d, axis=1)
+            d /= length[:, None]
+            dv = np.stack((dtx, dty, np.zeros_like(dtx)), axis=-1)
+            seed[:, :P, 3:6] = (dv - d[:, None] * (d[:, None] * dv).sum(axis=2, keepdims=True)) / length[:, None, None]
         return seed
     # 有限物距：物点随入瞳移动（角度视场），发射方向指向入瞳上的 (qx·r, qy·r, z_ep)
     dxo, dyo = np.zeros((n_ray, P)), np.zeros((n_ray, P))
-    if system.lens.field_type == "ANGLE":
+    if system.lens.field_type in ("ANGLE", "OP4", "OP2", "OP3"):
         tx, ty = system.field_slopes(hx, hy)
         dxo, dyo = -np.asarray(tx)[:, None] * dz_ep, -np.asarray(ty)[:, None] * dz_ep
+    span = z_ep + system.object_thickness
+    dxo -= span * dtx
+    dyo -= span * dty
     seed[:, :P, 0], seed[:, :P, 1] = dxo, dyo
     if extra:
         return seed
-    z_ep, r = system.pupil_reference()
+    if system.lens.aperture_type == "CONE":
+        tx, ty = -x0 / span, -y0 / span
+        dtx, dty = -(dxo + tx[:, None] * dz_ep) / span, -(dyo + ty[:, None] * dz_ep) / span
+        d = cone_direction(tx[:, None] + 1e-30j*dtx, ty[:, None] + 1e-30j*dty,
+                           qx[:, None], qy[:, None], system.lens.aperture_value)
+        seed[:, :P, 3:6] = d.imag / 1e-30
+        return seed
     vx, vy, vz = qx * r - x0, qy * r - y0, np.full(n_ray, z_ep) - z0
     length = np.sqrt(vx * vx + vy * vy + vz * vz)[:, None]
     dvx = qx[:, None] * dr - dxo
@@ -244,6 +276,28 @@ def _seed_aim_unknowns(seed, P, position_aim, d) -> None:
     w3 = w * w * w
     seed[:, P, 3], seed[:, P, 4], seed[:, P, 5] = 1.0 / w - ux * ux / w3, -ux * uy / w3, -ux / w3
     seed[:, P + 1, 3], seed[:, P + 1, 4], seed[:, P + 1, 5] = -ux * uy / w3, 1.0 / w - uy * uy / w3, -uy / w3
+
+
+def _image_slope_derivatives(primary, variables, thickness, links, hx, hy, dz_ep):
+    """实像高固定，隐式微分主光线在像面处的两个截距。"""
+    tx, ty = primary.field_slopes(hx, hy)
+    zero = np.zeros_like(tx)
+    d = np.column_stack((tx, ty, np.ones_like(tx)))
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    count = len(variables)
+    seed = np.zeros((len(tx), count + 2, kernel.TANGENT))
+    seed[:, :count, 2] = dz_ep
+    _seed_aim_unknowns(seed, count, False, d)
+    packed, dvz = _tangent_system(primary, variables, thickness, 2)
+    slot = np.full(len(primary.items), -1, np.int64)
+    slot[-1] = 0
+    _, error, _, deriv = kernel.trace(packed, zero, zero, np.full_like(tx, primary.entrance_pupil()[0]), d,
+                                       kernel.Tangents(seed, dvz, *links, slot))
+    if error.any():
+        raise ValueError("real image height chief ray misses the image")
+    jacobian = deriv[:, 0, :, :2].transpose(0, 2, 1)
+    result = np.linalg.solve(jacobian[:, :, count:], -jacobian[:, :, :count])
+    return result[:, 0], result[:, 1]
 
 
 def _target_tangent(system, primary, reference, variables, theta, links, thickness):
@@ -378,7 +432,9 @@ def _run(system, primary, reference, variables, theta, qx, qy, hx, hy, do_aim, t
         dr, dz_ep = _posed_pupil(primary, variables, primary_thickness, reference)
     else:
         dr, dz_ep = _pupil(system, reference, primary, P) if system.stop is not None else (np.zeros(P), np.zeros(P))
-    seed = _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_aim, x0, y0, z0)
+    real_slopes = (_image_slope_derivatives(primary, variables, primary_thickness, links, hx, hy, dz_ep)
+                   if system.lens.field_type == "OP3" else None)
+    seed = _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_aim, x0, y0, z0, reference, real_slopes)
     if do_aim:
         _seed_aim_unknowns(seed, P, position_aim, d)
     slot = np.full(len(system.items), -1, np.int64)

@@ -220,7 +220,7 @@ class Lens:
     primary_wave: int = 1
     ray_aiming: int = 0          # 0 关 / 1 近轴 / 2 实际（RAIM 第 2 列）
     aiming_cache: bool = True
-    aiming_cache: bool = True
+    telecentric_object: bool = False
     pupil_shift: tuple[float, ...] = ()
     surfaces: list[Surface] = field(default_factory=list)
     num_configs: int = 1
@@ -588,6 +588,8 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    ft = lens.raw.get("FTYP", "").split()
+    lens.telecentric_object = len(ft) > 2 and int(ft[2]) == 1
     _fields_from_raw(lens)
     _environment_from_raw(lens)
     return lens

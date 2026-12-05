@@ -111,6 +111,17 @@ def _normalize(v):
     return v / np.sqrt(np.sum(v * v, axis=-1, keepdims=True))
 
 
+def cone_direction(tx, ty, px, py, half_angle):
+    """物方锥角按瞳半径线性分配角度，局部 y 轴在主光线与全局 x 轴的公垂方向。"""
+    tx, ty, px, py = np.broadcast_arrays(tx, ty, px, py)
+    chief = _normalize(np.stack((tx, ty, np.ones_like(tx)), axis=-1))
+    ey = _normalize(np.cross(chief, [1, 0, 0]))
+    ex = np.cross(ey, chief)
+    angle = np.deg2rad(half_angle)
+    theta = angle * np.hypot(px, py)
+    return chief * np.cos(theta)[..., None] + (px[..., None]*ex + py[..., None]*ey) * (angle*np.sinc(theta/np.pi))[..., None]
+
+
 def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
     """把归一化光瞳/视场坐标变成物理光线（起点 + 方向）。
 
@@ -119,7 +130,7 @@ def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
     """
     z_ep, r = system.pupil_reference()
     px, py, hx, hy = np.broadcast_arrays(*(np.asarray(v, dtype=float) for v in (px, py, hx, hy)))
-    pupil_aperture = system.lens.aperture_type in ("EPD", "FLOA", "FNO")
+    pupil_aperture = system.lens.aperture_type in ("EPD", "FLOA", "FNO", "WFNO")
     if system.finite_object:
         if not np.isfinite(z_ep):
             raise NotImplementedError("入瞳在无穷远（物方远心）的有限物距发射未实现")
@@ -129,7 +140,10 @@ def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
         span = z_ep + system.object_thickness
         if span == 0:
             raise NotImplementedError("object coincides with the entrance pupil")
-        d = _normalize(np.stack([(px * r - xo) / span, (py * r - yo) / span, np.ones_like(xo)], axis=-1))
+        if system.lens.aperture_type == "CONE":
+            d = cone_direction(-xo / span, -yo / span, px, py, system.lens.aperture_value)
+        else:
+            d = _normalize(np.stack([(px * r - xo) / span, (py * r - yo) / span, np.ones_like(xo)], axis=-1))
         return xo.astype(float).copy(), yo.astype(float).copy(), z0, d
     fx, fy = system.field_slopes(hx, hy)
     if pupil_aperture:
@@ -156,7 +170,7 @@ def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
 
 def aim_by_position(system: OpticalSystem) -> bool:
     """物在无穷远的 EPD / Float By Stop Size / Image Space F/# 调发射位置，其余（OBNA、有限物距）调发射斜率。依据 oracle 实测。"""
-    return system.lens.aperture_type in ("EPD", "FLOA", "FNO") and not system.finite_object
+    return system.lens.aperture_type in ("EPD", "FLOA", "FNO", "WFNO") and not system.finite_object
 
 
 def aim(system: OpticalSystem, x0, y0, z0, d, px, py):

@@ -60,6 +60,15 @@ def record(zos, names, ctx, trace_rows):
             p = settings(aperture, "object_height", "off")
             p["object"]["thickness"] = distance
             cases[f"{aperture}-distance-{distance}"] = p
+    for aperture, value in (("object_na", .05), ("working_f_number", 35), ("object_cone_angle", 4)):
+        p = settings(aperture, "object_height", "off")
+        p["telecentric_object"] = True
+        p["aperture"]["value"] = value
+        cases[f"tele-{aperture}"] = p
+    for normalization in ("radial", "rectangular"):
+        p = settings("entrance_pupil_diameter", "theodolite_angle", "off")
+        p["fields"].update(x=[0., -6., 20.], y=[0., 10., 30.], normalization=normalization)
+        cases[f"mixed-{normalization}"] = p
     missing = set(names) - cases.keys()
     if missing:
         raise ValueError(f"unknown modes variants: {sorted(missing)}")

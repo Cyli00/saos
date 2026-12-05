@@ -103,6 +103,16 @@ def na_pupil_radius(z_ep, object_distance: float, na: float):
     return abs(z_ep + object_distance) * (na / np.sqrt(max(1e-300, 1.0 - na * na)))
 
 
+def conjugate_power(items, distance, z_ep, axis="y"):
+    """单位入瞳高度的近轴边缘光线在像方的负折合斜率，按给定物距追迹。"""
+    if np.isfinite(distance):
+        slope = 1 / (distance + z_ep)
+        height = distance * slope
+    else:
+        height, slope = 1., 0.
+    return -items[-2].n_after * paraxial_rays(items, height, slope, axis=axis)[-2][2]
+
+
 def fno_pupil_radius(items, f_number: float, axis: str = "y"):
     """Image Space F/# 的近轴入瞳半径 = |EFL| / (2·F#)；近轴 EFL = −1/(u_像·n_像)，不依赖入瞳直径本身。"""
     if not (np.isfinite(f_number) and f_number > 0):
@@ -311,24 +321,41 @@ class OpticalSystem:
         sx, sy = self._field_scale()
         if self.lens.field_type == "OP1":
             return hx * sx, hy * sy
-        if self.lens.field_type != "ANGLE":
-            raise NotImplementedError(f"视场类型 {self.lens.field_type} 未实现（有限物距只支持角度与物高视场）")
         z_ep, _ = self.primary_system().entrance_pupil()
         if not np.isfinite(z_ep):
-            raise NotImplementedError("入瞳在无穷远（物方远心）时角度视场没有物点定义")
+            raise NotImplementedError("angular field requires a finite pupil position")
+        tx, ty = self.field_slopes(hx, hy)
         span = z_ep + self.object_thickness
-        return -np.tan(np.radians(hx * sx)) * span, -np.tan(np.radians(hy * sy)) * span
+        return -tx * span, -ty * span
 
     def field_slopes(self, hx, hy):
-        """归一化视场 (hx, hy) → 物方主方向的斜率 (tan θx, tan θy)，可广播。
-
-        只支持角度视场（``FTYP`` 第 1 列 = 0）。径向归一化按最大视场半径缩放两个分量，
-        矩形归一化按 x、y 各自的最大值缩放（与 OpticStudio 的 Hx/Hy 定义一致）。
-        """
-        if self.lens.field_type != "ANGLE":
-            raise NotImplementedError(f"视场类型 {self.lens.field_type} 未实现（只支持角度视场）")
+        """主波长下穿过入瞳中心的物方斜率，输入为归一化视场。"""
         sx, sy = self._field_scale()
-        return np.tan(np.radians(np.asarray(hx, dtype=float) * sx)), np.tan(np.radians(np.asarray(hy, dtype=float) * sy))
+        x, y = np.asarray(hx) * sx, np.asarray(hy) * sy
+        if self.lens.field_type in ("ANGLE", "OP4"):
+            if self.lens.field_type == "OP4" and (np.any(abs(x) >= 90) or np.any(abs(y) >= 90)):
+                raise NotImplementedError("backward theodolite fields")
+            return np.tan(np.radians(x)), np.tan(np.radians(y))
+        if self.lens.field_type == "OP2":
+            ref = self.primary_system()
+            ep = ref.entrance_pupil()[0]
+            return tuple(v * conjugate_power(ref.items, ref.object_thickness, ep, axis) for v, axis in ((x, "x"), (y, "y")))
+        if self.lens.field_type == "OP3":
+            from . import kernel
+
+            ref = self.primary_system()
+            if self.lens.ray_aiming or self.has_pose or np.any(self.lens.vignetting):
+                raise NotImplementedError("real image height requires a centred lens without aiming or vignetting factors")
+            x, y = np.broadcast_arrays(x, y)
+            xy, inverse = np.unique(np.column_stack((x.ravel(), y.ravel())), axis=0, return_inverse=True)
+            zero = np.zeros(len(xy))
+            ep = np.full_like(zero, ref.entrance_pupil()[0])
+            image = ref.packed()._replace(stop=len(ref.items) - 1)
+            tx, ty, ok = kernel.aim_directions(image, zero, zero, ep, zero, zero, *xy.T)
+            if not ok.all():
+                raise ValueError("real image height chief ray did not converge")
+            return tx[inverse].reshape(x.shape), ty[inverse].reshape(y.shape)
+        raise NotImplementedError(f"field slopes for {self.lens.field_type}")
 
     # ---- 近轴 ----
     def _paraxial(self, y: float, u: float, k0: int = 0, n: float | None = None, axis: str = "y"):
@@ -480,6 +507,8 @@ class OpticalSystem:
     def _find_entrance_pupil(self) -> tuple[float, float]:
         if self.stop is None:
             return 0.0, self.items[0].vertex_z
+        if self.lens.telecentric_object:
+            return 1e10, self.items[self.stop].vertex_z
         if self.consider_breaks:
             slope = np.tan(np.deg2rad(0.001))
             height = 0.0
@@ -690,6 +719,19 @@ class OpticalSystem:
                 self._fno_pupil_radius = float(fno_pupil_radius(self.items, self.lens.aperture_value))
             return self._fno_pupil_radius
         z_ep, _ = self.entrance_pupil()
+        if self.lens.aperture_type == "CONE":
+            span = self.object_thickness + z_ep
+            if not (np.isfinite(span) and span > 0 and 0 < self.lens.aperture_value < 90):
+                raise ValueError("object cone angle requires a positive pupil distance and a half angle between 0 and 90 degrees")
+            return span * np.tan(np.deg2rad(self.lens.aperture_value))
+        if self.lens.aperture_type == "WFNO":
+            ref = self.primary_system()
+            power = conjugate_power(ref.items, ref.object_thickness, ref.entrance_pupil()[0])
+            if not power:
+                raise NotImplementedError("paraxial working F/# is undefined for a parallel image cone")
+            return 0.5 / (self.lens.aperture_value * abs(power))
+        if self.lens.aperture_type != "OBNA":
+            raise NotImplementedError(f"system aperture {self.lens.aperture_type}")
         if not np.isfinite(z_ep):
             return float(self.lens.aperture_value)
         return na_pupil_radius(z_ep, self.object_thickness if self.finite_object else 0.0, self.lens.aperture_value)
