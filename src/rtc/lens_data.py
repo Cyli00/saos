@@ -242,6 +242,8 @@ def _range_value(system, name, i, data):
     if name in CENTER_RANGE:
         return a.thickness
     b = system.items[i]
+    if name.startswith(("MN", "MX")) and (a.surface.type == "COORDBRK" or b.surface.type == "COORDBRK"):
+        return None
     if name.startswith(("XN", "XX")) and any(it.shape.kind not in ("STANDARD", "EVENASPH", "PARAXIAL") for it in (a, b)):
         phi = np.arange(16) * (math.tau / 16)
         thickness = _edge(a, b, (np.cos(phi), np.sin(phi)), data[0], _mode(data[1]))
