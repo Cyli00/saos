@@ -15,8 +15,7 @@ class Undersampled(ValueError):
 
 def pupil_amplitude(system, x, y):
     """归一化入瞳坐标处的场振幅。GFAC 依次给出切趾因子和切趾类型，强度权重为振幅平方。"""
-    fields = system.lens.raw.get("GFAC", "GFAC 0 0").split()
-    factor, kind = float(fields[1]), int(fields[2])
+    factor, kind = system.lens.pupil_apodization
     radius2 = x*x + y*y
     if kind == 0:
         return np.ones_like(radius2)

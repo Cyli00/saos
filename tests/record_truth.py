@@ -6,6 +6,7 @@
     uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
+    uv run python tests/record_truth.py polar [变体 ...]    → tests/fixtures/rtc/polar/
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
 不写变体名时录全部；变体名见 tests/case_variants.py、tests/thermal_variants.py。会启动一个 standalone OpticStudio。
@@ -300,7 +301,7 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "polar"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     parser.add_argument("--codev", action="store_true", help="also cross-check sequential MTF on CODE V (wave only)")
     args = parser.parse_args(argv)
@@ -335,6 +336,10 @@ def main(argv: list[str] | None = None) -> int:
     zos = ZosBackend()
     try:
         zos.start()
+        if args.what == "polar":
+            import polar_truth
+
+            polar_truth.record(zos, args.variants)
         for record in recorders:
             record(zos)
         if args.what == "rays":

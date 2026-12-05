@@ -28,6 +28,7 @@ from rtc import registry as rtc_registry
 from rtc import solves as lde_solves
 
 from saos.backend.base import DEFAULT_SUBSTITUTE_CATALOG, MATERIAL_MODES, Backend, check_field, check_size, parse_numeric
+from saos.prescription import APODIZATIONS, POLARIZATION_METHODS
 from saos.protocol import ErrorCode, SaosError
 
 PLAIN_SOLVES = ("Fixed", "Variable")
@@ -73,8 +74,7 @@ THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN",
 # .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）；BICONICZ 的名字没有实测过
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
               "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike"}
-# rtc 读不出、也改不了的系统设置：存盘时原样带过去，结构指纹不比较，交付前在 OpticStudio 上复测时才核对
-UNREAD_SETTINGS = ("apodization", "polarization", "coating_file")
+UNREAD_SETTINGS: tuple[str, ...] = ()
 # 局部优化 cycles 与迭代次数；auto 也有上限
 CYCLES = {"auto": 200, "1": 1, "5": 5, "10": 10, "50": 50}
 # 换料时每面在目录里取 n、V 最近的这么多种
@@ -219,6 +219,9 @@ class RtcBackend(Backend):
             if not self.standalone:
                 raise SaosError(ErrorCode.BAD_ARGS, "an rtc copy needs a lens file")
             return
+        if self.standalone:
+            self.load(self.path)
+            return
         try:
             lens = zmx.parse(self.path)
         except OSError as exc:
@@ -293,7 +296,7 @@ class RtcBackend(Backend):
         if self.standalone:
             from saos.backend import rtc_lens
 
-            # rtc 实例要写回 .zmx：不认识的面块行（拾取等求解、膜层）照算或丢掉都会让存盘的镜头与算的不同
+            # rtc 实例要写回 .zmx：不认识的面块行（例如未实现的拾取求解）照算或丢掉都会让存盘的镜头与算的不同
             out += [f"{line} (a .zmx line rtc neither models nor carries over)" for line in rtc_lens.unknown_surface_lines(lens)]
             if lens.aperture_type not in ("EPD", "FNO", "OBNA", "FLOA"):
                 out.append(f"system aperture {lens.aperture_type} (rtc has entrance pupil diameter, image space F/#, object space NA and "
@@ -723,9 +726,8 @@ class RtcBackend(Backend):
         return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, self.config, len(lens.active_wavelengths), rays)
 
     def carried_unread(self) -> list[str]:
-        """读入的 .zmx 里偏离 OpticStudio 缺省、rtc 原样带回不应用的设置（rtc_lens.unread_settings）；处方建的镜头一项都不写，为空。
-        Settings of the loaded .zmx that rtc carries over unread and that differ from OpticStudio's defaults
-        (rtc_lens.unread_settings); empty for a lens built from a prescription, which writes none of them."""
+        """读入的 .zmx 里原样带回的未知设置；处方建的镜头为空。
+        Unknown settings carried over from the loaded .zmx. Empty for a lens built from a prescription."""
         from saos.backend import rtc_lens
 
         return rtc_lens.unread_settings(self._carried)
@@ -858,7 +860,7 @@ class RtcBackend(Backend):
 
         try:
             text = zmx.decode_zmx_bytes(Path(path).read_bytes())
-            lens = zmx.parse(Path(path))
+            lens = zmx.parse_text(text, path=str(path))
         except OSError as exc:
             raise SaosError(ErrorCode.FILE_NOT_FOUND, f"cannot read {path}: {exc}") from exc
         except (MaterialInvalid, MaterialUnsupported) as exc:
@@ -917,9 +919,9 @@ class RtcBackend(Backend):
 
     def describe_model(self, folder: Path | None, prefix: str = "layout") -> dict[str, Any]:
         """rtc 实例上镜头的描述数据，字段与 ZosBackend.describe_model(None) 相同，供结构指纹、逐轮材料记录和镜头哈希用；
-        UNREAD_SETTINGS 列在 unread 里、不给值。模型页的剖面图由后台进程用 viz 数据画（model_report.section_layout），这里不出图。
+        unread 列出原样带回的未知设置。模型页的剖面图由后台进程用 viz 数据画（model_report.section_layout），这里不出图。
         The rtc instance's lens description with ZosBackend.describe_model(None)'s fields, for the structural fingerprint,
-        per-round materials and the lens hash; UNREAD_SETTINGS are listed under unread without values. The daemon draws the
+        per-round materials and the lens hash; unread lists unknown settings carried from the file. The daemon draws the
         model page's section from the viz data (model_report.section_layout); no pictures here."""
         if not self.standalone:
             raise _unsupported("model descriptions are measured on OpticStudio; open the lens in an OpticStudio instance for saos lens describe")
@@ -937,17 +939,26 @@ class RtcBackend(Backend):
                 "material_source": self._material_source(s), "n": self._indices(i), "aperture": self._aperture_spec(s),
                 "params": [{"par": n, "name": f"Par {n}", "value": v, "solve": s.solves[f"par{n}"].kind if f"par{n}" in s.solves else "Variable" if n in s.variable_params else "Fixed"}
                            for n, v in sorted(s.params.items()) if v],
-                "tilt_decenter": self._tilt_decenter(s), "coating": "",
+                "tilt_decenter": self._tilt_decenter(s), "coating": s.coating,
                 "global_vertex": self.global_matrix(i)[1].tolist() if i or math.isfinite(s.thickness) else None,
             })
         fields = info["fields"]
+        pol = lens.polarization
+        factor, kind = lens.pupil_apodization
+        apodizations = {0: "uniform", 1: "gaussian", 2: "cosine_cubed"}
+        if kind not in apodizations:
+            raise _unsupported(f"unsupported native GFAC apodization type {kind}")
         return {
             "backend": "rtc", "file": info["file"], "title": info["title"], "lens_units": "Millimeters", "aperture": info["aperture"],
             "ray_aiming": {0: "Off", 1: "Paraxial", 2: "Real"}[lens.ray_aiming],
             "fields": {"type": fields["type"], "normalization": fields["normalization"],
                        "items": fields["items"]},
             "wavelengths": info["wavelengths"], "material_catalogs": list(lens.catalogs), "stop_surface": lens.stop_index,
-            "environment": info["environment"], "configurations": self.configurations(), "unread": list(UNREAD_SETTINGS),
+            "apodization": {"type": APODIZATIONS[apodizations[kind]], **({"factor": factor} if kind == 1 else {})},
+            "polarization": {"unpolarized": pol.unpolarized, "jx": pol.jx, "jy": pol.jy, "x_phase": pol.x_phase, "y_phase": pol.y_phase,
+                             "method": POLARIZATION_METHODS[f"{pol.axis}_axis"], "convert_thin_film_phase": pol.convert_phase},
+            "coating_file": lens.coating_file,
+            "environment": info["environment"], "configurations": self.configurations(), "unread": self.carried_unread(),
             "surfaces": surfaces, "layout": {},
         }
 

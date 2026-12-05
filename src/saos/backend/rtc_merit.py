@@ -22,7 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from rtc import lens_data
+from rtc import coating_operands, lens_data
 from saos.protocol import ErrorCode, SaosError
 
 # 不参与评价函数值的行
@@ -35,6 +35,7 @@ BOUNDARY = {
     "PMGT": ("PMVA", ">"), "PMLT": ("PMVA", "<"),
     "OPGT": ("OPVA", ">"), "OPLT": ("OPVA", "<"),
     **{name: (name, direction) for name, direction in lens_data.BOUNDARIES.items()},
+    **{name: (name, direction) for name, direction in coating_operands.BOUNDARIES.items()},
 }
 LENS_DATA = frozenset({"CTVA", "CVVA", "COVA", "PMVA"})
 ARITHMETIC = frozenset({"OPVA", "SUMM", "DIFF", "PROD", "DIVI", "ABSO", "SQRT", "CONS"})
@@ -491,6 +492,8 @@ class Evaluator:
         if how == "ZTHI":
             return [("configurations", self.backend.operand("ZTHI", r.int1, r.int2, r.data))]
         try:
+            if how in coating_operands.BOUNDARIES:
+                return coating_operands.components(self.backend.lens, how, r.int1, r.int2)
             actual = lens_data.components(self.backend._system(self.backend.lens.primary_wave), how, r.int1, r.int2, r.data)
         except NotImplementedError as exc:
             raise unsupported(f"{how}: {exc}") from exc
