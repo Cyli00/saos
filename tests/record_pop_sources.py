@@ -141,6 +141,15 @@ def record_sources(zos, names=()):
                     raise RuntimeError(f"POP input {name} returned no ZBF: {data['header']}")
                 _copy(beamfile, destination / f"{name}.zbf")
                 _save(destination / f"{name}.json", data)
+                if name == "sequential_xy":
+                    from record_pop_fiber import _grid
+
+                    cfg.SaveOutputBeam = False
+                    measurements = {}
+                    for kind in ("Phase", "TransferPhase", "TransferMagnitude"):
+                        values, axes, header = _grid(run, cfg, kind)
+                        measurements[kind] = {"values": values, "axes": axes, "header": header}
+                    _save(destination / "sequential_xy_transfer.json", measurements)
                 print(f"[POP input {name}] recorded", flush=True)
             finally:
                 try:
