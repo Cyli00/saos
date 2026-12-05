@@ -8,6 +8,7 @@
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
     uv run python tests/record_truth.py beams [案例 ...]    → tests/fixtures/rtc/beams/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
+    uv run python tests/record_truth.py toler [wizard|perturb|sensitivity|inverse|monte_carlo|criteria] [案例 ...] [--codev]
     uv run python tests/record_truth.py utils [tools|quick|variants|reports] [案例 ...] → tests/fixtures/rtc/utils/
     uv run python tests/record_truth.py polar [变体 ...]    → tests/fixtures/rtc/polar/
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
@@ -306,12 +307,12 @@ def _chosen(variants, names: list[str]):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils", "beams",
-                                         "modes"])
+                                         "modes", "toler"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
-    parser.add_argument("--codev", action="store_true", help="also cross-check wave MTF or utils higher-order aberrations on CODE V")
+    parser.add_argument("--codev", action="store_true", help="also cross-check wave MTF or utils higher-order aberrations or toler differential sensitivity on CODE V")
     args = parser.parse_args(argv)
-    if args.codev and args.what not in ("wave", "utils"):
-        parser.error("--codev is only available with wave or utils")
+    if args.codev and args.what not in ("wave", "utils", "toler"):
+        parser.error("--codev is only available with wave, utils or toler")
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
             else _chosen(wave_truth.variants(), args.variants) if args.what == "wave"
             else _chosen(case_variants.GEOMETRY, args.variants) if args.what == "geometry"
@@ -338,11 +339,40 @@ def main(argv: list[str] | None = None) -> int:
             if name not in groups:
                 parser.error(f"unknown optim group {name}; choose from {list(groups)}")
             recorders.extend(groups[name])
+    if args.what == "toler":
+        import toler_comp_truth
+        import toler_mtf_truth
+        import toler_ref_truth
+        import toler_reports_truth
+        import toler_truth
+
+        families = {"wizard", "perturb", "sensitivity", "inverse", "monte_carlo", "criteria"}
+        groups = set(args.variants) & families or families
+        cases = [v for v in args.variants if v not in families]
+        if unknown := set(cases) - set(toler_truth.BASES) - set(toler_truth.VARIANTS):
+            parser.error(f"unknown tolerance cases: {sorted(unknown)}")
     from saos.backend.zos import ZosBackend
 
     zos = ZosBackend()
     try:
         zos.start()
+        if args.what == "toler":
+            if raw := groups & {"wizard", "perturb"}:
+                toler_truth.record(zos, [*sorted(raw), *cases])
+            if "criteria" in groups and (not cases or "sequential" in cases):
+                with tempfile.TemporaryDirectory() as folder:
+                    toler_comp_truth.record(zos, Path(folder))
+                    toler_ref_truth.record(zos, Path(folder))
+            if "criteria" in groups and not cases:
+                toler_mtf_truth.record(zos)
+            for name in (cases or toler_reports_truth.NAMES):
+                if name not in toler_reports_truth.NAMES:
+                    continue
+                with tempfile.TemporaryDirectory() as folder:
+                    if report := groups & {"sensitivity", "inverse", "monte_carlo"}:
+                        toler_reports_truth.record(zos, name, folder, groups=report)
+                    if "criteria" in groups:
+                        toler_reports_truth.record_criteria(zos, name, Path(folder))
         if args.what == "utils":
             import utils_truth
 
@@ -407,6 +437,10 @@ def main(argv: list[str] | None = None) -> int:
         import utils_codev_truth
 
         utils_codev_truth.main()
+    elif args.codev and args.what == "toler":
+        import toler_codev_truth
+
+        toler_codev_truth.record(FIXTURES / "toler" / "differential")
     elif args.codev:
         wave_truth.codev_mtf()
     return 0
