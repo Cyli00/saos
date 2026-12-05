@@ -184,7 +184,11 @@ def test_native_mechanical_operands(case):
         else:
             actual = OPERANDS.evaluate(op, source, i, j, ())
         assert actual == pytest.approx(expected, rel=1e-12, abs=1e-12)
-    if case == "folded":
+    if case in SEQUENTIAL:
+        from rtc_accuracy import assert_reconciled
+
         first = prescription_data(source.lens_view())["first_order"]
         for op, value in data["pupil"].items():
-            assert first[op] == pytest.approx(value, rel=1e-9)
+            assert_reconciled("mm", first[op], value)
+            if case == "folded":
+                assert first[op] == pytest.approx(value, rel=1e-9)

@@ -58,3 +58,20 @@ def test_native_surface_operands_and_mirrors(record, tmp_path):
                 assert_reconciled("fraction", result["grids"][0]["values"], grids[0]["values"])
             else:
                 assert result["status"] == "empty"
+
+
+@pytest.mark.parametrize("name", ["AUT", "dls_5", "dls_auto", "od_5"])
+def test_float_stop_calibration_at_optimizer_endpoints(name, tmp_path):
+    record = json.loads(gzip.decompress(FIXTURE.with_name("float-stop-endpoints.json.gz").read_bytes()))[name]
+    path = tmp_path / "optimized.zmx"
+    path.write_text(record["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    for op, expected in record["expected"].items():
+        actual = backend.operand(op, 0, 0, [])
+        kind = KINDS.get(op, "mm")
+        if name == "dls_auto" and op in {"EPDI", "ISFN", "WFNO", "EXPP", "EXPD"}:
+            assert backend.unreconciled([op]) == [op]
+            with pytest.raises(AssertionError, match=kind):
+                assert_reconciled(kind, actual, expected)
+        else:
+            assert_reconciled(kind, actual, expected)

@@ -797,6 +797,8 @@ class RtcBackend(Backend):
                        and not any(lens.pupil_shift[3:]) and not lens.aiming_robust and not lens.aiming_enhanced)
         if lens.ray_aiming and posed and not tilted_stop:
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
+        if self._virtual_float_stop():
+            out.append("Float By Stop Size with virtual propagation before the stop: pupil calibration requires reconciliation")
         if lens.afocal_unit:
             out.append("afocal polychromatic FFT MTF and diffraction image sampling require reconciliation")
         if lens.apodization != "Uniform":
@@ -849,6 +851,8 @@ class RtcBackend(Backend):
         if lens and math.isfinite(lens.surface(0).thickness):
             known = known - {"GENC", "GENF"}
         if lens:
+            if self._virtual_float_stop():
+                known = known - {"EPDI", "ISFN", "WFNO", "EXPP", "EXPD"}
             types = {s.type.upper() for s in lens.surfaces}
             if types & {"ELLIGRAT", "ELLIGRA2", "VARLSGRT"}:
                 known = known - {"EXPD"}
@@ -895,6 +899,13 @@ class RtcBackend(Backend):
         if AUTO_SEMI in paths and names and names <= SEMI_INDEPENDENT and not self._semi_sets_aperture():
             paths = [p for p in paths if p != AUTO_SEMI]
         return paths
+
+    def _virtual_float_stop(self) -> bool:
+        lens = self._need_lens()
+        if lens.aperture_type != "FLOA":
+            return False
+        system = self._system(lens.primary_wave)
+        return any(it.sign * it.thickness < 0 for it in system.items[:system.stop])
 
     def _semi_sets_aperture(self) -> bool:
         lens = self._need_lens()
