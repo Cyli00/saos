@@ -106,3 +106,15 @@ def test_contiguous_zernike_merit_rows(name, tmp_path):
     actual = [row["value"] for row in backend.merit_rows() if row["type"] == "ZERN"]
     expected = [row["value"] for row in data["rows"] if row["type"] == "ZERN"]
     np.testing.assert_allclose(actual, expected, atol=1e-7, rtol=1e-6)
+
+
+def test_fraction_and_inverse_resolve_partial_pixels():
+    from rtc.analysis.encircled import ImageEnergy
+
+    image = ImageEnergy([[1.]], 2., (0., 0.))
+    for kind, fraction in (("encircled", np.pi/16), ("ensquared", .25), ("x", .5), ("y", .5)):
+        assert image.fraction(.5, kind) == pytest.approx(fraction)
+        assert image.distance(fraction, kind) == pytest.approx(.5)
+    shifted = ImageEnergy([[0., 2., 0.], [3., 0., 0.]], 1., (1., 0.))
+    assert shifted.fraction(.5, "ensquared") == pytest.approx(.4)
+    assert shifted.fraction(1e15) == 1.

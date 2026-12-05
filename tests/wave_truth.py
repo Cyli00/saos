@@ -176,3 +176,46 @@ def grouped_zernike(zos, name):
         value = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(),
                  "rows": zos.merit_rows(), "zmx": zmx.decode_zmx_bytes(path.read_bytes())}
     _save(name+"-zernike-rows", value)
+
+
+def energy_and_apodization(zos, name):
+    """同一视场和波长取四种能量口径，另存可重放的照明变体。"""
+    data = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "operands": [], "apodization": []}
+    info = zos.system_info()
+    for field in range(1, len(info["fields"]["items"])+1):
+        for wave in range(len(info["wavelengths"])+1):
+            for shape in range(1, 5):
+                for op, value in (("DENC", .8), ("DENF", 10.)):
+                    for reference in (0, 1, 2, 3, 4, 5):
+                        args = [field, value, shape, reference, 1, 1.]
+                        data["operands"].append([op, 1, wave, args, zos.operand(op, 1, wave, args)])
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        path = Path(folder) / "pupil.zmx"
+        if name == "sequential":
+            for aperture, distance in (({"type": "gaussian", "factor": 1.}, "inf"), ({"type": "cosine_cubed"}, 500.)):
+                raw = case_variants.base(name)
+                raw["apodization"], raw["object"]["thickness"] = aperture, distance
+                zos.build(prescription.normalize(raw))
+                zos.export_native(path)
+                rows = []
+                for analysis, options in (("FftMtf", {"SampleSize": "S_64x64"}), ("FftPsf", {"SampleSize": "PsfS_64x64", "OutputSize": "PsfS_64x64"})):
+                    options.update(Field=1, Wavelength=1)
+                    out = zos.analysis(analysis, options, path.with_suffix(".txt"))
+                    rows.append([analysis, options, out["grids"], out["series"]])
+                data["apodization"].append([aperture, zmx.decode_zmx_bytes(path.read_bytes()), rows])
+    _save(name+"-energy", data)
+
+
+def energy_sampling(zos, name):
+    """同一口径 32/64/128 方格下的能量和 STRH。"""
+    data = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "operands": []}
+    for level in (1, 2, 3):
+        for field in (1, 3):
+            for wave in (0, 1):
+                for op, target in (("DENF", 10.), ("DENC", .8)):
+                    for shape in range(1, 5):
+                        args = [field, target, shape, 0, 1, 1.]
+                        data["operands"].append([op, level, wave, args, zos.operand(op, level, wave, args)])
+                args = [field, 0, 0, 0, 0, 0]
+                data["operands"].append(["STRH", level, wave, args, zos.operand("STRH", level, wave, args)])
+    _save(name+"-energy-sampling", data)

@@ -274,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
                     wave_truth.diffraction(zos, variant.name)
                     if variant.name in ("sequential", "iris", "reflective"):
                         wave_truth.grouped_zernike(zos, variant.name)
+                        wave_truth.energy_sampling(zos, variant.name)
+                        wave_truth.energy_and_apodization(zos, variant.name)
                 print(f"[{variant.name}] recorded", flush=True)
             else:
                 thermal_variants.save_truth(variant.name, record_thermal(zos, variant))
