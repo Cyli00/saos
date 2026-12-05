@@ -95,3 +95,14 @@ def test_registered_wave_operands_and_field_scan(name, tmp_path):
         series = out["series"][0]
         rows = np.array([[float(v) for v in line.split()] for line in table.splitlines()[1:] if line.strip()])
         np.testing.assert_allclose(np.column_stack([series["x"], *series["y"].values()]), rows, rtol=5e-5, atol=1e-7)
+
+
+@pytest.mark.parametrize("name", ["sequential", "iris", "reflective"])
+def test_contiguous_zernike_merit_rows(name, tmp_path):
+    data = truth(name+"-zernike-rows")
+    path = tmp_path / "merit.zmx"
+    path.write_text(data["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    actual = [row["value"] for row in backend.merit_rows() if row["type"] == "ZERN"]
+    expected = [row["value"] for row in data["rows"] if row["type"] == "ZERN"]
+    np.testing.assert_allclose(actual, expected, atol=1e-7, rtol=1e-6)

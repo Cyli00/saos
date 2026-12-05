@@ -119,12 +119,16 @@ def record(zos, variant):
             if variant.name == "sequential":
                 data["opdx"] = record_opdx(zos, Path(folder))
             data.update(record_options(zos, lens, variant.is_base, Path(folder)))
+    _save(variant.name, data)
+
+
+def _save(name, data):
     DIRECTORY.mkdir(exist_ok=True)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=DIRECTORY, delete=False) as dest:
         try:
             json.dump(data, dest, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
             dest.close()
-            os.replace(dest.name, DIRECTORY / f"{variant.name}.json")
+            os.replace(dest.name, DIRECTORY / f"{name}.json")
         finally:
             Path(dest.name).unlink(missing_ok=True)
 
@@ -159,3 +163,16 @@ def diffraction(zos, name):
             os.replace(tmp.name, dest)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
+
+
+def grouped_zernike(zos, name):
+    rows = [{"type": "ZERN", "params": [term, 1, 1, 3, kind, .3, 0, 0], "weight": 1.}
+            for kind in (0, 1, 2) for term in (3, 8, 22, 4, 37)]
+    zos.merit_clear()
+    zos.merit_add(rows)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        path = Path(folder) / "group.zmx"
+        zos.export_native(path)
+        value = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(),
+                 "rows": zos.merit_rows(), "zmx": zmx.decode_zmx_bytes(path.read_bytes())}
+    _save(name+"-zernike-rows", value)

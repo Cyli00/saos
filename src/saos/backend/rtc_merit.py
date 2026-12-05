@@ -252,6 +252,7 @@ class Evaluator:
         from saos.backend.rtc import RAY_OPERANDS
 
         traces = self._traces(segment)
+        zernike_end = segment.lo
         for k in range(segment.lo, segment.hi):
             r = rows[k]
             try:
@@ -264,6 +265,26 @@ class Evaluator:
                     ray = entry["index"][(float(r.params[4]), float(r.params[5]))]
                     values[k] = self.backend._ray_value(r.type, self.backend._index(r.int1), entry["system"], entry["block"], ray,
                                                         tuple(r.params[2:6]))
+                elif r.type == "ZERN":
+                    if k >= zernike_end:
+                        from rtc.analysis.zernike import group_values
+                        from rtc.registry import Request
+                        from saos.backend.rtc import _Source
+
+                        zernike_end = k + 1
+                        while zernike_end < segment.hi:
+                            other = rows[zernike_end]
+                            if other.type != "ZERN" or other.int2 != r.int2 or other.data != r.data:
+                                break
+                            zernike_end += 1
+                        request = Request(_Source(self.backend), r.int1, r.int2, tuple(r.data))
+                        try:
+                            values[k:zernike_end] = group_values(request, [row.int1 for row in rows[k:zernike_end]])
+                        except NotImplementedError as exc:
+                            raise unsupported(str(exc)) from exc
+                        except ValueError as exc:
+                            failed.update({index: str(exc) for index in range(k, zernike_end)})
+                        self.backend._used.add("ZERN")
                 elif r.type in BOUNDARY:
                     how, direction = BOUNDARY[r.type]
                     found = self._actual(how, r, values)

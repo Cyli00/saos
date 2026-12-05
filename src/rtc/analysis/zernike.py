@@ -131,22 +131,25 @@ def fit(system, hx=0., hy=0., *, kind="standard", size=64, terms=37, epsilon=0.,
     return Fit(coeff, rays, fitted)
 
 
-@register("ZERN", summary="Zernike coefficient or ray statistic; Term, Wave, Samp, Field, Type, Epsilon, Vertex")
-def operand(request):
-    """按单独一行 ZERN 的项号与拟合阶数取值。"""
+def group_values(request, terms):
+    """相邻且设置相同的 ZERN 行以组内最高项拟合一次。"""
     samp, field, kind, epsilon, vertex, _ = request.data
     if samp not in range(1, 8) or field not in range(1, len(request.lens.fields) + 1):
         raise ValueError("ZERN requires sampling 1–7 and a valid field number")
     if kind not in (0, 1, 2) or vertex not in (0, 1):
         raise ValueError("ZERN type must be 0, 1 or 2 and vertex must be 0 or 1")
-    term = request.int1
-    if not -8 <= term <= (37 if kind == 0 else 231):
+    if not terms or min(terms) < -8 or max(terms) > (37 if kind == 0 else 231):
         raise ValueError("ZERN term out of range")
     system = request.system(request.int2)
     fx, fy = request.lens.fields[int(field) - 1][:2]
     sx, sy = system._field_scale()
     result = fit(system, fx/sx if sx else 0., fy/sy if sy else 0.,
                  kind=("fringe", "standard", "annular")[int(kind)], size=16 << int(samp),
-                 terms=37 if kind == 0 else max(11, term), epsilon=epsilon if kind == 2 else 0.,
+                 terms=37 if kind == 0 else max(11, max(terms)), epsilon=epsilon if kind == 2 else 0.,
                  vertex=bool(vertex), experimental=True)
-    return result.rays[term] if term <= 0 else result.coefficients[term - 1]
+    return [result.rays[term] if term <= 0 else result.coefficients[term - 1] for term in terms]
+
+@register("ZERN", summary="Zernike coefficient or ray statistic; Term, Wave, Samp, Field, Type, Epsilon, Vertex")
+def operand(request):
+    """单独一行 ZERN 的拟合项数由该行决定。"""
+    return group_values(request, [request.int1])[0]
