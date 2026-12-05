@@ -34,6 +34,7 @@ EVEN, XP, YP = 4, 12, 28       # α1..α8、x^1..x^16、y^1..y^16
 FOCAL, ORDER, NTERM, POWER_X, POWER_Y = range(44, 49)
 HAS_EVEN, HAS_XY = 49, 50      # 是否有多项式，没有时跳过循环
 # 切向的 7 列
+INDEX_BEFORE, INDEX_AFTER = -1, -2
 TANGENT = 7
 # 少于这么多条光线时走单线程版本，省去线程池唤醒
 PARALLEL_MIN_RAYS = 256
@@ -488,6 +489,8 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                 ez[:], ex[:], ey[:], ef[:], ephi[:], egx[:], egy[:] = 0., 0., 0., 0., 0., 0., 0.
                 for link in range(ptr[k], ptr[k + 1]):
                     j, col, scale = lvar[link], lcol[link], lmult[link]
+                    if col < 0:
+                        continue
                     if isinstance(rows, tuple) and kind == RULED:
                         phase, gx, gy = ruled_grating.derivative(row, col, X, Y, True)
                         factor = scale * row[ORDER]
@@ -533,6 +536,8 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                 T[j, 2] = az + N * dt + dvz[k, j]
         if arrive and k == last:
             return X, Y, error, vig
+        incident_l, incident_m, incident_n = L, M, N
+        ux = uy = s = w = 0.
         n2 = nafter[k]
         if reverse:
             pass
@@ -640,6 +645,32 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     T[j, 3], T[j, 4], T[j, 5] = -T[j, 3], -T[j, 4], -T[j, 5]
             if tir and stop_on_tir:
                 error = -index[k]
+        if P and has_links:
+            for link in range(ptr[k], ptr[k+1]):
+                col = lcol[link]
+                if col >= 0:
+                    continue
+                j = lvar[link]
+                dn1 = lmult[link] if col == INDEX_BEFORE else 0.
+                dn2 = lmult[link] if col == INDEX_AFTER else 0.
+                if k:
+                    T[j, 6] += math.copysign(1., n_cur)*dn1*t
+                if lens:
+                    du = (dn1*incident_l/incident_n - dn2*ux)/n2
+                    dv = (dn1*incident_m/incident_n - dn2*uy)/n2
+                    dw = (ux*du + uy*dv)/w
+                    T[j, 3] += s*(du/w - ux*dw/(w*w))
+                    T[j, 4] += s*(dv/w - uy*dw/(w*w))
+                    T[j, 5] -= s*dw/(w*w)
+                elif not mirror[k]:
+                    # Snell 定律固定切向光学动量；单位向量约束给出法向分量。
+                    dl = (dn1/n_cur)*abs(n_cur/n2)*incident_l - (dn2/n2)*L
+                    dm = (dn1/n_cur)*abs(n_cur/n2)*incident_m - (dn2/n2)*M
+                    dn = (dn1/n_cur)*abs(n_cur/n2)*incident_n - (dn2/n2)*N
+                    correction = (L*dl + M*dm + N*dn)/(N - L*zx - M*zy)
+                    T[j, 3] += dl + correction*zx
+                    T[j, 4] += dm + correction*zy
+                    T[j, 5] += dn - correction
         n_cur = n2
         if i >= 0:
             # 对外报告的方向余弦带上 σ（反射一次翻一次），与 OpticStudio 批量追迹同口径；追迹内部仍用几何方向
