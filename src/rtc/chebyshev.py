@@ -23,25 +23,25 @@ def settings(params):
 def _clenshaw(coefficients, u):
     b1 = b2 = d1 = d2 = h1 = h2 = 0.0
     for j in range(len(coefficients) - 1, 0, -1):
-        b = coefficients[j] + 2*u*b1 - b2
-        d = 2*b1 + 2*u*d1 - d2
-        h = 4*d1 + 2*u*h1 - h2
+        b = coefficients[j] + 2 * u * b1 - b2
+        d = 2 * b1 + 2 * u * d1 - d2
+        h = 4 * d1 + 2 * u * h1 - h2
         b2, b1 = b1, b
         d2, d1 = d1, d
         h2, h1 = h1, h
-    return coefficients[0] + u*b1 - b2, b1 + u*d1 - d2, 2*d1 + u*h1 - h2
+    return coefficients[0] + u * b1 - b2, b1 + u * d1 - d2, 2 * d1 + u * h1 - h2
 
 
 @njit(**_JIT)
 def evaluate(coefs, order_x, order_y, norm_x, norm_y, x, y, term=-1):
     """附加矢高、梯度、Hessian；term 从零开始，指定时返回单个系数的响应。"""
-    u, v = x/norm_x, y/norm_y
+    u, v = x / norm_x, y / norm_y
     x_row = np.empty(order_x + 1)
     rows = np.empty((3, order_y + 1))
     center = 0.0
     for j in range(order_y + 1):
         for i in range(order_x + 1):
-            slot = j*(order_x + 1) + i - 1
+            slot = j * (order_x + 1) + i - 1
             if slot < 0:
                 a = 0.0
             elif term < 0:
@@ -50,13 +50,13 @@ def evaluate(coefs, order_x, order_y, norm_x, norm_y, x, y, term=-1):
                 a = 1.0 if slot == term else 0.0
             x_row[i] = a
             if i % 2 == 0 and j % 2 == 0:
-                center += a if (i+j) % 4 == 0 else -a
+                center += a if (i + j) % 4 == 0 else -a
         rows[0, j], rows[1, j], rows[2, j] = _clenshaw(x_row, u)
     value, dv, dvv = _clenshaw(rows[0], v)
     du, duv, _ = _clenshaw(rows[1], v)
     duu = _clenshaw(rows[2], v)[0]
-    scale = norm_x*norm_y
-    return scale*(value-center), norm_y*du, norm_x*dv, norm_y/norm_x*duu, duv, norm_x/norm_y*dvv
+    scale = norm_x * norm_y
+    return scale * (value - center), norm_y * du, norm_x * dv, norm_y / norm_x * duu, duv, norm_x / norm_y * dvv
 
 
 @njit(**_JIT)
@@ -64,7 +64,7 @@ def normalization_derivative(coefs, order_x, order_y, norm_x, norm_y, x, y, x_ax
     """对某一归一化长度求偏导，含长度改变对矢高尺度及归一化坐标的作用。"""
     z, gx, gy, gxx, gxy, gyy = evaluate(coefs, order_x, order_y, norm_x, norm_y, x, y)
     if x_axis:
-        u = x/norm_x
-        return z/norm_x-u*gx, -u*gxx, gy/norm_x-u*gxy
-    v = y/norm_y
-    return z/norm_y-v*gy, gx/norm_y-v*gxy, -v*gyy
+        u = x / norm_x
+        return z / norm_x - u * gx, -u * gxx, gy / norm_x - u * gxy
+    v = y / norm_y
+    return z / norm_y - v * gy, gx / norm_y - v * gxy, -v * gyy

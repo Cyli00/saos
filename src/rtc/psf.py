@@ -62,10 +62,10 @@ def _check_opd(system: OpticalSystem, experimental: bool = False) -> None:
         system.has_pose and it.surface.type == "STANDARD" and it.surface.curvature == 0.0)]
     if mirrors and not experimental:
         raise NotImplementedError(f"第 {mirrors} 面是反射面：反射系统的 OPD/波前尚未与 OpticStudio 对账")
-    bad = [it.surface.index for it in system.items if not it.shape.opd_supported]
+    bad = [f"{it.index} ({type(it.shape).__name__})" for it in system.items if not it.shape.opd_supported]
     if bad:
         raise NotImplementedError(
-            f"第 {bad} 面是 Fresnel 面：手册明确说该面型不支持 OPD/波前，"
+            f"第 {bad} 面的相位光程尚未与 OpticStudio 对账，"
             "只能给几何追迹与横向结果"
         )
 
@@ -169,8 +169,7 @@ def opd_map(system: OpticalSystem, px=None, py=None, n: int = 32, kind: str = "s
     """OPD 图。返回 (opd, mask, px, py)，单位：``wavefront`` 真时是 waves，否则 mm。
     ``hx``、``hy`` 是归一化视场；mask 不含追迹出错、被渐晕或拦截的光线（它们的 opd 置 0）。
 
-    面型里任何一面报 ``opd_supported = False``（目前只有 Fresnel，手册明说"OPD 不支持"）
-    就直报错误，而不是给一个看似正常的波前。
+    若光路含相位光程尚未对账的面型，抛出 NotImplementedError。
     """
     if px is None or py is None:
         px, py, mask = pupil_grid(n, kind)

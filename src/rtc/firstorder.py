@@ -36,8 +36,9 @@ def effl(system: OpticalSystem) -> float:
     EFL = f′/n′（f′ 是像方焦距）。扩展面使用实测的 Y 向近轴光焦度；使用有限高度探针的面型计入该高度的实际斜率。"""
     from .trace import _trace_block
 
-    if system.has_pose or any(getattr(it.shape, "analytic_paraxial", False) for it in system.items):
-        if system.consider_breaks:
+    mixed = any(getattr(it.shape, "real_paraxial_step", False) for it in system.items) and not system.has_pose
+    if system.has_pose or mixed or any(getattr(it.shape, "analytic_paraxial", False) for it in system.items):
+        if system.consider_breaks or mixed:
             aperture = system.lens.aperture_type
             if aperture == "EPD":
                 h = system.lens.aperture_value * PARABASAL
@@ -46,7 +47,7 @@ def effl(system: OpticalSystem) -> float:
             else:
                 raise NotImplementedError("Consider Coordinate Breaks: EFFL launch height for object NA")
             for attempt in range(10):
-                _, _, ux, slope = system.paraxial_path((0, h), (0, 0), len(system.items) - 2)[-1]
+                _, _, ux, slope = system.paraxial_path((0, h), (0, 0), len(system.items) - 2, real_surfaces=mixed)[-1]
                 if abs(slope) <= 0.2 * np.sqrt(1.0 + ux * ux + slope * slope) or attempt == 9:
                     break
                 h *= 0.1

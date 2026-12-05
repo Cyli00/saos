@@ -24,8 +24,7 @@ F, G, H = _recurrence()
 
 @njit(**_JIT)
 def _next(a, da, b, p, q):
-    return (a * p[0] + b * q[0], a * p[1] + da * p[0] + b * q[1],
-            a * p[2] + 2 * da * p[1] + b * q[2])
+    return (a * p[0] + b * q[0], a * p[1] + da * p[0] + b * q[1], a * p[2] + 2 * da * p[1] + b * q[2])
 
 
 @njit(**_JIT)
@@ -43,9 +42,7 @@ def series(coefs, t, bfs, term=-1):
                 p = _next(2.0 - 4.0 * t, -4.0, -1.0, p1, p0)
             g = G[n - 1] if n else 0.0
             h = H[n - 2] if n >= 2 else 0.0
-            q = ((p[0] - g * q1[0] - h * q0[0]) / F[n],
-                 (p[1] - g * q1[1] - h * q0[1]) / F[n],
-                 (p[2] - g * q1[2] - h * q0[2]) / F[n])
+            q = ((p[0] - g * q1[0] - h * q0[0]) / F[n], (p[1] - g * q1[1] - h * q0[1]) / F[n], (p[2] - g * q1[2] - h * q0[2]) / F[n])
             p0, p1 = p1, p
         elif n == 0:
             q = (1.0, 0.0, 0.0)
@@ -64,22 +61,22 @@ def series(coefs, t, bfs, term=-1):
 
 @njit(**_JIT)
 def departure(coefs, bfs, term, x, y, radius, curvature, conic):
-    r2 = x*x + y*y
+    r2 = x * x + y * y
     inv = 1.0 / (radius * radius)
     t = r2 * inv
     v, d, dd = series(coefs, t, bfs, term)
     if bfs:
-        env, de, dde = t * (1-t), 1 - 2*t, -2.0
+        env, de, dde = t * (1 - t), 1 - 2 * t, -2.0
     else:
-        env, de, dde = t*t, 2*t, 2.0
-    f, df, ddf = env*v, (de*v + env*d)*inv, (dde*v + 2*de*d + env*dd)*inv*inv
+        env, de, dde = t * t, 2 * t, 2.0
+    f, df, ddf = env * v, (de * v + env * d) * inv, (dde * v + 2 * de * d + env * dd) * inv * inv
     if bfs:
         a = conic * curvature * curvature
         b = (1 + conic) * curvature * curvature
-        u, w = 1 - a*r2, 1 - b*r2
-        proj = np.sqrt(u/w)
-        log_d = 0.5 * (b/w - a/u)
-        log_dd = 0.5 * ((b/w)**2 - (a/u)**2)
-        ddf = proj * (ddf + 2*log_d*df + (log_d*log_d + log_dd)*f)
-        df, f = proj * (df + log_d*f), proj*f
-    return f, 2*x*df, 2*y*df, 2*df+4*x*x*ddf, 4*x*y*ddf, 2*df+4*y*y*ddf
+        u, w = 1 - a * r2, 1 - b * r2
+        proj = np.sqrt(u / w)
+        log_d = 0.5 * (b / w - a / u)
+        log_dd = 0.5 * ((b / w) ** 2 - (a / u) ** 2)
+        ddf = proj * (ddf + 2 * log_d * df + (log_d * log_d + log_dd) * f)
+        df, f = proj * (df + log_d * f), proj * f
+    return f, 2 * x * df, 2 * y * df, 2 * df + 4 * x * x * ddf, 4 * x * y * ddf, 2 * df + 4 * y * y * ddf

@@ -3,10 +3,10 @@ r"""面型：把 .zmx 的面参数换成内核的参数行，矢高和求交都�
 参数编号按手册（对照表见下文）。面型类只回答内核不管的事：顶点曲率、
 是否对过账、OPD 能不能算。``vertex_curvature`` 可以吃 Dual，光瞳对设计变量的导数要用。
 
-面型参数对照表：手 parN ↔ OpticStudio 参数表 ↔ .zmx 字段
+面型参数对照表：parN ↔ OpticStudio 参数表 ↔ .zmx 字段
 ====================
 
-规则：**参数语义只从 OpticStudio 手册的参数表和随文件保存的原始数据推断**。
+参数语义以公开 ZOS-API 的网格、逐面光线和往返存盘实测为准。
 
 手册出处为安装目录附带手册的纯文本提取（`manual.txt`，章节号即手册章节号）。
 
@@ -87,7 +87,7 @@ Par1=Rx, Par2=Kx`）。数值旁证：pi-A r012 面 4 的 `CURV=-0.2`（Ry=−5�
 | 4 | Zernike 归一化半径 | `PARM 4` |
 | 13–28 | x¹ … x¹⁶ 的系数 | `XDAT 1..16` |
 | 29–44 | y¹ … y¹⁶ 的系数 | `XDAT 17..32` |
-| 45–254 | Zernike Standard 项系数 | `XDAT 33..`（本项目未出现） |
+| 45–254 | Zernike Standard 项系数 | `XDAT 33..`（最多 210 项） |
 
 Y 方向曲率/圆锥仍取 LDE 列（与 Biconic 相同）。
 
@@ -110,7 +110,7 @@ Y 方向曲率/圆锥仍取 LDE 列（与 Biconic 相同）。
 LDE 半径列 = Y–Z 截面曲线的曲率半径，圆锥列 = 该曲线的圆锥常数。
 
 三件任务的 30 个轮次里 `PARM 1` 恒为 0（`PARM 0..8` 全 0、`XDAT 2 = 100` 即归一化半径），
-所以实际用到的只有"旋转半径无穷"的圆柱面分支。
+WP5 的正负 72 mm 变体另覆盖有限旋转半径与 Zernike 叠加。
 
 ### Paraxial（§2.3.1.2.58）
 
@@ -130,7 +130,7 @@ LDE 半径列 = Y–Z 截面曲线的曲率半径，圆锥列 = 该曲线的圆�
 
 三件镜头都用 Mode 1 —— **这是必须按 Mode 1 实现的原因**，用 Mode 0 或 3 会得到不同的 OPD。
 
-### Binary 2（§2.3.1.2.10，仅 pi-B 中间轮次）
+### Binary 2（§2.3.1.2.10）
 
 | 参数 | 含义 |
 |---|---|
@@ -146,21 +146,21 @@ LDE 半径列 = Y–Z 截面曲线的曲率半径，圆锥列 = 该曲线的圆�
 `n₂d′ = n₁d + (λ/2π)∇φ_t + s·N`（取 `d′·N > 0` 的根），光程加 `λφ/2π`（手册：
 "The phase adds to the path length of the ray"）。正光焦度的二元面二次项为负，与手册符号约定一致。
 
-**样本注意**：pi-B r003/r004 的四个 `BINARY_2` 面相位系数全为 0（只有项数与归一化半径），
-所以只有"零级、无相位"路径有样本，相位项本身没有 oracle 对照。
+非零相位系数的三波长实光线、PLEN、OPDX 用 `tests/fixtures/rtc/surfaces/BINARY_2.json` 回放。
+分段 PLEN 用末面与起面的累计光程之差，因此会扣掉起面自己的相位。
 
-### Fresnel（§2.3.1.2.32，仅 pi-B 一个面）
+### Fresnel（§2.3.1.2.32）
 
-求交按平面（顶点平面），折射按 Even Asphere 的局部斜率处理；参数 1–8 与 Even Asphere 相同。
-非平面基底的 Fresnel 不支持 OPD 类计算（手册明说），代码里 `Shape.opd_supported = False`，
-`opd_map` 直报 `NotImplementedError`。
+在顶点平面求交，按偶次非球面的局部斜率折射。参数 1–8 与 Even Asphere 相同。
+Fresnel 放在双胶合的第一面或第二面时，实光线都与 OpticStudio 一致。
+第二面在会聚光束中引入的光程积分尚未对账，波前计算报 `NotImplementedError`。
 
 ## `.zmx` 字段 ↔ 数据模型
 
 | `.zmx` | 含义 | 备注 |
 |---|---|---|
 | `SURF n` + 缩进行 | 第 n 面 | 缩进行才是面属性，非缩进行从第一个 `SURF` 之后就是 MFE 操作数 |
-| `TYPE` | 面型名 | `BICONICX` / `BICONICZ` / `TOROIDAL` / `PARAXIAL` / `EVENASPH` / `BINARY_2` / `FRESNELS` |
+| `TYPE` | 面型名 | 代码到面形的映射见本模块 `make` |
 | `CURV` | 曲率 1/mm（LDE 半径的倒数） | 0 表示无穷 |
 | `CONI` | 圆锥常数 | |
 | `DISZ` | 厚度 | 多重结构用 `THIC` 覆盖 |
@@ -182,13 +182,11 @@ LDE 半径列 = Y–Z 截面曲线的曲率半径，圆锥列 = 该曲线的圆�
 
 ## 已知未标定项（写进代码里会报错，不会静默近似）
 
-- BICONICZ 的 Zernike 项（三件镜头项数恒为 0）
-- TOROIDAL 的有限旋转半径分支（三件镜头半径恒为 0）
 - 用户定义面孔径（类型 8/9，需要外部孔径文件）
 - 以上全部需要 oracle（`SSAG` / `INDX` / `RAGA` 等）实测后才允许标为已验证
 
 已经实现、但尚无 oracle 数值证据（可以算，不能当交付依据）：
-Fresnel（Binary 2 的相位项已有小样本实测，生产仍拒绝）、模型玻璃（21 组表内）、MCE pickup、圆形以外的孔径与渐晕码、
+模型玻璃（21 组表内）、MCE pickup、圆形以外的孔径与渐晕码、
 Huygens PSF / STRH、DLS 的 AD 雅可比。
 
 ## 其它实测事实
@@ -222,7 +220,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import dual as D
-from . import forbes, kernel, surface_series
+from . import forbes, freeform, grating, implicit, kernel, ruled_grating, surface_series, zernike_sag
 from .zmx import Surface, TiltDecenter
 
 
@@ -289,7 +287,7 @@ class Shape:
     #: 该面型是否给光线加相位（衍射面）。相位 φ 单位 rad，加进光程：OPL += λ/(2π)·φ（手册
     #: §2.3.1.2.10「The phase adds to the path length of the ray」）。
     diffractive = False
-    #: OPD/波前是否能算。Fresnel 的求交按平面、折射按基底，手册明确说不支持 OPD。
+    #: OPD/波前是否能算。Fresnel 和 Alternate 的相位光程仍待对账。
     opd_supported = True
     #: 内核的求交方式
     mode = kernel.BRACKET
@@ -384,9 +382,10 @@ class ExtendedAsphere(Shape):
         radius = self.radius()
         if not np.isfinite(radius) or radius <= 0:
             raise NotImplementedError(f"{self.kind}: normalization radius must be positive and finite")
-        row = np.empty(surface_series.COEFF + n)
+        row = np.zeros(surface_series.COEFF + n)
         row[:kernel.ROW] = super().row()
-        row[kernel.HAS_XY] = 1
+        row[kernel.HAS_XY] += 1
+        row[surface_series.COUNT] = n
         row[surface_series.BASIS] = self.basis
         row[surface_series.RADIUS] = radius
         for i in range(n):
@@ -434,6 +433,35 @@ class OddAsphere(ExtendedOddAsphere):
         return 1.0
 
 
+class AlternateEven(EvenAsphere):
+    kind = "ALTERNAT"
+    mode = kernel.ALTERNATE
+    analytic_paraxial = True
+    opd_supported = False
+
+    def vertex_curvature(self, axis):
+        return -self.surface.curvature
+
+
+class AlternateOdd(OddAsphere):
+    kind = "ALTERNAO"
+    mode = kernel.ALTERNATE
+    opd_supported = False
+
+    def sag(self, x, y):
+        row = self.row()
+        z, gx, gy = kernel.sag(row, x, y)
+        if row[kernel.KY] != 0.:
+            # NORX/NORY 使用球面基底并单独归一化横分量，实际求交及折射使用处方的圆锥系数。
+            row[kernel.KX] = row[kernel.KY] = 0.
+            _, gx, gy = kernel.sag(row, x, y)
+        w = np.sqrt(1. + gx*gx + gy*gy)
+        return z, gx/w, gy/w
+
+    def vertex_curvature(self, axis):
+        return -self.surface.curvature
+
+
 class ExtendedPolynomial(ExtendedAsphere):
     kind = "XPOLYNOM"
     basis = surface_series.XY
@@ -475,6 +503,185 @@ class QTypeAsphere(ExtendedAsphere):
         return curvature
 
 
+class Implicit(ExtendedAsphere):
+    first = 1
+    count_param = radius_param = None
+    param_count = 0
+
+    def count(self):
+        return self.param_count if self.count_param is None else super().count()
+
+    def fill(self, row, params):
+        pass
+
+    def row(self):
+        row = super().row()
+        row[surface_series.OFFSET_X] = self.surface.curvature
+        row[surface_series.OFFSET_Y] = self.surface.conic
+        return row
+
+    def links(self, field, param=0):
+        if field == "curvature":
+            return [(surface_series.OFFSET_X, 1.0)]
+        if field == "conic":
+            return [(surface_series.OFFSET_Y, 1.0)]
+        return super().links(field, param)
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature
+
+
+class Superconic(Implicit):
+    kind = "SUPERCON"
+    basis = implicit.SUPERCONIC
+    first = 14
+    count_param = 13
+    default_count = 1
+    real_paraxial_step = True
+
+
+class Irregular(Implicit):
+    kind = "IRREGULA"
+    basis = implicit.IRREGULAR
+    param_count = 8
+
+    def radius(self):
+        if self.surface.semi_diameter <= 0 and any(self.surface.params.get(p, 0) for p in (5, 6, 7)):
+            raise NotImplementedError("Irregular aberration amplitudes require the surface clear semi-diameter")
+        return self.surface.semi_diameter or 1.0
+
+    def links(self, field, param=0):
+        if field == "semi_diameter":
+            return [(surface_series.RADIUS, 1.0)]
+        return super().links(field, param)
+
+
+class Conjugate(Implicit):
+    kind = "CONJUGAT"
+    real_paraxial_step = True
+    basis = implicit.CONJUGATE
+    param_count = 6
+
+    def row(self):
+        row = super().row()
+        if not all(row[surface_series.COEFF + i] for i in (2, 5)):
+            raise NotImplementedError("Conjugate construction points need nonzero axial distances")
+        return row
+
+
+class OffAxisConic(Implicit):
+    kind = "OFFAXISCF"
+    basis = freeform.OFFAXIS
+    first = 16
+    count_param = 14
+    radius_param = 15
+    default_count = 0
+    default_radius = 100.0
+    limit = 239
+
+    def row(self):
+        row = super().row()
+        row[surface_series.EXTRAPOLATE] = self.surface.params.get(13, 0.0)
+        return row
+
+    def links(self, field, param=0):
+        if field == "param" and param == 13:
+            return [(surface_series.EXTRAPOLATE, 1.0)]
+        return super().links(field, param)
+
+
+class QFreeform(Implicit):
+    kind = "QFREEFORM"
+    basis = freeform.QFREE
+    first = 13
+    count_param = 3
+    radius_param = 4
+    default_count = 0
+    default_radius = 5.0
+    limit = freeform.MAX_POWER
+
+    def power(self):
+        power = super().count()
+        if power > 4:
+            raise NotImplementedError("Q-type freeform above radial power 4")
+        return power
+
+    def count(self):
+        p = self.power()
+        return max(0, (p - 4) // 2 + 1) + sum(2 * ((p - m) // 2 + 1) for m in range(1, p + 1))
+
+    def row(self):
+        row = super().row()
+        row[surface_series.COUNT] = self.power()
+        row[surface_series.EXTRAPOLATE] = self.surface.params.get(1, 0.0)
+        row[surface_series.OBSCURATION] = self.surface.params.get(2, 0.0)
+        return row
+
+    def links(self, field, param=0):
+        if field == "param" and param in (1, 2):
+            return [(surface_series.EXTRAPOLATE if param == 1 else surface_series.OBSCURATION, 1.0)]
+        return super().links(field, param)
+
+    def vertex_curvature(self, axis):
+        amplitude = self.surface.params.get(self.first, 0.0) if self.power() == 4 else 0.0
+        radius = self.radius()
+        return self.surface.curvature + 2 * amplitude / (radius * radius)
+
+
+class Chebyshev(Shape):
+    kind = "CHEBYSHV"
+    mode = kernel.CHEBYSHEV
+    verified = True
+    analytic_paraxial = True
+
+    def row(self):
+        from . import chebyshev
+
+        params = self.surface.params
+        nx, ny, rx, ry = chebyshev.settings(params)
+        n = (nx + 1) * (ny + 1) - 1
+        row = np.zeros(surface_series.COEFF + n)
+        row[kernel.CX] = row[kernel.CY] = self.surface.curvature
+        row[kernel.HAS_XY] = 1
+        row[surface_series.BASIS] = surface_series.CHEBYSHEV
+        row[surface_series.COUNT], row[surface_series.RADIUS] = nx, ny
+        row[surface_series.OFFSET_X], row[surface_series.OFFSET_Y] = rx, ry
+        row[surface_series.COEFF:] = [params.get(13 + i, 0.) for i in range(n)]
+        return row
+
+    def links(self, field, param=0):
+        if field == "curvature":
+            return Shape.links(self, field)
+        if field == "param":
+            if param in (1, 2):
+                raise ValueError("Chebyshev orders are discrete")
+            if param in (3, 4):
+                return [(surface_series.OFFSET_X if param == 3 else surface_series.OFFSET_Y, 1.)]
+            if 13 <= param < 13 + (self.surface.params.get(1, 1)+1)*(self.surface.params.get(2, 1)+1)-1:
+                return [(surface_series.COEFF + param - 13, 1.)]
+        return []
+
+
+class Polynomial(Shape):
+    kind = "POLYNOMI"
+    verified = False
+    analytic_paraxial = True
+
+    def fill(self, row, params):
+        for j in range(4):
+            row[kernel.XP + 2*j + 1] = params.get(1 + j, 0.0)
+            row[kernel.YP + 2*j + 1] = params.get(5 + j, 0.0)
+
+    def links(self, field, param=0):
+        if field == "param" and 1 <= param <= 8:
+            start = kernel.XP if param <= 4 else kernel.YP
+            return [(start + 2*((param - 1) % 4) + 1, 1.0)]
+        return []
+
+    def vertex_curvature(self, axis):
+        return 2 * self.surface.params.get(1 if axis == "x" else 5, 0.0)
+
+
 class Tilted(Shape):
     kind = "TILTSURF"
     verified = True
@@ -490,6 +697,82 @@ class Tilted(Shape):
         return []
 
     def vertex_curvature(self, axis):
+        return 0.0
+
+
+class ZernikeStandardSag(ExtendedAsphere):
+    kind = "SZERNSAG"
+    basis = surface_series.STANDARD
+    limit = 231
+    default_extrapolate = 1
+    centered_parameters = True
+
+    def fill(self, row, params):
+        super().fill(row, params)
+        _radial(row, params)
+
+    def row(self):
+        row = super().row()
+        params = self.surface.params
+        row[surface_series.EXTRAPOLATE] = params.get(0, self.default_extrapolate)
+        if self.centered_parameters:
+            row[surface_series.OFFSET_X] = params.get(9, 0.0)
+            row[surface_series.OFFSET_Y] = params.get(10, 0.0)
+        return row
+
+    def links(self, field, param=0):
+        if field == "param":
+            if param == 0:
+                raise ValueError("Zernike extrapolation is a discrete parameter")
+            if self.centered_parameters and param in (9, 10):
+                return [(surface_series.OFFSET_X if param == 9 else surface_series.OFFSET_Y, 1.0)]
+            if 1 <= param <= 8:
+                return [(kernel.EVEN + param - 1, 1.0)]
+        return super().links(field, param)
+
+    def defocus_curvature(self):
+        if self.count() < 4:
+            return 0.0
+        scale = 4 if self.basis == surface_series.FRINGE else 4*np.sqrt(3.)
+        radius = self.radius()
+        return scale*self.surface.params.get(self.first + 3, 0.0)/(radius*radius)
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature + 2*self.surface.params.get(1, 0.0) + self.defocus_curvature()
+
+    def petzval_curvature(self):
+        return self.surface.curvature
+
+
+class ZernikeFringeSag(ZernikeStandardSag):
+    kind = "FZERNSAG"
+    basis = surface_series.FRINGE
+    limit = 37
+
+
+class ZernikeAnnularSag(ZernikeStandardSag):
+    kind = "AZERNSAG"
+    basis = surface_series.ANNULAR
+    limit = 80
+    first = 16
+    count_param = 14
+    radius_param = 15
+    centered_parameters = False
+
+    def row(self):
+        row = super().row()
+        epsilon = self.surface.params.get(13, 0.0)
+        if not 0 <= epsilon < 1:
+            raise ValueError("annular obscuration must be in [0, 1)")
+        row[surface_series.OBSCURATION] = epsilon
+        return np.concatenate((row, zernike_sag.annular_recurrence(epsilon)))
+
+    def links(self, field, param=0):
+        if field == "param" and param == 13:
+            raise NotImplementedError("annular obscuration as a design variable")
+        return super().links(field, param)
+
+    def defocus_curvature(self):
         return 0.0
 
 
@@ -525,16 +808,30 @@ class Biconic(Shape):
         return 0.0 if _val(rx) == 0.0 else 1.0 / rx
 
 
-class BiconicZernike(Biconic):
-    """Biconic 基底 + x^1..x^16 / y^1..y^16 多项式（参数 13–44）+ Zernike（未实现）。"""
+class BiconicZernike(ZernikeStandardSag, Biconic):
+    """双锥基底、独立 X/Y 幂级数与 Zernike Standard 展开。"""
 
     kind = "BICONICZ"
-    verified = True
+    first = 45
+    limit = 210
+    count_param = 3
+    radius_param = 4
+    default_radius = 1.
+    default_extrapolate = 0
+    centered_parameters = False
+    @property
+    def mode(self):
+        return kernel.EXTRAPOLATED_INTERSECTION if self.count() and not self.surface.params.get(0, 0) else kernel.BRACKET
+
+    @property
+    def analytic_paraxial(self):
+        return self.count() > 0
+
+    def row(self):
+        return super().row() if self.count() else Shape.row(self)
 
     def fill(self, row, params) -> None:
-        if int(params.get(3, 0.0)):
-            raise NotImplementedError("BICONICZ 的 Zernike 项未实现（三件任务的 30 个轮次里项数恒为 0，没有标定数据）")
-        super().fill(row, params)
+        Biconic.fill(self, row, params)
         for i in range(1, 17):
             row[kernel.XP + i - 1] = params.get(12 + i, 0.0)
             row[kernel.YP + i - 1] = params.get(28 + i, 0.0)
@@ -544,44 +841,74 @@ class BiconicZernike(Biconic):
             return [(kernel.XP + param - 13, 1.0)]
         if field == "param" and 29 <= param <= 44:
             return [(kernel.YP + param - 29, 1.0)]
-        return super().links(field, param)
+        if field == "param" and (param == 0 or param >= 3):
+            return ExtendedAsphere.links(self, field, param)
+        return Biconic.links(self, field, param)
 
     def vertex_curvature(self, axis: str):
         # x²、y² 项（参数 14、30）改变顶点曲率，OpticStudio 的近轴量同样计入（2026-11-05 实测 EFLX、EFLY、ENPP）
-        return super().vertex_curvature(axis) + 2.0 * self.surface.params.get(14 if axis == "x" else 30, 0.0)
+        return Biconic.vertex_curvature(self, axis) + 2.0 * self.surface.params.get(14 if axis == "x" else 30, 0.0) + self.defocus_curvature()
 
     def petzval_curvature(self):
         return self.surface.curvature
 
 
-class Toroidal(Shape):
-    """旋转半径 = 0（无穷）时是圆柱面：Y 方向二次曲线 + 参数 2..8 的 y²..y¹⁴ 项；有限半径未标定。"""
+class Toroidal(ZernikeStandardSag):
+    """绕平行于 Y 轴的直线旋转 Y–Z 截面，再叠加 Zernike Standard 矢高。"""
 
     kind = "TOROIDAL"
-    verified = True
+    basis = surface_series.TOROIDAL
+    centered_parameters = False
+    default_extrapolate = 0
+    mode = kernel.BRACKET
 
-    def fill(self, row, params) -> None:
-        if params.get(1, 0.0) != 0.0:
-            raise NotImplementedError("TOROIDAL 有限旋转半径未标定（三件镜头全为 0）")
-        if int(params.get(13, 0.0)):
-            raise NotImplementedError("TOROIDAL 的 Zernike 项未实现")
-        row[kernel.CY] = self.surface.curvature
-        row[kernel.KY] = self.surface.conic
-        for i in range(1, 8):
-            row[kernel.YP + 2 * i - 1] = params.get(1 + i, 0.0)
+    @property
+    def extended(self):
+        return self.count() != 0 or _val(self.surface.params.get(1, 0.0)) != 0.0
+
+    @property
+    def analytic_paraxial(self):
+        return self.extended
+
+    def row(self):
+        if not self.extended:
+            return Shape.row(self)
+        row = super().row()
+        base = [self.surface.curvature, self.surface.conic, *(self.surface.params.get(i, 0.0) for i in range(1, 9))]
+        return np.concatenate((row, base))
+
+    def fill(self, row, params):
+        if not self.extended:
+            row[kernel.CY] = self.surface.curvature
+            row[kernel.KY] = self.surface.conic
+            for i in range(1, 8):
+                row[kernel.YP + 2*i - 1] = params.get(1+i, 0.0)
 
     def links(self, field, param=0):
+        if self.extended:
+            end = surface_series.COEFF + self.count()
+            if field == "curvature":
+                return [(end, 1.)]
+            if field == "conic":
+                return [(end+1, 1.)]
+            if field == "param" and 1 <= param <= 8:
+                return [(end+1+param, 1.)]
+            return super().links(field, param)
         if field == "curvature":
             return [(kernel.CY, 1.0)]
         if field == "conic":
             return [(kernel.KY, 1.0)]
         if field == "param" and 2 <= param <= 8:
-            return [(kernel.YP + 2 * (param - 1) - 1, 1.0)]
+            return [(kernel.YP + 2*(param-1) - 1, 1.0)]
         return []
 
-    def vertex_curvature(self, axis: str):
-        # y² 项（参数 2）改变顶点曲率，OpticStudio 的近轴量同样计入（2026-11-05 实测 EFLY、ENPP）
-        return 0.0 if axis == "x" else self.surface.curvature + 2.0 * self.surface.params.get(2, 0.0)
+    def vertex_curvature(self, axis):
+        if axis == "x":
+            rotation = self.surface.params.get(1, 0.0)
+            base = 1 / rotation if _val(rotation) else 0.0
+        else:
+            base = self.surface.curvature + 2.0*self.surface.params.get(2, 0.0)
+        return base + self.defocus_curvature()
 
     def petzval_curvature(self):
         return self.surface.curvature
@@ -601,62 +928,308 @@ class Paraxial(Shape):
         return [(kernel.FOCAL, 1.0)] if field == "param" and param == 1 else []
 
 
-class Binary2(EvenAsphere):
-    """偶次非球面基底 + 相位 φ = M·Σ_{i=1..N} A_i ρ^(2i)（手册 §2.3.1.2.10）。
+class ParaxialXY(Shape):
+    """平面上的两轴独立光焦度，按折射率加权的光线斜率传递。"""
 
-    参数表：0 = 衍射级次 M，1–8 = 基底的非球面项，13 = 最大项数 N，14 = 归一化半径 r_n，
-    15 起 = 系数 A_1(ρ²)、A_2(ρ⁴)…（单位 rad，手册原文 "Coefficient in radians on ρ^2"…）。ρ² = (x² + y²)/r_n²。
-    r_n 缺省或为 0 时取 100（2026-11-05 OpticStudio 实测，读数与显式写 100 相同）。
+    kind = "PARAX_XY"
+    mode = kernel.ANAMORPHIC
+    verified = True
+    analytic_paraxial = True
 
-    符号约定（手册 BINARY 1 的 "Coefficients Sign Conventions"）：正光焦度的二元面
-    二次相位系数为负，且它给边缘光线加的是**负**光程——与 OPL += λ/(2π)·φ 一致。
-    """
-
-    kind = "BINARY_2"
-    verified = False
-    diffractive = True
-    mode = kernel.BRACKET
-
-    def _norm_radius(self) -> float:
-        return self.surface.params.get(14, 0.0) or 100.0
-
-    def fill(self, row, params) -> None:
-        super().fill(row, params)
-        terms = int(params.get(13, 0.0))
-        if terms > kernel.MAX_PHASE_TERMS:
-            raise NotImplementedError(f"BINARY_2 相位项数 {terms} 超过内核上限 {kernel.MAX_PHASE_TERMS}")
-        row[kernel.NTERM] = max(terms, 0)
-        row[kernel.ORDER] = params.get(0, 1.0)
-        row[kernel.RN] = self._norm_radius()
-        for i in range(1, terms + 1):
-            row[kernel.PHASE + i - 1] = params.get(14 + i, 0.0)
+    def fill(self, row, params):
+        row[kernel.POWER_X] = params.get(1, 0.)
+        row[kernel.POWER_Y] = params.get(2, 0.)
 
     def links(self, field, param=0):
-        if field == "param" and param in (0, 13, 14):
-            raise NotImplementedError(f"BINARY_2 的参数 {param}（衍射级次、项数、归一化半径）没有实现导数，不能作优化变量")
-        if field == "param" and param >= 15:
-            # 项数之外的系数不进实光线的相位；A_1 仍进近轴量，由 phase_power 单独传递
-            return [(kernel.PHASE + param - 15, 1.0)] if param < 15 + int(self.surface.params.get(13, 0.0)) else []
+        if field == "param" and param in (1, 2):
+            return [(kernel.POWER_X if param == 1 else kernel.POWER_Y, 1.)]
+        return []
+
+    def vertex_curvature(self, axis):
+        return 0.
+
+
+class PhaseSurface:
+    diffractive = True
+    mode = kernel.DIFFRACT
+    order_param = 0
+    unit = 1.0
+
+    def row(self):
+        row = super().row()
+        row[kernel.HAS_XY] = 0.
+        row[kernel.NTERM] = self.count()
+        row[kernel.ORDER] = self.unit * self.surface.params.get(self.order_param, 1.)
+        return row
+
+    def phase_power(self, wavelength_um):
+        return 0.
+
+    def links(self, field, param=0):
+        if field == "param" and param == self.order_param:
+            raise NotImplementedError("diffraction order is discrete")
         return super().links(field, param)
 
-    def phase_power(self, wavelength_um: float):
-        """相位的二次项给的近轴光焦度：φ ≈ M·A_1·r²/r_n²，n'u' = n·u + (λ/2π)·∂φ/∂y = n·u − y·光焦度。OpticStudio 的近轴量同样计入（2026-11-05 实测 ENPP）。
 
-        不看项数：原始文件写 N=0 且带 A_1 时，OpticStudio 的实光线不用 A_1，近轴量却用（2026-11-05 实测，另存后 A_1 被删，两者才一致）。
-        """
+class Binary2(PhaseSurface, ExtendedAsphere):
+    """偶次非球面基底；归一化相位系数以弧度计。实光线使用项数截断，近轴光焦度读取首项。"""
+
+    kind = "BINARY_2"
+
+    def fill(self, row, params):
+        Shape.fill(self, row, params)
+        _radial(row, params)
+
+    def links(self, field, param=0):
+        if field == "param" and 1 <= param <= 8:
+            return [(kernel.EVEN + param - 1, 1.)]
+        return super().links(field, param)
+
+    def vertex_curvature(self, axis):
+        return EvenAsphere.vertex_curvature(self, axis)
+
+    def phase_power(self, wavelength_um):
         params = self.surface.params
-        rn = self._norm_radius()
-        return -wavelength_um * 1e-3 / (2.0 * np.pi) * 2.0 * params.get(0, 1.0) * params.get(15, 0.0) / (rn * rn)
+        radius = self.radius()
+        return -wavelength_um * 1e-3 / np.pi * params.get(0, 1.) * params.get(15, 0.) / (radius * radius)
+
+
+class Binary1(Binary2):
+    kind = "BINARY_1"
+    basis = surface_series.XY
+    limit = 230
+    real_paraxial_step = True
+
+    def row(self):
+        row = super().row()
+        if self.surface.params.get(9, 0.):
+            row[surface_series.BASIS] = surface_series.ABSOLUTE_XY
+        return row
+
+    def links(self, field, param=0):
+        if field == "param" and param == 9:
+            raise ValueError("Binary 1 absolute coordinates is a discrete parameter")
+        return super().links(field, param)
+
+    def phase_power(self, wavelength_um):
+        return 0.
+
+
+class FringePhase(PhaseSurface, ZernikeFringeSag):
+    kind = "FZERNPHA"
+    basis = surface_series.FRINGE_PHASE
+    unit = 2*np.pi
+    centered_parameters = False
+
+    def fill(self, row, params):
+        Shape.fill(self, row, params)
+
+    def row(self):
+        row = super().row()
+        row[surface_series.EXTRAPOLATE] = self.surface.params.get(1, 0.)
+        return row
+
+    def links(self, field, param=0):
+        if field == "param" and param in (0, 1):
+            raise NotImplementedError("diffraction order and extrapolation are discrete")
+        return ExtendedAsphere.links(self, field, param)
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature
+
+
+class StandardPhase(FringePhase):
+    kind = "SZERNPHA"
+    basis = surface_series.STANDARD_PHASE
+    limit = 231
+
+
+class AnnularPhase(StandardPhase):
+    kind = "AZERNPHA"
+    basis = surface_series.ANNULAR
+    limit = 80
+
+    def row(self):
+        row = super().row()
+        epsilon = self.surface.params.get(2, 0.)
+        if not 0 <= epsilon < 1:
+            raise ValueError("annular obscuration must be in [0, 1)")
+        row[surface_series.OBSCURATION] = epsilon
+        return np.concatenate((row, zernike_sag.annular_recurrence(epsilon)))
+
+    def links(self, field, param=0):
+        if field == "param" and param == 2:
+            raise NotImplementedError("annular obscuration as a design variable")
+        return super().links(field, param)
+
+
+class RuledGrating(Implicit):
+    diffractive = True
+    mode = kernel.RULED
+    real_exit_pupil = True
+    order_param = 0
+    default_order = 1.
+    series_count = 13
+    count_param = None
+    max_terms = 240
+
+    def count(self):
+        if self.series_count is None:
+            return self.param_count
+        n = self.surface.params.get(self.series_count, 0)
+        if not 0 <= n <= self.max_terms or n != int(n):
+            raise ValueError(f"{self.kind}: grating term count must be an integer in [0, {self.max_terms}]")
+        return 14 + int(n)
+
+    def row(self):
+        row = super().row()
+        if self.series_count is not None and not row[surface_series.COEFF+13]:
+            row[surface_series.COEFF+13] = 100.
+        row[kernel.ORDER] = 2*np.pi*self.surface.params.get(self.order_param, self.default_order)
+        row[kernel.NTERM] = 1
+        return row
+
+    def links(self, field, param=0):
+        if field == "param" and param in (self.order_param, self.series_count):
+            raise ValueError("grating order and term count are discrete")
+        return super().links(field, param)
+
+    def phase_power(self, wavelength_um):
+        return 0.
+
+
+class RadialGrating(RuledGrating):
+    kind = "RGRATING"
+    basis = ruled_grating.RADIAL
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature + 2*self.surface.params.get(1, 0.)
+
+    def links(self, field, param=0):
+        if field == "param" and param == 9:
+            raise ValueError("radial grating mode is discrete")
+        return super().links(field, param)
+
+
+class ToroidalGrating(RuledGrating):
+    kind = "TOROGRAT"
+    basis = ruled_grating.TOROIDAL
+    order_param = 3
+    default_order = 0.
+    param_count = 3
+    series_count = None
+
+    def vertex_curvature(self, axis):
+        if axis == "y":
+            return self.surface.curvature
+        rx = self.surface.params.get(1, 0.)
+        return 1. / rx if _val(rx) else 0.
+
+
+class EllipticalGrating(RuledGrating):
+    kind = "ELLIGRAT"
+    basis = grating.ELLIPTICAL1
+    order_param = 2
+    default_order = 0.
+    real_paraxial_step = True
+    paraxial_diffraction = False
+
+    def vertex_curvature(self, axis):
+        params = self.surface.params
+        factor = params.get(3 if axis == "x" else 4, 0.)
+        term = 17 if axis == "x" else 19
+        radius = params.get(14, 100.)
+        curvature = params.get(5, 0.) * factor * factor
+        if params.get(13, 0.) >= term-14:
+            curvature += 2*params.get(term, 0.)/(radius*radius)
+        return curvature
+
+
+class EllipticalGrating2(EllipticalGrating):
+    kind = "ELLIGRA2"
+    basis = grating.ELLIPTICAL2
+    real_paraxial_step = False
+
+    def vertex_curvature(self, axis):
+        return 0.
+
+
+class VariableLineGrating(RuledGrating):
+    kind = "VARLSGRT"
+    basis = grating.VARIABLE
+    order_param = 1
+    default_order = 0.
+    series_count = None
+    param_count = 5
+    real_paraxial_step = True
+
+
+class DiffractionGrating(PhaseSurface, ExtendedPolynomial):
+    kind = "DGRATING"
+    order_param = 2
+    unit = 2000*np.pi
+    real_exit_pupil = True
+
+    def count(self):
+        return 2
+
+    def radius(self):
+        return 1.
+
+    def row(self):
+        row = super().row()
+        row[surface_series.COEFF:]= (0., self.surface.params.get(1, 0.))
+        return row
+
+    def links(self, field, param=0):
+        if field == "param" and param == 1:
+            return [(surface_series.COEFF+1, 1.)]
+        if field == "param" and param != self.order_param:
+            return []
+        return PhaseSurface.links(self, field, param)
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature
+
+
+class Hologram1(PhaseSurface, ExtendedAsphere):
+    kind = "HOLOGRM1"
+    basis = surface_series.HOLOGRAM1
+    first = 1
+    count_param = radius_param = None
+    order_param = 8
+    real_paraxial_step = True
+    real_exit_pupil = True
+
+    def count(self):
+        return 7
+
+    def row(self):
+        row = super().row()
+        beams = row[surface_series.COEFF:]
+        if self.surface.params.get(13, 0.) or beams[6] <= 0 or not np.any(beams[:3]) or not np.any(beams[3:6]):
+            raise NotImplementedError("surface hologram needs two construction points and a positive construction wavelength")
+        row[surface_series.OFFSET_X] = self.surface.curvature
+        row[surface_series.OFFSET_Y] = self.surface.conic
+        return row
+
+    def links(self, field, param=0):
+        links = super().links(field, param)
+        if field in ("curvature", "conic"):
+            links.append((surface_series.OFFSET_X if field == "curvature" else surface_series.OFFSET_Y, 1.))
+        return links
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature
+
+
+class Hologram2(Hologram1):
+    kind = "HOLOGRM2"
+    basis = surface_series.HOLOGRAM2
 
 
 class Fresnel(EvenAsphere):
-    """平面求交 + 偶次非球面基底的折射（手册 §2.3.1.2.32）。
-
-    手册原文："The surface intercept is determined by computing the intersection of the
-    incoming ray with a plane. Once the plane intercept points are found, the surface is
-    then treated as generally curved for the purposes of refraction into the next medium."
-    另外手册明说 Fresnel 不支持 OPD，所以 ``opd_supported = False``。
-    """
+    """平面求交，按偶次非球面基底的法线折射。会聚光束的相位积分尚未对账。"""
 
     kind = "FRESNELS"
     verified = False
@@ -664,28 +1237,31 @@ class Fresnel(EvenAsphere):
     mode = kernel.PLANE
 
     def sag(self, x, y):
-        zero = np.zeros(np.broadcast(np.asarray(x), np.asarray(y)).shape)
-        return zero, zero, zero
+        _, zx, zy = super().sag(x, y)
+        return np.zeros_like(zx), zx, zy
 
 
 _SHAPES = {
     "STANDARD": Standard,
     "COORDBRK": Standard,
     "EVENASPH": EvenAsphere,
-    **{cls.kind: cls for cls in (OddAsphere, ExtendedAsphere, ExtendedOddAsphere, ExtendedPolynomial, QTypeAsphere, Tilted)},
+    **{cls.kind: cls for cls in (OddAsphere, AlternateEven, AlternateOdd, ExtendedAsphere, ExtendedOddAsphere, ExtendedPolynomial, QTypeAsphere, Tilted,
+                                 Superconic, Irregular, Conjugate, OffAxisConic, QFreeform, Chebyshev, Polynomial, ZernikeFringeSag, ZernikeStandardSag, ZernikeAnnularSag)},
     "BICONICX": Biconic,
     "BICONIC": Biconic,
     "BICONICZ": BiconicZernike,
     "TOROIDAL": Toroidal,
     "PARAXIAL": Paraxial,
-    "BINARY_2": Binary2,
+    "PARAX_XY": ParaxialXY,
+    **{cls.kind: cls for cls in (Binary1, Binary2, RadialGrating, ToroidalGrating, EllipticalGrating, EllipticalGrating2, VariableLineGrating, DiffractionGrating, FringePhase, StandardPhase, AnnularPhase, Hologram1, Hologram2)},
     "FRESNELS": Fresnel,
     "FRESNEL": Fresnel,
 }
 
 
 def make(surface: Surface) -> Shape:
-    cls = _SHAPES.get(surface.type.upper())
+    kind = surface.type.upper()
+    cls = _SHAPES.get(kind)
     if cls is None:
         raise NotImplementedError(f"面型 {surface.type} 不在复现范围内")
     return cls(surface)
@@ -707,17 +1283,28 @@ def aperture_row(item, aiming: bool) -> np.ndarray:
     return np.array([code, s.ap_min, s.ap_max, s.ap_dx, s.ap_dy, (item.semi or s.ap_max) if code == 10 else 0.0, epsilon], dtype=float)
 
 
+def alternate_start(surfaces):
+    """已对过账的反向根路径，返回第一个 Alternate 面号。"""
+    first = next((s.index for s in surfaces if s.type in ("ALTERNAT", "ALTERNAO")), None)
+    if first is not None and (any(s.has_pose or s.mirror for s in surfaces)
+                              or any(s.type != "STANDARD" or s.conic for s in surfaces if s.index > first)):
+        raise NotImplementedError("Alternate surfaces require a coaxial transmitting lens followed by spherical or plane Standard surfaces")
+    return first
+
+
 def pack(system) -> kernel.Packed:
     """把系统排成内核数据。"""
     items = system.items
     aiming = system.lens.ray_aiming > 0
     rows = [it.shape.row() for it in items]
-    if any(len(row) != kernel.ROW for row in rows):
+    first = alternate_start(system.lens.surfaces)
+    modes = [kernel.REVERSE_SPHERE if first is not None and it.index > first else it.shape.mode for it in items]
+    if first is not None or any(len(row) != kernel.ROW for row in rows):
         parameters = (np.concatenate(rows), np.cumsum([0, *(len(row) for row in rows)], dtype=np.int64))
     else:
         parameters = np.asarray(rows)
     return kernel.Packed(
-        mode=np.array([it.shape.mode for it in items], dtype=np.int64),
+        mode=np.array(modes, dtype=np.int64),
         P=parameters,
         AP=np.array([aperture_row(it, aiming) for it in items], dtype=np.float64),
         vz=np.array([it.vertex_z for it in items], dtype=np.float64),
