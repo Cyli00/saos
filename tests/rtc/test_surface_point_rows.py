@@ -91,14 +91,16 @@ def test_surface_phase_and_best_fit_jacobian(case,tmp_path):
         ("SPHS",1,1,[.3,-.4]),("SPHD",1,0,[-.7,.2]),("PSLP",1,1,[.3,-.4]),
         ("BFSD",2,0,[]),("OGSS",2,0,[.3,-.4]))])
     jac=b.merit_jacobian()
+
+    def values(key, parameter):
+        b.set_param(key, parameter)
+        return np.array([r["value"] for r in b.merit_rows()])
+
     for col,key in enumerate(jac["variables"]):
         x=b.get_param(key)
         h=1e-7
-        def values(delta):
-            b.set_param(key,x+delta)
-            return np.array([r["value"] for r in b.merit_rows()])
         try:
-            independent=(values(h)-values(-h))/(2*h)
+            independent=(values(key, x+h)-values(key, x-h))/(2*h)
         finally:
             b.set_param(key,x)
         assert np.array(jac["variable_effects"]["rows"])[:,col] == pytest.approx(independent, abs=1e-8, rel=1e-5)

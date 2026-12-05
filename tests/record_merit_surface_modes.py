@@ -1,12 +1,11 @@
 """对账面相位及倾斜矢高，记录尚待实现行的真实返回值。"""
 
-import math
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from case_variants import CASES
-from record_operand_truth import DEST
+from record_operand_truth import DEST, capture_operand
 from record_rays import _save
 from rtc.zmx import decode_zmx_bytes
 
@@ -27,31 +26,28 @@ def record(zos):
                     path.write_text(text[:start]+block+text[stop:],encoding="utf-16")
                 zos.load(path)
                 rows = []
-                def capture(n,i,j,d):
-                    v=zos.operand(n,i,j,d)
-                    rows.append([n,i,j,d,v if math.isfinite(v) else None])
                 for s in (1,2):
                     for x,y in ((.3,-.4),(-.7,.2)):
                         if kind == "phase" and s == 1:
                             for mode, rem in ((1,0),(2,0)):
                                 for ori in range(4):
-                                    capture("PSLP",s,mode,[x,y,rem,ori])
+                                    capture_operand(zos, rows, "PSLP",s,mode,[x,y,rem,ori])
                                 for sel in (0,):
-                                    capture("SPHS",s,mode,[x,y,sel,rem])
+                                    capture_operand(zos, rows, "SPHS",s,mode,[x,y,sel,rem])
                         else:
-                            capture("SPHS",s,1,[x,y,0,0])
-                            capture("PSLP",s,1,[x,y,0,2])
+                            capture_operand(zos, rows, "SPHS",s,1,[x,y,0,0])
+                            capture_operand(zos, rows, "PSLP",s,1,[x,y,0,2])
                         for sel in range(5):
-                            capture("SPHD",s,0,[x,y,sel])
+                            capture_operand(zos, rows, "SPHD",s,0,[x,y,sel])
                         for tilt in ((.13,0.,0.,0.),(0.,12.,0.,0.),(.1,-7.,3.,11.)):
-                            capture("TSAG",s,1,[x,y,*tilt])
+                            capture_operand(zos, rows, "TSAG",s,1,[x,y,*tilt])
                         for k in (0,1,2,6):
-                            capture("BFSD",s,k,[0.,.8])
+                            capture_operand(zos, rows, "BFSD",s,k,[0.,.8])
                 if kind=="base":
                     for w,f,fx in ((1,1,10.),(2,2,25.)):
                         for n in ("MECA","MECS","MECT"):
-                            capture(n,0,w,[f,fx,.1,-.3])
+                            capture_operand(zos, rows, n,0,w,[f,fx,.1,-.3])
                         for code in range(4):
-                            capture("ERFP",1,w,[f,code,.4,0.])
+                            capture_operand(zos, rows, "ERFP",1,w,[f,code,.4,0.])
                 _save(folder / (path.stem+".json"), {"case":case,"rows":rows,
                       **({"zmx":decode_zmx_bytes(path.read_bytes())} if kind=="phase" else {})})

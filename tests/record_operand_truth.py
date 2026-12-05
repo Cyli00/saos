@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,8 +16,13 @@ MODULES = {"math": "record_math_operands", "ray": "record_ray_operands", "ghost"
 NAMES = ("enum", "layouts", *MODULES)
 
 
+def capture_operand(zos, rows, name, int1, int2, data):
+    value = zos.operand(name, int1, int2, data)
+    rows.append([name, int1, int2, list(data), value if math.isfinite(value) else None])
+
+
 def record_enum():
-    import clr
+    importlib.import_module("clr")
     import System
     from System.Reflection import Assembly
 
