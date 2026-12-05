@@ -1,0 +1,332 @@
+{
+  "case": "sequential",
+  "wavelength_um": 0.5876,
+  "threshold_waves": 0.07142857142857142,
+  "trials": 1000,
+  "seed": 734171,
+  "distribution": "uniform",
+  "compensation": "none",
+  "TIND_halfwidth": 0.001,
+  "variable_keys": [
+    "1.curvature",
+    "2.curvature",
+    "3.curvature",
+    "3.thickness"
+  ],
+  "cycle_limit": 50,
+  "rtc_optimizer_seconds_limit": 75,
+  "designs": {
+    "nominal": {
+      "optimizer_s": 0.9514547000289895,
+      "iterations": 17,
+      "optimizer_stop": null,
+      "variables": [
+        0.016284424202305664,
+        -0.022748374713971255,
+        -0.007727361667957268,
+        97.18179082655183
+      ],
+      "weighted_merit": 0.00030030843268843787,
+      "scaled_bound_violation": 1.5631940186722204e-15,
+      "mc_s": 2.737847700016573,
+      "passed": 307,
+      "yield": 0.307,
+      "trace_failures": 0,
+      "efl_mm": 100.00000000000016,
+      "nominal_rwce_waves": 0.0009960103926072489,
+      "as_built_rms_waves_p50_p90": [
+        0.11686560031000581,
+        0.2281554720579123
+      ],
+      "wilson95_yield": [
+        0.27919575142340997,
+        0.3362813773520143
+      ],
+      "optimizer_samples_s": [
+        0.9755384000018239,
+        0.9514547000289895,
+        0.9868838000111282,
+        0.9247755999676883,
+        0.7760256999754347
+      ],
+      "optimizer_feasible": true
+    },
+    "ASBL": {
+      "optimizer_s": 4.637887099990621,
+      "iterations": 50,
+      "optimizer_stop": null,
+      "variables": [
+        0.015836019427327437,
+        -0.020414860063314427,
+        -0.007537072465552228,
+        97.1891560186049
+      ],
+      "weighted_merit": 0.03887329364536445,
+      "scaled_bound_violation": 2.791999023088465e-08,
+      "optimizer_feasible": false,
+      "mc_s": 1.8866413999930955,
+      "passed": 330,
+      "yield": 0.33,
+      "trace_failures": 0,
+      "efl_mm": 99.99999720800098,
+      "nominal_rwce_waves": 0.00727811489895252,
+      "as_built_rms_waves_p50_p90": [
+        0.10819656255416549,
+        0.21062619749518885
+      ],
+      "wilson95_yield": [
+        0.3015555405204304,
+        0.35974555736465835
+      ],
+      "optimizer_samples_s": [
+        4.637887099990621,
+        4.725448700017296,
+        5.2441669999971054,
+        4.430260699999053,
+        4.5672376999864355
+      ]
+    },
+    "TOLR": {
+      "optimizer_s": 4.665427999978419,
+      "iterations": 18,
+      "optimizer_stop": null,
+      "variables": [
+        0.019303745866300088,
+        -0.021398009295895467,
+        -0.005037202676173473,
+        96.52246545778647
+      ],
+      "weighted_merit": 0.07773483257662005,
+      "scaled_bound_violation": 1.1273576205894643e-09,
+      "mc_s": 2.1645726000424474,
+      "passed": 295,
+      "yield": 0.295,
+      "trace_failures": 0,
+      "efl_mm": 99.99999988726424,
+      "nominal_rwce_waves": 0.02754150119890819,
+      "as_built_rms_waves_p50_p90": [
+        0.11857679735214505,
+        0.24702323791074815
+      ],
+      "wilson95_yield": [
+        0.26756241055666713,
+        0.32400656042241044
+      ],
+      "optimizer_samples_s": [
+        4.665427999978419,
+        4.510102500033099,
+        5.614987200009637,
+        4.6849236999987625,
+        4.429442699998617
+      ],
+      "optimizer_feasible": false
+    },
+    "HYLD": {
+      "optimizer_s": 1.4888428999693133,
+      "iterations": 15,
+      "optimizer_stop": null,
+      "variables": [
+        0.01628786069047891,
+        -0.02273766454872569,
+        -0.007722192337159986,
+        97.18077630774314
+      ],
+      "weighted_merit": 0.0007441795775415594,
+      "scaled_bound_violation": 8.526512829121202e-16,
+      "mc_s": 2.347692100040149,
+      "passed": 307,
+      "yield": 0.307,
+      "trace_failures": 0,
+      "efl_mm": 99.99999999999991,
+      "nominal_rwce_waves": 0.0010148392574660461,
+      "as_built_rms_waves_p50_p90": [
+        0.11683912873290267,
+        0.22811685567423515
+      ],
+      "wilson95_yield": [
+        0.27919575142340997,
+        0.3362813773520143
+      ],
+      "optimizer_samples_s": [
+        1.3289274999988265,
+        1.4888428999693133,
+        1.5016889999969862,
+        1.9524365999968722,
+        1.351619400025811
+      ],
+      "optimizer_feasible": true
+    },
+    "SABR": {
+      "optimizer_s": 4.368029799952637,
+      "iterations": 50,
+      "optimizer_stop": null,
+      "variables": [
+        0.013995164908124613,
+        -0.012977302035316557,
+        -0.007247684064485045,
+        97.33525329548944
+      ],
+      "weighted_merit": 0.02911731404732151,
+      "scaled_bound_violation": 8.173657306542736e-12,
+      "optimizer_feasible": true,
+      "mc_s": 1.9585321999620646,
+      "passed": 425,
+      "yield": 0.425,
+      "trace_failures": 0,
+      "efl_mm": 99.99999999918263,
+      "nominal_rwce_waves": 0.020383011616656517,
+      "as_built_rms_waves_p50_p90": [
+        0.08354697611176673,
+        0.15125252109333664
+      ],
+      "wilson95_yield": [
+        0.39470520710516793,
+        0.4558688066676653
+      ],
+      "optimizer_samples_s": [
+        4.348397699999623,
+        4.357103299989831,
+        4.874744999979157,
+        4.4654866000055335,
+        4.368029799952637
+      ]
+    },
+    "CODE_V_nominal": {
+      "optimizer_s": 0.3060956000117585,
+      "variables": [
+        0.01696361400015109,
+        -0.02252119354923246,
+        -0.007142765992397051,
+        97.04858338152297
+      ],
+      "mc_s": 2.3457957000355236,
+      "passed": 306,
+      "yield": 0.306,
+      "trace_failures": 0,
+      "efl_mm": 99.9999999933039,
+      "nominal_rwce_waves": 6.917095341314766e-05,
+      "as_built_rms_waves_p50_p90": [
+        0.11826077306923302,
+        0.23107165959753695
+      ],
+      "wilson95_yield": [
+        0.2782254333203639,
+        0.3352593489720314
+      ]
+    },
+    "CODE_V_sab": {
+      "optimizer_s": 0.08946450002258644,
+      "variables": [
+        0.0117334049189679,
+        -0.01078558132077277,
+        -0.008491543755412181,
+        97.70008661619177
+      ],
+      "mc_s": 2.5671158999903128,
+      "passed": 502,
+      "yield": 0.502,
+      "trace_failures": 0,
+      "efl_mm": 99.99999998660708,
+      "nominal_rwce_waves": 0.02673926977290747,
+      "as_built_rms_waves_p50_p90": [
+        0.07113443613485868,
+        0.12639597161259564
+      ],
+      "wilson95_yield": [
+        0.47106219334840704,
+        0.5329224996176508
+      ]
+    }
+  },
+  "paired_against_nominal": {
+    "ASBL": {
+      "gained": 23,
+      "lost": 0,
+      "yield_difference": 0.023,
+      "bonferroni95_paired_difference": [
+        0.009296977937717946,
+        0.03605089419418164
+      ]
+    },
+    "TOLR": {
+      "gained": 57,
+      "lost": 69,
+      "yield_difference": -0.012,
+      "bonferroni95_paired_difference": [
+        -0.047378041963263236,
+        0.02348030217206004
+      ]
+    },
+    "HYLD": {
+      "gained": 0,
+      "lost": 0,
+      "yield_difference": 0.0,
+      "bonferroni95_paired_difference": [
+        -0.004372439564671273,
+        0.004372439564671273
+      ]
+    },
+    "SABR": {
+      "gained": 123,
+      "lost": 5,
+      "yield_difference": 0.118,
+      "bonferroni95_paired_difference": [
+        0.08794347192627505,
+        0.14683666395740494
+      ]
+    },
+    "CODE_V_nominal": {
+      "gained": 0,
+      "lost": 1,
+      "yield_difference": -0.001,
+      "bonferroni95_paired_difference": [
+        -0.00636378505703161,
+        0.004359860861576962
+      ]
+    },
+    "CODE_V_sab": {
+      "gained": 205,
+      "lost": 10,
+      "yield_difference": 0.195,
+      "bonferroni95_paired_difference": [
+        0.15739573976076932,
+        0.23090270649962805
+      ]
+    }
+  },
+  "field_degrees": [
+    0,
+    0
+  ],
+  "epd_mm": 10,
+  "efl_target_mm": 100,
+  "curvature_bounds_per_mm": [
+    -0.1,
+    0.1
+  ],
+  "image_gap_bounds_mm": [
+    70,
+    130
+  ],
+  "criterion": "wavefront",
+  "criterion_sampling": 3,
+  "TIND_surfaces": [
+    1,
+    2
+  ],
+  "start_values": [
+    0.016260162601626018,
+    -0.022727272727272728,
+    -0.007692307692307693,
+    97.50674204580584
+  ],
+  "paired_code_v": {
+    "gained": 206,
+    "lost": 10,
+    "yield_difference": 0.196,
+    "bonferroni95_paired_difference": [
+      0.1583404524420912,
+      0.23195037986148173
+    ]
+  }
+}

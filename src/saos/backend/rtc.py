@@ -170,6 +170,7 @@ class _Source:
 
     def __init__(self, backend: "RtcBackend"):
         self.backend = backend
+        self.lens = backend.lens
         self.pop_settings = backend.pop_settings
 
     def lens_view(self):

@@ -216,6 +216,12 @@ class Sensitivity:
 def sensitivity(lens, rows=None, *, criterion=None, compensation="paraxial", change="linear", cycles=5, save=None):
     """逐项重置并计算两端。save 可传目录或 (编号, min/max, 镜头) 回调；缺省仅返回数值。"""
     criterion = criterion or Criterion()
+    if isinstance(criterion, Criterion) and criterion.fields != "user" and criterion.kind not in ("merit", "boresight"):
+        from ..tools import update_editor
+
+        lens = criterion._source(lens).lens
+        update_editor(lens)
+        criterion = replace(criterion, fields="user")
     table = list(lens.tolerances if rows is None else rows)
     entries, controls = plan(lens, table)
     settings = dict(criterion=criterion, compensation=compensation, controls=controls, cycles=cycles, absolute_compensators=True)

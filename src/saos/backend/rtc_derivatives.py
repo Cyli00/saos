@@ -77,7 +77,7 @@ class Prescription:
         for surface in lens.surfaces:
             material = surface.solves.get("material")
             if material and material.kind == "SurfacePickup":
-                for field in ("nd", "vd"):
+                for field in ("nd", "vd", "nd_offset", "vd_offset"):
                     derivative = self.cell(material.reference, field)
                     if derivative.any():
                         self.add(surface.index, field, derivative)
@@ -214,7 +214,7 @@ class Prescription:
             for it in self.system.items
         ):
             for variable, derivative in zip(self.variables, self.chain):
-                if variable.field in ("nd", "vd"):
+                if variable.field in ("nd", "vd", "nd_offset", "vd_offset"):
                     self.unsupported |= derivative != 0
 
         if self.system.consider_breaks:

@@ -17,6 +17,7 @@ When the demand or the user cares how the design survives manufacturing and asse
 
 - Every tolerance has a `source` (a maker's table, the user's words, a standard). Never invent tolerances; ask for them like any other bound.
 - Sensitivity (each item alone at its limits) ranks what matters. Monte Carlo gives each check's distribution and pass rate, and the yield.
+- If manufacturing yield misses a requirement, use the measured tolerances and compensators in a desensitized round. On rtc choose the as-built merit wizard for first-order wavefront sensitivity, or TOLR when the tolerance criterion and settings must match a saved OpticStudio analysis. See `saos opt merit --help`. Compare the nominal and desensitized endpoints on the same Monte Carlo draws and acceptance checks.
 - Choose the sample count from the yield precision the user needs: the standard error of a yield p from N samples is about √(p(1−p)/N). Non-sequential checks trace per sample, so time one check run first.
 
 Without such a need, skip it and offer it when you hand over the report.
