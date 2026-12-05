@@ -22,7 +22,10 @@ from saos import config, kit, prescription
 from saos.protocol import ErrorCode, SaosError
 
 STATUS = {
-    "reconciled": "rtc computes it and the numbers were compared with OpticStudio",
+    "reconciled": ("All recorded OpticStudio variants, including stress cases, agree within the greater of 1e-6 relative "
+                   "and 1e-6 mm, degree, wave, fraction or percentage point (1e-8 for radians and direction cosines), "
+                   "with no systematic growth with aberration, field, power or sampling and either classification "
+                   "permitted within 1 nm of an aperture, obscuration or spider edge."),
     "unreconciled": "rtc computes it from the manual's definition, not yet compared with OpticStudio; results list it in "
                     "computed_by (rounds: provenance) and the delivered round is re-measured on OpticStudio",
     "refused": "rtc answers BACKEND_UNSUPPORTED and gives no approximate number; a lens holding it computes on OpticStudio "

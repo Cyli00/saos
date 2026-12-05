@@ -85,3 +85,13 @@ def test_zero_dimx_uses_the_positive_normalized_y_field(tmp_path):
         backend = RtcBackend(path, standalone=True)
         for absolute, expected in enumerate(row["expected"]):
             assert backend.operand("DIMX", 0, 2, [absolute]) == pytest.approx(expected, abs=1e-9, rel=1e-6)
+
+
+def test_replay_tolerance_uses_the_larger_bound():
+    from rtc_accuracy import assert_reconciled
+
+    assert_reconciled("mm", [1e-6, 10.000009], [0., 10.])
+    with pytest.raises(AssertionError, match="mm"):
+        assert_reconciled("mm", 10.0000105, 10.)
+    with pytest.raises(AssertionError, match="direction_cosine"):
+        assert_reconciled("direction_cosine", 2e-8, 0.)
