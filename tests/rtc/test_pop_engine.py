@@ -86,3 +86,16 @@ def test_pop_launches_the_power_and_jones_field_from_zbf():
                                                rel=1e-12)
     for component, reference in zip((actual.ex, actual.ey), (native.ex, native.ey)):
         assert np.linalg.norm(component-reference) < 1e-12*np.linalg.norm(reference)
+
+
+@pytest.mark.parametrize("case", ["singlet", "focusing"])
+def test_focused_receiver_efficiencies_from_prescription(case):
+    import json
+    from rtc.pop.operands import pop_data
+
+    truth = json.loads((POP / case / "truth.json").read_bytes())
+    expected = {code: value for code, _, value in truth["surfaces"][-1]["POPD"]}
+    beam = propagate(POP / case / f"{case}.zmx", SOURCE)[-1]
+    for code in (0, 1, 2, 3, 4):
+        actual = pop_data(beam, code, receiver_waists=truth["receiver_waists"])
+        assert actual == pytest.approx(expected[code], rel=1e-6, abs=0.)
