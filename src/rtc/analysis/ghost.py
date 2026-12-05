@@ -14,7 +14,7 @@ from .. import seidel, zmx
 from ..material import Mirror
 from ..system import OpticalSystem, paraxial_rays
 from ..trace import trace
-from .sampling import reaches
+from .sampling import reaches, require_scalar_paraxial
 from .spot import _grid
 
 
@@ -153,6 +153,7 @@ class GhostFocus:
 
 def ghost_focus(system, *, bounces=2, image_only=True, first_surface=1, last_surface=None, rings=6):
     """枚举指定原面号区间内所有反射组合，返回近轴量。单反射包含返程各面，双反射可只取像面。
+    折返路径若需要有限高度实光线传递近轴量则报错。
     RMS 用轴上、当前波长的六角环形瞳采样，可指定环数；无有效交点时该列为 None。"""
     end = len(system.items) if last_surface is None else operator.index(last_surface)
     if not 1 <= first_surface <= end <= len(system.items) or bounces not in (1, 2):
@@ -165,6 +166,7 @@ def ghost_focus(system, *, bounces=2, image_only=True, first_surface=1, last_sur
     rows = []
     for first, second in pairs:
         path = ghost_path(system, first, second)
+        require_scalar_paraxial(path.system)
         marginal, chief = seidel.paraxial(path.system)
         items = path.system.items
         real = trace(path.system, px, py)

@@ -19,8 +19,80 @@ from rtc import solves
 from saos.protocol import ErrorCode, SaosError
 
 # 处方面型（小写去分隔符）→ .zmx 的 TYPE
-TYPES = {"standard": "STANDARD", "paraxial": "PARAXIAL", "evenaspheric": "EVENASPH", "evenasphere": "EVENASPH",
-         "biconic": "BICONICX", "toroidal": "TOROIDAL", "coordinatebreak": "COORDBRK"}
+TYPES = {
+    "standard": "STANDARD",
+    "paraxial": "PARAXIAL",
+    "evenaspheric": "EVENASPH",
+    "evenasphere": "EVENASPH",
+    "biconic": "BICONICX",
+    "toroidal": "TOROIDAL",
+    "coordinatebreak": "COORDBRK",
+}
+SURFACE_TYPES = {
+    "ALTERNAT": "AlternateEven",
+    "ALTERNAO": "AlternateOdd",
+    "ODDASPHE": "OddAsphere",
+    "XASPHERE": "ExtendedAsphere",
+    "XOSPHERE": "ExtendedOddAsphere",
+    "XPOLYNOM": "ExtendedPolynomial",
+    "TILTSURF": "Tilted",
+    "QED_TYPE": "QTypeAsphere",
+    "SUPERCON": "Superconic",
+    "IRREGULA": "Irregular",
+    "CONJUGAT": "Conjugate",
+    "BICONICZ": "BiconicZernike",
+    "TOROIDAL": "Toroidal",
+    "FZERNSAG": "ZernikeFringeSag",
+    "SZERNSAG": "ZernikeStandardSag",
+    "AZERNSAG": "AnnularZernikeSag",
+    "CHEBYSHV": "ChebyShv",
+    "QFREEFORM": "QTypeFreeform",
+    "OFFAXISCF": "OffAxisConicFreeform",
+    "PARAX_XY": "ParaxialXY",
+    "BINARY_1": "Binary1",
+    "BINARY_2": "Binary2",
+    "DGRATING": "DiffractionGrating",
+    "FRESNELS": "Fresnel",
+    "RGRATING": "RadialGrating",
+    "TOROGRAT": "ToroidalGrat",
+    "ELLIGRAT": "EllipticalGrating1",
+    "ELLIGRA2": "EllipticalGrating2",
+    "VARLSGRT": "VariableLineSpaceGrating",
+    "FZERNPHA": "ZernikeFringePhase",
+    "SZERNPHA": "ZernikeStandardPhase",
+    "AZERNPHA": "ZernikeAnnularPhase",
+    "HOLOGRM1": "Hologram1",
+    "HOLOGRM2": "Hologram2",
+}
+PARAM_DEFAULTS = {kind: {13: 0.0, 14: 100.0} for kind in ("XASPHERE", "XOSPHERE", "XPOLYNOM")}
+PARAM_DEFAULTS["QED_TYPE"] = {13: 0.0, 14: 2.0, 15: 1.0}
+PARAM_DEFAULTS.update(
+    {
+        "CONJUGAT": {3: -100.0, 6: -100.0},
+        "SUPERCON": {13: 1.0},
+        "FZERNSAG": {0: 1.0, 14: 100.0},
+        "SZERNSAG": {0: 1.0, 14: 100.0},
+        "AZERNSAG": {0: 1.0, 15: 100.0},
+    }
+)
+for kind in ("BINARY_1", "BINARY_2", "FZERNPHA", "SZERNPHA", "AZERNPHA"):
+    PARAM_DEFAULTS[kind] = {0: 1.0, 14: 100.0}
+PARAM_DEFAULTS["AZERNPHA"][2] = 0.5
+PARAM_DEFAULTS["BICONICZ"] = {4: 1.0}
+PARAM_DEFAULTS["TOROIDAL"] = {14: 100.0}
+PARAM_DEFAULTS["RGRATING"] = {0: 1.0, 14: 100.0}
+PARAM_DEFAULTS["VARLSGRT"] = {2: 1000.0}
+for kind in ("ELLIGRAT", "ELLIGRA2"):
+    PARAM_DEFAULTS[kind] = {14: 100.0}
+PARAM_DEFAULTS["QFREEFORM"] = {4: 5.0}
+PARAM_DEFAULTS["OFFAXISCF"] = {15: 100.0}
+PARAM_DEFAULTS["CHEBYSHV"] = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
+PARAM_DEFAULTS["DGRATING"] = {2: 1.0}
+for kind in ("HOLOGRM1", "HOLOGRM2"):
+    PARAM_DEFAULTS[kind] = {3: -100.0, 6: -100.0, 7: 0.5876, 8: 1.0}
+TYPES.update({name.lower(): kind for kind, name in SURFACE_TYPES.items()})
+PLANE_TYPES = ("PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
+NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")
 APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA"}
 FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1)}
 AIMING = {"off": 0, "paraxial": 1, "real": 2}
@@ -32,7 +104,9 @@ SURFACE_APERTURES = {"circular": ("CLAP", 1), "circular_obscuration": ("OBSC", 2
 APERTURE_LINES_BY_CODE = {code: line for line, code in SURFACE_APERTURES.values()} | {10: "FLAP"}
 # 自动半口径：每个视场、每个波长沿光瞳边缘取这么多条光线
 RIM_RAYS = 16
-NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL")
+NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "TILTSURF", "XPOLYNOM", "IRREGULA", "CONJUGAT",
+                        "FZERNSAG", "SZERNSAG", "AZERNSAG", "PARAX_XY", "TOROGRAT", "ELLIGRAT", "ELLIGRA2", "VARLSGRT", "CHEBYSHV", "QFREEFORM", "OFFAXISCF", "BINARY_1", "DGRATING", "FZERNPHA",
+                        "SZERNPHA", "AZERNPHA", "HOLOGRM1", "HOLOGRM2")
 # 处方 configurations 里 rtc 接受的操作数；视场、波长等逐结构变化还没有接入内核
 PRESCRIPTION_ROWS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "GLSS", "TEMP", "PRES"})
 # UTF-16LE 的字节序标记
@@ -167,6 +241,7 @@ def _surface(k: int, s: dict[str, Any]):
         if s.get(key):
             raise unsupported(f"{where} {key}")
     out = zmx.Surface(index=k, type=kind, comment=s.get("comment", ""))
+    out.params.update(PARAM_DEFAULTS.get(kind, {}))
     transform = s.get("decenter_tilt") or {}
     for side, spec in transform.items():
         if spec == "reverse":
@@ -177,6 +252,10 @@ def _surface(k: int, s: dict[str, Any]):
     radius = s.get("radius", math.inf)
     out.curvature = 0.0 if math.isinf(radius) or radius == 0 else 1.0 / float(radius)
     out.conic = float(s.get("conic", 0.0))
+    if kind in PLANE_TYPES:
+        out.curvature = 0.
+    if kind in NO_CONIC_TYPES:
+        out.conic = 0.
     out.thickness = float(s.get("thickness", 0.0))
     out.is_stop = bool(s.get("stop"))
     if "material" in s:
@@ -328,14 +407,14 @@ def _adaptive_semi_diameters(system, lens, waves: int, trace) -> dict[int, float
 
 # ---- .zmx ----
 
-# dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）rtc 不建模，从读入的文件原样带过去
+# dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）从读入的文件原样带过去
 GENERATED_HEADER = frozenset({"VERS", "MODE", "NAME", "UNIT", "ENPD", "OBNA", "FLOA", "FNUM", "ENVD", "GCAT", "RAIM", "FTYP",
                               "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV", "XFLD",
                               "YFLD", "GLRS", "PICB"})
-# 面块里 rtc 不建模、但 OpticStudio 存盘总会写的显示类行：原样带过去
-SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID")
+# 面块里原样带回的设置，其中 COST 可有多行
+SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID", "COST")
 # 面块里 rtc 建模并自己写出的行
-SURFACE_MODELLED = frozenset({"VDSZ", "VCON", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
+SURFACE_MODELLED = frozenset({"COAT", "VDSZ", "VCON", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
 
 
 def carried_lines(text: str) -> dict[str, list[str]]:
@@ -356,43 +435,26 @@ def carried_lines(text: str) -> dict[str, list[str]]:
     return {"header": header, "tail": tail}
 
 
-# OpticStudio 缺省存盘写的膜层文件；换了名字就是 rtc 不应用的膜层
-DEFAULT_COATING_FILE = "COATING.DAT"
 # 读取器不认、但 OpticStudio 每次存盘都写的文件头行（EERA 见于仓库 836 份 .zmx 中的 738 份，NOTE 是备注），不影响任何计算
 SAVED_INERT_HEADER = frozenset({"EERA", "NOTE"})
 
 
 def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
-    """这份镜头偏离 OpticStudio 缺省、rtc 原样带回却从不应用的设置。POLS 不是非偏振（缺省存盘第一个数为 1）报
-    polarization；COFN 行写的不是 COATING.DAT 报 coating_file；其余读取器和 SAVED_INERT_HEADER 都不认识的文件头行报
-    "header line KEY"：rtc 分不出它是哪项设置（非均匀切趾应落在这里，但还没有带切趾的 OpticStudio 存盘样本核对过）。
-    Settings this lens sets away from OpticStudio's defaults that rtc carries over and never applies.
-
-    polarization when POLS is not unpolarized (first number 1 in a default save), coating_file when a COFN line names a
-    file other than COATING.DAT. Any other carried header line whose keyword neither the .zmx reader nor
-    SAVED_INERT_HEADER knows comes back as "header line KEY": rtc cannot tell which setting it holds (apodization other
-    than uniform is expected here, but no OpticStudio save with one has been checked yet)."""
+    """原样带回的未知设置按原生文件头关键字报告。
+    Unknown settings carried over from the native file, named by header keyword."""
     from rtc import zmx
 
     out: list[str] = []
     for line in (carried or {}).get("header", []):
-        key, *values = line.split()
-        key = key.upper()
-        if key == "POLS":
-            if values[:1] != ["1"]:
-                out.append("polarization")
-        elif key == "COFN":
-            files = [v.strip('"') for v in values if v != "QF"]
-            if files[:1] != [DEFAULT_COATING_FILE]:
-                out.append("coating_file")
-        elif key not in zmx.HEADER_KEYS and key not in SAVED_INERT_HEADER:
+        key = line.split()[0].upper()
+        if key not in zmx.HEADER_KEYS and key not in SAVED_INERT_HEADER:
             out.append(f"header line {key}")
     return sorted(set(out))
 
 
 def unknown_surface_lines(lens) -> list[str]:
-    """面块里 rtc 没见过、也不建模的行（例如未建模的求解或膜层）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
-    Surface lines rtc has neither seen nor models (unsupported solves, coatings, …); the caller refuses them."""
+    """面块里 rtc 没见过、也不建模的行（例如未建模的求解）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
+    Surface lines rtc has neither seen nor models (unsupported solves, …); the caller refuses them."""
     known = SURFACE_MODELLED | set(SURFACE_PASSTHROUGH)
     return [f"surface {s.index}: {s.raw[key]}" for s in lens.surfaces for key in s.raw if key not in known]
 
@@ -454,10 +516,12 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         radius = s.solves.get("radius")
         suffix = solves.record("radius", radius) if radius else f'{int(s.solve_radius == 1)} 0 0 0 ""'
         lines.append(f"  CURV {_num(s.curvature)} {suffix}")
-        for n in sorted(s.params):
-            if n > 12 and n - 12 in s.extra:
+        for n in sorted(s.params.keys() | s.variable_params):
+            value = s.params.get(n, 0.)
+            if n > 12:
+                lines.append(f'  XDAT {n - 12} {_num(value)} {int(n in s.variable_params)} 0 1 0 0 ""')
                 continue
-            lines.append(f"  PARM {n} {_num(s.params[n])}")
+            lines.append(f"  PARM {n} {_num(value)}")
             if n in s.variable_params:
                 lines.append(f"  VPAR {n}")
         lines.append(f"  DISZ {_num(lens.thickness(s.index, lens.current_config))}")
@@ -500,6 +564,8 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
             lines.append(f"  {line} {_num(s.ap_min)} {_num(maximum)} 0")
             if s.ap_dx or s.ap_dy:
                 lines.append(f"  OBDC {s.ap_dx:.12E} {s.ap_dy:.12E}")
+        if s.coating:
+            lines.append(f"  COAT {s.coating}")
         lines.extend(f"  {s.raw[key]}" for key in SURFACE_PASSTHROUGH if key in s.raw)
     # 评价函数行在面之后、多重结构之前（OpticStudio 存盘的顺序；放在 MNUM 之后会被读成多重结构行）
     lines.extend(row.raw for row in lens.mfe)

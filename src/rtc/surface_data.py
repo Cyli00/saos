@@ -7,7 +7,7 @@ from functools import partial
 import numpy as np
 from numba import njit
 
-from . import geometry, kernel
+from . import geometry, kernel, surface_series
 from .registry import register
 from .zmx import Surface
 
@@ -31,10 +31,10 @@ def _direction(x, y, r, orientation):
 @njit(cache=True)
 def _phase_map(row, x, y):
     phase = np.empty(x.size)
-    gradient = np.empty(x.size)
+    dx, dy = np.empty(x.size), np.empty(y.size)
     for i in range(x.size):
-        phase[i], gradient[i], _ = kernel._phase(row, x[i], y[i])
-    return phase, gradient
+        phase[i], dx[i], dy[i] = surface_series.gradient(row, x[i], y[i])
+    return phase, dx, dy
 
 
 def _samples(radius, sample):
@@ -96,23 +96,23 @@ def _surface_data(request, name):
     shape = geometry.make(surface)
     row = shape.row()
     if phase:
-        if not isinstance(shape, geometry.Binary2):
+        if shape.kind != "BINARY_2":
             raise NotImplementedError("phase statistics require a supported phase surface (Binary 2)")
         if row[kernel.ORDER] != 1:
             raise NotImplementedError("phase statistics for diffraction orders other than +1 are unverified")
         power = 0.0
-        if remove == 3:
-            power = row[kernel.PHASE] * (radius / row[kernel.RN])**2 / (2 * np.pi)
-            row[kernel.PHASE] = 0.0
+        if remove == 3 and shape.count():
+            power = row[surface_series.COEFF] * (radius / shape.radius())**2 / (2 * np.pi)
+            row[surface_series.COEFF] = 0.0
         if data >= 9:
             return power if data == 12 else 0.0
 
         def values_at(x, y):
-            value, gradient = _phase_map(row, x, y)
+            value, dx, dy = _phase_map(row, x, y)
             if name == "DPHS":
                 return value / (2 * np.pi)
             ux, uy = _direction(x, y, np.hypot(x, y), orientation)
-            return gradient * (x*ux + y*uy) / (2 * np.pi)
+            return (dx*ux + dy*uy) / (2 * np.pi)
 
     else:
         if surface.type not in ("STANDARD", "EVENASPH", "BICONICX"):

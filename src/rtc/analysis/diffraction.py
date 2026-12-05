@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.interpolate import CubicSpline
 
+from ..psf import _check_opd
 from ..trace import trace
 from .wavefront import marginal_na, wavefront_rays
 
@@ -15,8 +16,7 @@ class Undersampled(ValueError):
 
 def pupil_amplitude(system, x, y):
     """归一化入瞳坐标处的场振幅。GFAC 依次给出切趾因子和切趾类型，强度权重为振幅平方。"""
-    fields = system.lens.raw.get("GFAC", "GFAC 0 0").split()
-    factor, kind = float(fields[1]), int(fields[2])
+    factor, kind = system.lens.pupil_apodization
     radius2 = x*x + y*y
     if kind == 0:
         return np.ones_like(radius2)
@@ -75,6 +75,8 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
         raise ValueError("FFT image size must be even and at most twice the pupil sampling")
     if kind not in ("Linear", "Real", "Imaginary"):
         raise NotImplementedError(f"unsupported FFT PSF type {kind}")
+    for system, _ in systems:
+        _check_opd(system, experimental)
     ref = systems[0][0].primary_system() if polychromatic else systems[0][0]
     if polychromatic and kind != "Linear":
         systems, polychromatic = [(ref, 1.)], False

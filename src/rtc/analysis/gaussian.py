@@ -10,6 +10,7 @@ from pathlib import Path
 from ..registry import register
 from ..system import OpticalSystem
 from .gaussian_nsc import _defining_ray, _native_system
+from .sampling import require_scalar_paraxial
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ def _parameters(surface, h, u, g, v, scale, wavelength):
 def paraxial_gaussian(system: OpticalSystem | Path | str, waist=.05, waist_distance=0., m2=1., axis="y", *, wave=0):
     """返回从第 1 面至像面的高斯光束。waist 是输入基模束腰半径，waist_distance 从第 1 面向右为正。
     传 OpticalSystem 时用其工作波长；传原生文件路径时 wave 是波长编号，0 取主波长，支持混合镜头的轴向玻璃平板组。
-    M² 放大基模的半径和发散角。x、y 两个截面分别传递，孔径不截光。
+    M² 放大基模的半径和发散角。x、y 两个截面分别传递，孔径不截光。需要有限高度实光线传递的面会报错。
     """
     if axis not in ("x", "y") or not all(map(math.isfinite, (waist, waist_distance, m2))) or waist <= 0 or m2 < 1:
         raise ValueError("require axis x or y, a positive embedded waist, a finite distance and M² >= 1")
@@ -52,6 +53,7 @@ def paraxial_gaussian(system: OpticalSystem | Path | str, waist=.05, waist_dista
         raise ValueError("wave selects a wavelength only for a native lens file")
     if system.lens.units != "MM":
         raise NotImplementedError("Gaussian propagation requires millimetre lens units")
+    require_scalar_paraxial(system)
     slope = system.wavelength * .001 / (math.pi * waist)
     tangent = _defining_ray(system, plates, waist, 0., axis)
     divergent = _defining_ray(system, plates, -waist_distance * slope, slope, axis)

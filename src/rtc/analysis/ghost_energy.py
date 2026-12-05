@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .. import kernel
 from ..trace import RayBlock, launched, trace
 from .ghost import GhostPath, ghost_path, spot_radius
 from .sampling import require_uniform_pupil
@@ -67,12 +68,22 @@ def ghost_image(system, first, second, *, hx=0., hy=0., density=12, reflectance=
     在 RMS 等效圆盘上以通量除面积估计两像的平均辐照度比，几何点像或名义像无能量时返回 None。
     保留往返路段的实际介质；忽略玻璃吸收，原有反射镜视为无损。可传入函数
     reflectance(原面号, 入射折射率, 另一侧折射率, 角余弦数组) 指定反射率。透射通过光路反向的互易反射率计算。
+    折射率跳变处若通过理想透镜或衍射偏转光线，则无法从出射角反推菲涅耳入射角。
     """
     require_uniform_pupil(system.lens)
     density = operator.index(density)
     if not 1 <= density <= 128 or not np.isfinite([hx, hy]).all():
         raise ValueError("require a finite field and pupil density 1–128")
     path = ghost_path(system, first, second, physical_media=True)
+    for k, item in enumerate(system.items):
+        if abs(system.n_before(k)) == abs(item.n_after):
+            continue
+        if item.shape.diffractive:
+            row = item.shape.row()
+            if row[kernel.ORDER] and row[kernel.NTERM]:
+                raise NotImplementedError(f"surface {item.index} ({item.type}): Fresnel incidence after diffraction is unsupported")
+        if item.focal or item.type == "PARAX_XY":
+            raise NotImplementedError(f"surface {item.index} ({item.type}): Fresnel incidence after an ideal lens is unsupported")
     pupil = _grid(density, "midpoint")
     px, py = pupil.T
     vx, vy = system.vignetted_pupil(px, py, hx, hy)

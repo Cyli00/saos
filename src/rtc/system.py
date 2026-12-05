@@ -71,6 +71,9 @@ class Item:
 def _paraxial_slope(it, height, slope, n, axis):
     if it.type == "PARAXIAL" and it.focal:
         return (n * slope - height / it.focal) / it.n_after
+    if it.type == "PARAX_XY":
+        power = it.surface.params.get(1 if axis == "x" else 2, 0.)
+        return (n * slope - height * power) / it.n_after
     power = it.shape.vertex_curvature(axis) * (it.n_after - n)
     if it.shape.diffractive:
         power += it.shape.phase_power(it.wavelength)
@@ -335,7 +338,7 @@ class OpticalSystem:
         """逐面近轴追迹，见 :func:`paraxial_rays`。"""
         return paraxial_rays(self.items[k0:], y, u, self.n_before(k0) if n is None else n, axis)
 
-    def paraxial_path(self, xy, slopes, last=None):
+    def paraxial_path(self, xy, slopes, last=None, *, real_surfaces=False):
         """考虑坐标断点的近轴光线：在各面局部顶点平面上传递，返回 (x,y,ux,uy)。"""
         dtype = np.result_type(*xy, *slopes, float)
         point = np.array([*xy, 0.0], dtype=dtype)
@@ -348,6 +351,18 @@ class OpticalSystem:
             direction = rotation @ direction
             if abs(direction[2]) < 1e-15:
                 raise ValueError(f"paraxial ray is parallel to surface {it.index}")
+            if real_surfaces and getattr(it.shape, "real_paraxial_step", False):
+                from . import kernel
+
+                incoming = direction / np.linalg.norm(direction)
+                local = self.packed().local_surface(k, diffraction=getattr(it.shape, "paraxial_diffraction", True))
+                ray, error, _, _ = kernel.trace(local, *point, incoming)
+                if error[0]:
+                    raise ValueError(f"paraxial ray missed surface {it.index}")
+                point, direction = ray[0, 0, :3], ray[0, 0, 3:6]
+                direction = direction / direction[2]
+                rows.append((point[0], point[1], direction[0], direction[1]))
+                continue
             direction /= direction[2]
             point -= point[2] * direction
             for j, axis in enumerate(("x", "y")):
@@ -555,7 +570,7 @@ class OpticalSystem:
         """出瞳：光阑被其后各面成像。返回 (相对像面的位置, 相对光阑半口径的放大率)。
 
         非同轴镜头用轴旁主光线求位置，见 rtc.geometry；放大率仍是近轴值。
-        同轴镜头采用近轴定义。OpticStudio 的 EXPP、EXPD 不是纯近轴量（2026-11-05 实测）：
+        同轴 Binary 2 通过真实的轴旁主光线和 ±0.001 归一化瞳坐标求位置与直径；其余同轴镜头通常采用近轴定义。OpticStudio 的 EXPP、EXPD 不是纯近轴量（2026-11-05 实测）：
         - EXPP，瞄准关：一条 0.01° 的实主光线，发向主波长的近轴入瞳中心，取它在像方与光轴的交点；11 组真值里 10 组差 ≤ 1.7e-13 mm。
           面很强时角度降到 0.001°、0.0001°，随曲率和光线高度变，确切规则未定。
         - EXPD，瞄准关：从光阑面高度 1e-3·R 平行出发的实光线在出瞳面上的高度比，再乘 2R。
@@ -565,6 +580,20 @@ class OpticalSystem:
         """
         if self.stop is None:
             return 0.0, 1.0
+        if not self.has_pose and any(it.surface.type == "BINARY_2" for it in self.items):
+            from .trace import trace
+
+            position = self._real_exit_position()
+            if not np.isfinite(position):
+                return position, float("inf")
+            # 24.1 的 EXPP/EXPD 用实光线：N=0 时首项只影响近轴光焦度。
+            step = 0.001
+            block = trace(self, [0., 0.], [-step, step])
+            if np.any(block.error) or np.any(block.n[:, -1] == 0):
+                raise ValueError("Binary 2 exit pupil sampling rays missed the image")
+            hits = block.y[:, -1] + block.m[:, -1]/block.n[:, -1] * (position-block.z[:, -1])
+            diameter = abs(hits[1]-hits[0])/step
+            return position, diameter/(2*self.stop_pupil_radius())
         r1 = self._paraxial(1.0, 0.0, k0=self.stop)
         r2 = self._paraxial(0.0, 1.0, k0=self.stop)
         # 最后一面之后还有一段到像面（像面就是最后一项），用像面处的光线
@@ -572,10 +601,11 @@ class OpticalSystem:
         yB, uB = r2[-1][0], r2[-1][2]
         # 出瞳在过光阑中心的光线（B）与光轴的交点；放大率取光阑边缘出发的光线（A）在那里的高度。
         # 此前取 A、B 两条线的交点，与 OpticStudio 不符（piB 的 EXPP：旧 +0.2665，新 −0.226188 与 golden 一致）
+        real = self.has_pose or any(getattr(it.shape, "real_exit_pupil", False) for it in self.items)
         if abs(uB) < 1e-300:
-            return self._real_exit_position() if self.has_pose else float("-inf"), float("inf")
+            return self._real_exit_position() if real else float("-inf"), float("inf")
         z = -yB / uB                  # 相对像面的偏移（负为在像面之前）
-        return self._real_exit_position() if self.has_pose else z, abs(yA + uA * z)
+        return self._real_exit_position() if real else z, abs(yA + uA * z)
 
     # ---- 视场渐晕因子 ----
     def vignetting_factors(self, hx, hy) -> np.ndarray:
