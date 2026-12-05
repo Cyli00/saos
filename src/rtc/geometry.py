@@ -12,6 +12,33 @@ r"""面型：把 .zmx 的面参数换成内核的参数行，矢高和求交都�
 
 ## 面型 → 参数
 
+### 坐标断点、面偏心和倾斜（OpticStudio 24.1，2026-12-05）
+
+COORDBRK 自身就是新坐标系里的平面，继承入射介质。Par1–5 为 dx、dy、tx、ty、tz；
+角度用度，旋转遵循右手法则。局部点到前一坐标系的变换为 R·p+t。Par6 为零时
+R=Rx·Ry·Rz，t=(dx,dy,0)；非零时 R=Rz·Ry·Rx，t=R·(dx,dy,0)。厚度最后沿新 z 轴施加。
+面属性 SCBD 行按 side、order、mode、dx、dy、tx、ty、tz 存。side=1/2 为前/后；
+显式 mode=0，面后恢复 mode=2，文件同时写反序、反号的五个数，等价于面前刚体变换的逆。
+REAX/Y/Z 和 REAA/B/C 用本面坐标，RAGX/Y/Z、RAGA/B/C 用 GLRS 指定的全局参考面。
+GLCA/B/C 给面局部 z 轴在全局的三个分量；GLCR 的 Int2=1…9 按行取矩阵元素。
+PICB 1 是缺省的“忽略坐标断点”，近轴追迹沿展开轴累积厚度。PICB 0 则把近轴光线变到本面顶点平面后按顶点光焦度折射。CB0 探针三个波长的
+EFFL 等于 −h/u′；EPD 从 h=直径×1e−4 起步，FLOA/FNO 从 0.1 mm 起步。
+出射 y 方向余弦绝对值超过 0.2 时将 h 除十，最多九次。CB0 到 h=1e−12 mm，
+主波长为 −4.573296933092495e−12 mm；
+忽略断点时同镜头为 100.53478118646503 mm。
+PICB 0 的入瞳位置由固定 x=0、y 斜率 tan(0.001°) 的近轴光线求得：调面 1 的 y 高度 h，
+使光阑局部 y=0，ENPP=−h/tan(0.001°)。浮动光阑用起点 h=1 mm 的平行光线的
+局部光阑高度定入瞳半径，不减去 h=0 时的落点。
+45° 折镜的第二次同向断点之后，几何方向沿局部 −z、后续厚度为负；批量方向余弦和
+REAA/B/C 乘镜面奇偶符号 σ，全局方向只旋转这个报告向量。孔径裁剪、自动口径的径向高度
+都在本面量，断点自身的自动半口径为零。倾斜光阑配 Float By Stop Size 时，近轴和实际
+瞄准的目标都是光阑本面 (Px·半径, Py·半径)。两种瞄准及缓存开关的真机停止残差不同，
+18 组录制中，rtc 与真机的最坏交点差为 3.06e−8 mm。
+出瞳实测接近 ±0.01°（有限物距 ±0.01 mm 物高）两条主波长主光线的最近点，
+两出射方向点积低于 0.9999 时将探针视场除十，再受实际最大径向视场限制。
+取负视场线上该点的像面局部 z；空间异面光线的 EXPP 最大差 1.93e−6 mm。参考球以局部主光线
+像点为球心，半径 |EXPP / n_chief|；OPD 加上物面到首面在发射系中的光程。
+
 ### Standard（§2.3.1.2，LDE 列）
 
 | 量 | 来源 |
@@ -196,7 +223,53 @@ import numpy as np
 
 from . import dual as D
 from . import kernel
-from .zmx import Surface
+from .zmx import Surface, TiltDecenter
+
+
+def transform(spec: TiltDecenter | None) -> np.ndarray:
+    """局部坐标到变换前坐标的齐次矩阵；复数种子用于传播姿态导数。"""
+    if spec is None:
+        return np.eye(4)
+    dx, dy, tx, ty, tz = spec.values()
+    a, b, c = np.asarray((tx, ty, tz)) * (np.pi / 180)
+    ca, cb, cc = np.cos((a, b, c))
+    sa, sb, sc = np.sin((a, b, c))
+    rx = np.array(((1, 0, 0), (0, ca, -sa), (0, sa, ca)))
+    ry = np.array(((cb, 0, sb), (0, 1, 0), (-sb, 0, cb)))
+    rz = np.array(((cc, -sc, 0), (sc, cc, 0), (0, 0, 1)))
+    rot = rz @ ry @ rx if spec.order else rx @ ry @ rz
+    origin = np.array((dx, dy, 0))
+    pose = np.eye(4, dtype=np.result_type(rot, origin))
+    pose[:3, :3] = rot
+    pose[:3, 3] = rot @ origin if spec.order else origin
+    return pose
+
+
+def inverse_pose(pose):
+    """刚体变换的逆；转置保持复步导数。"""
+    inv = np.eye(4, dtype=pose.dtype)
+    inv[:3, :3] = pose[:3, :3].T
+    inv[:3, 3] = -inv[:3, :3] @ pose[:3, 3]
+    return inv
+
+
+def relative_poses(items, thicknesses=None):
+    """每面局部坐标到前一个面局部坐标的变换；首面相对发射系。"""
+    previous = np.eye(4)
+    poses = []
+    for k, it in enumerate(items):
+        s = it.surface
+        spec = s.before
+        if it.type == "COORDBRK":
+            spec = TiltDecenter(*(s.params.get(i, 0) for i in range(1, 6)), order=int(s.params.get(6, 0) != 0))
+        before = transform(spec)
+        poses.append(previous @ before)
+        after = inverse_pose(before) if s.reverse_after else transform(s.after)
+        thickness = it.thickness if thicknesses is None else thicknesses[k]
+        previous = after.astype(np.result_type(after, thickness), copy=False)
+        if np.isfinite(thickness):
+            previous[:3, 3] += previous[:3, 2] * thickness
+    return np.array(poses)
 
 
 def _val(x):
@@ -458,6 +531,7 @@ class Fresnel(EvenAsphere):
 
 _SHAPES = {
     "STANDARD": Standard,
+    "COORDBRK": Standard,
     "EVENASPH": EvenAsphere,
     "BICONICX": Biconic,
     "BICONIC": Biconic,
@@ -509,4 +583,6 @@ def pack(system) -> kernel.Packed:
         n0=float(system.n_before(0)),
         wavelength_mm=float(system.wavelength) * 1e-3,
         stop=-1 if system.stop is None else int(system.stop),
+        poses=(np.array([inverse_pose(it.relative_pose)[:3] for it in items])
+               if system.has_pose else None),
     )

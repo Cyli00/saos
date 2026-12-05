@@ -46,6 +46,8 @@ def smia_rectangles(system, reference, half_width, aspect):
 
 def differential_focus(system, hx, hy):
     """返回每个场点沿 Px、Py 微移光线与主光线最接近平面的轴向焦移。"""
+    if system.has_pose:
+        raise NotImplementedError("field curvature on posed systems: differential chief-ray focus exceeds the 1e-9 mm tolerance")
     hx, hy = np.broadcast_arrays(np.atleast_1d(hx), np.atleast_1d(hy))
     rays = trace(system, [0., .001, 0.], [0., 0., .001], hx.ravel()[:, None], hy.ravel()[:, None])
     slopes = np.column_stack((rays.l[:, -1], rays.m[:, -1])) / rays.n[:, -1, None]
@@ -61,6 +63,8 @@ def differential_focus(system, hx, hy):
 
 def coddington_focus(system, hx, hy):
     """旋转对称二次曲面在主光线上的解析弧矢、子午焦移。适用于无穷远角度物场和子午截面。"""
+    if system.has_pose:
+        raise NotImplementedError("Coddington focus on posed systems requires transporting the principal meridians between surfaces")
     if system.finite_object or any(it.type != "STANDARD" for it in system.items):
         raise NotImplementedError("Coddington focus requires an infinite conjugate and rotational conic surfaces")
     hx, hy = np.broadcast_arrays(np.atleast_1d(hx), np.atleast_1d(hy))
@@ -106,6 +110,7 @@ def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_the
     """按场角以 101 点扫描，返回每个波长的曲线。支持 F-tanθ、F-θ 及前缀 calibrated_ 的校准形式。
 
     smia_tv 以视场 1 为参考、aspect 为高宽比。differential 与分析窗口相同；coddington 计算无穷小光束的焦移。
+    两种焦移方法都只支持共轴系统。
     """
     if scan not in ("+x", "-x", "+y", "-y") or method not in ("differential", "coddington"):
         raise ValueError("invalid scan or focus method")
@@ -130,6 +135,11 @@ def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_the
         q = np.abs(np.radians(angle))
         if distortion.endswith("tan_theta"):
             q = np.tan(q)
+        if method == "coddington":
+            sagittal, tangential = coddington_focus(system, hx, hy).T
+        else:
+            focus = differential_focus(system, hx, hy)
+            sagittal, tangential = focus[:, 1-axis], focus[:, axis]
         coords = _chief(system, hx, hy)
         height = np.linalg.norm(coords - _chief(system, 0., 0.), axis=1)
         if distortion == "smia_tv":
@@ -150,11 +160,6 @@ def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_the
             percent = np.divide(100*(height-predicted), predicted, out=np.zeros_like(h), where=predicted != 0)
         if distortion.startswith("calibrated"):
             percent[0] = percent[1]
-        if method == "coddington":
-            sagittal, tangential = coddington_focus(system, hx, hy).T
-        else:
-            focus = differential_focus(system, hx, hy)
-            sagittal, tangential = focus[:, 1-axis], focus[:, axis]
         result.append(FieldCurve(w, angle, sagittal, tangential, height, predicted, percent, focal))
     return result
 

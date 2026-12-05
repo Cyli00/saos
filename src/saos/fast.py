@@ -34,7 +34,7 @@ class FastLens(KitMethods):
 
     @property
     def held(self) -> dict[str, str]:
-        """被 rtc 不重算的求解锁住的参数。/ Parameters held by solves rtc does not recompute."""
+        """由求解控制、不能直接写入的参数。/ Parameters controlled by solves, unavailable for direct writes."""
         return dict(self.backend.held)
 
     def set(self, changes=None, **kw):  # 与 kit.set 同名

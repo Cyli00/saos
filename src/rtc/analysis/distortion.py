@@ -26,6 +26,8 @@ def _ref_field(system, ref):
 
 
 def _matrix(system, h):
+    if system.has_pose:
+        raise NotImplementedError("grid distortion on posed systems: the finite-difference ABCD reference exceeds the recorded precision")
     scale = _scale(system)
     q = np.tan(np.radians(h*scale))
     corners = np.array([[1, 1], [-1, 1], [-1, -1], [1, -1]])
@@ -64,7 +66,7 @@ class GridDistortion:
 
 
 def grid_distortion(lens, *, wave=None, ref_field=0, grid_number=5, aspect=1., field_width=0.):
-    """返回网格的物方角度、相对参考点的预期/实际局部像高（mm）、畸变百分比和 SMIA-TV。"""
+    """返回共轴系统网格的物方角度、相对参考点的预期/实际局部像高（mm）、畸变百分比和 SMIA-TV。"""
     _, systems = selection(lens, 0, lens.primary_wave if wave is None else wave)
     if len(systems) != 1:
         raise ValueError("grid distortion requires one wavelength")

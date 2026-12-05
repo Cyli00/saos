@@ -46,6 +46,7 @@ class Point:
     scale: np.ndarray
     merit: float
     labels: list[str] = field(default_factory=list)
+    row_values: list[float | None] = field(default_factory=list)
 
     @property
     def phi(self) -> float:
@@ -130,12 +131,15 @@ class Problem:
                 scale += [max(abs(lo), 1e-3), max(abs(hi), 1e-3)]
                 labels += ["model glass lower bound", "model glass upper bound"]
         return Point(np.array(x, dtype=float), np.array(r, dtype=float), np.array(g, dtype=float), np.array(scale, dtype=float),
-                     result.merit, labels)
+                     result.merit, labels, result.values)
 
-    def jacobian(self, base: Point) -> tuple[np.ndarray, np.ndarray]:
+    def jacobian(self, base: Point, *, effects: dict | None = None) -> tuple[np.ndarray, np.ndarray]:
         """前向差分；某一步追迹失败时改向后差分，两边都失败的列为 0。/ Forward differences; backward when a step fails."""
         J = np.zeros((base.r.size, len(self.keys)))
         G = np.zeros((base.g.size, len(self.keys)))
+        if effects is not None:
+            effects["rows"] = [[None] * len(self.keys) for _ in self.rows]
+            effects["merit"] = [None] * len(self.keys)
         try:
             for j, h in enumerate(self.steps):
                 for sign in (1.0, -1.0):
@@ -145,10 +149,38 @@ class Problem:
                     if p is not None and p.r.size == base.r.size and p.g.size == base.g.size:
                         J[:, j] = (p.r - base.r) / (sign * h)
                         G[:, j] = (p.g - base.g) / (sign * h)
+                        if effects is not None:
+                            effects["merit"][j] = float((p.merit - base.merit) / (sign * h))
+                            for i, (v, v0) in enumerate(zip(p.row_values, base.row_values)):
+                                if v is not None and v0 is not None:
+                                    effects["rows"][i][j] = float((v - v0) / (sign * h))
                         break
         finally:
             self.apply(base.x)
         return J, G
+
+
+def spectrum(jacobian: np.ndarray) -> dict:
+    """残差对未缩放变量的奇异值；不能辨别全部变量时条件数返回 None。"""
+    singular = np.linalg.svd(jacobian, compute_uv=False)
+    threshold = singular[0] * max(jacobian.shape) * np.finfo(float).eps if singular.size else 0.0
+    rank = int(np.sum(singular > threshold))
+    condition = float(singular[0] / singular[-1]) if rank and rank == jacobian.shape[1] else None
+    return {"singular_values": singular.tolist(), "rank": rank, "condition_number": condition}
+
+
+def active_constraints(point: Point, J: np.ndarray, G: np.ndarray) -> dict:
+    """按终点约束余量选紧约束，对半残差平方和的梯度作非负最小二乘，给出乘子与驻点残差。"""
+    from scipy.optimize import nnls
+
+    indices = np.flatnonzero(np.abs(point.g) <= FEASIBLE_TOL * point.scale)
+    grad = J.T @ point.r
+    if indices.size:
+        lam, norm = nnls(G[indices].T, grad, maxiter=max(30, 5 * len(indices)))
+    else:
+        lam, norm = [], np.linalg.norm(grad)
+    return {"active": [{"index": int(i) + 1, "label": point.labels[i], "slack": float(point.g[i]), "multiplier": float(value)}
+                       for i, value in zip(indices, lam)], "stationarity_norm": float(norm)}
 
 
 def variable_target(backend, key: str) -> tuple[int, str]:
@@ -246,7 +278,7 @@ def _kkt_step(H: np.ndarray, grad: np.ndarray, G: np.ndarray, g: np.ndarray, sca
 
 def local(problem: Problem, *, iterations: int | None = None, deadline: float | None = None,
           should_cancel: Callable[[], bool] | None = None, on_progress: Callable[[dict[str, Any]], None] | None = None,
-          start: np.ndarray | None = None) -> dict[str, Any]:
+          start: np.ndarray | None = None, diagnostics: bool = False) -> dict[str, Any]:
     """带精确约束的阻尼最小二乘。iterations 为 None 时跑到收敛；deadline 为 time.monotonic() 的截止时刻。
     结束时后端里是找到的最好解。Damped least squares with exact constraints; the backend holds the best point at the end."""
     started = time.monotonic()
@@ -267,11 +299,14 @@ def local(problem: Problem, *, iterations: int | None = None, deadline: float | 
     budget = Budget(None, should_cancel)
     budget.seconds = None if deadline is None else deadline - budget.started
     problem.budget = budget
+    final_diagnostics = None
+    differentiated = None
     try:
         while iterations is None or it < iterations:
             budget.check()
             it += 1
             J, G = problem.jacobian(point)
+            differentiated = point
             H = J.T @ J
             grad = J.T @ point.r
             diag = np.diag(H).copy()
@@ -301,12 +336,21 @@ def local(problem: Problem, *, iterations: int | None = None, deadline: float | 
             if calm >= 2:
                 converged = True
                 break
+        if diagnostics:
+            try:
+                if differentiated is not point:
+                    J, G = problem.jacobian(point)
+                final_diagnostics = active_constraints(point, J, G)
+            except Stop:
+                final_diagnostics = {"unavailable": budget.stopped_by}
+            except RuntimeError as exc:
+                final_diagnostics = {"unavailable": str(exc)}
     except Stop:
         stopped_by = budget.stopped_by
     finally:
         problem.budget = None
         problem.apply(point.x)
-    return {"initial": initial, "final": point, "iterations": it, "converged": converged, "stopped_by": stopped_by,
+    return {"initial": initial, "final": point, "constraint_diagnostics": final_diagnostics, "iterations": it, "converged": converged, "stopped_by": stopped_by,
             "elapsed_s": round(time.monotonic() - started, 3)}
 
 
@@ -343,6 +387,7 @@ def summary(run: dict[str, Any], problem: Problem) -> dict[str, Any]:
         "stopped_by": run["stopped_by"], "elapsed_s": run["elapsed_s"], "iterations": run["iterations"],
         "evaluations": problem.evaluations, "algorithm": "dls",
         "constraint_handling": "exact (active set, Lagrange multipliers)",
+        "constraint_diagnostics": run.get("constraint_diagnostics") or {"unavailable": run.get("stopped_by")},
         "violation": {"before": initial.violation, "after": final.violation, "violated_after": violated[:20]},
     }
 

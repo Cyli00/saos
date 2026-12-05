@@ -16,8 +16,9 @@ from rtc import zmx
 CASES = case_variants.CASES
 DEST = CASES.parent / "rtc" / "rays"
 FANS = ("RayFan", "OpticalPathFan", "PupilAberrationFan")
+POSED = ("folded", "sequential_explicit")
 NAMES = ("sequential", "iris", "reflective", "iris_no_apertures", "iris_vignetting", "reflective_no_obscuration",
-         "mixed", "non_sequential", "sequential_weights", "sequential_x")
+         "mixed", "non_sequential", "sequential_weights", "sequential_x", *POSED)
 
 
 def _save(file, data):
@@ -68,6 +69,9 @@ def record(zos, names):
     for name in names or NAMES:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
+            if name in POSED:
+                _record_posed(zos, name, folder)
+                continue
             native = CASES / f"{name}.zmx"
             if native.exists():
                 zos.load(native)
@@ -157,6 +161,72 @@ def record(zos, names):
                 _save(DEST / "illumination_slits.json", _illumination_slits(zos, folder))
                 _save(DEST / "sequential_biocular.json", _biocular(zos, folder))
             print(f"{name}: {len(data['analyses'])} analyses, {len(data['operands'])} operands", flush=True)
+
+
+def _record_posed(zos, case, folder):
+    if case == "folded":
+        source = native = CASES / "folded.zmx"
+    else:
+        source = DEST.parent / "geometry" / f"{case}.json"
+        native = folder / f"{case}.zmx"
+        native.write_text(json.loads(source.read_text(encoding="utf-8"))["zmx"], encoding="utf-16", newline="")
+    zos.load(native)
+    lens = zmx.parse(native)
+    waves = range(1, len(lens.active_wavelengths) + 1)
+    field = len(lens.fields)
+    image = len(lens.surfaces) - 1
+    primary = lens.primary_wave
+    analyses = []
+    for name in (*FANS, "StandardSpot", "FieldCurvatureAndDistortion", "GridDistortion",
+                 "FootprintSettings", "RelativeIllumination"):
+        options = [{}]
+        if name != "FootprintSettings":
+            options.extend({"Wavelength": w} for w in waves)
+        if name in FANS:
+            options.append({"NumberOfRays": 7, "CheckApertures": False})
+        if name in ("RayFan", "OpticalPathFan"):
+            options.extend({"NumberOfRays": 7, "Field": field, "Surface": s} for s in (1, image // 2))
+        if name == "RayFan":
+            options.append({"NumberOfRays": 8, "Tangential": "Aberration_X", "Sagittal": "Aberration_Y"})
+        if name == "StandardSpot":
+            options.extend([{"Pattern": "Square", "RayDensity": 9}, {"ReferTo": "Centroid"},
+                            {"ReferTo": "Middle"}, {"ReferTo": "Vertex"}, {"ShowAiryDisk": True}])
+        if name == "FieldCurvatureAndDistortion":
+            options.extend([{"Distortion": "F_Theta"}, {"Distortion": "Cal_F_TanTheta"}, {"ScanType": "Plus_X"},
+                            {"Distortion": "SMIA_TV", "FieldAspectRatio": .6}])
+        if name == "GridDistortion":
+            options.append({"Field": 2, "GridNumber": 2, "FieldWidth": 2., "Aspect": 1.5})
+        if name == "RelativeIllumination":
+            options.append({"Wavelength": primary, "RayDensity": 32})
+        analyses.extend(_analysis(zos, name, o, folder / "analysis.txt") for o in options)
+
+    operands = []
+
+    def op(name, i, w, data):
+        operands.append([name, i, w, data, zos.operand(name, i, w, data)])
+
+    for w in waves:
+        for f in range(1, field + 1):
+            for name in ("SFNO", "TFNO"):
+                op(name, f, w, [])
+    for h in ([0., 0.], [.2, .7]):
+        for name in ("FCGS", "FCGT"):
+            op(name, 0, primary, h)
+    for ref in (0, 2):
+        for component in range(4):
+            op("ABCD", ref, primary, [component])
+        op("DISG", ref, primary, [.2, .7])
+        op("DIMX", ref, primary, [])
+        op("DISA", ref, primary, [0, 2, 30., .1, -.2, 32.])
+        op("SMIA", ref, primary, [2., 3.])
+    op("DISC", 0, primary, [])
+    for f in (1, 2):
+        for name in ("RELI", "EFNO"):
+            op(name, 10, primary, [f, 0])
+    result = {"case": case, "source": source.relative_to(CASES.parent).as_posix(), "analyses": analyses,
+              "operands": operands, "footprints": _footprint_samples(zos, lens, folder)}
+    _save(DEST / f"{case}_posed.json", result)
+    print(f"{case}: {len(analyses)} analyses, {len(operands)} operands, {len(result['footprints'])} footprints", flush=True)
 
 
 def _footprint_samples(zos, lens, folder):

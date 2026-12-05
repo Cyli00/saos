@@ -55,8 +55,9 @@ def test_the_table_says_what_the_backend_does(table):
     listed = table["rtc"]
     status = {group: {name: entry["status"] for name, entry in listed[group].items()} for group in PROBED}
     assert status["surface_type"]["standard"] == "reconciled"
-    assert status["surface_type"]["coordinatebreak"] == status["surface_type"]["other"] == "refused"
-    assert status["lens"]["decenter_tilt"] == "refused" and status["lens"]["mirror"] == "reconciled"
+    assert status["surface_type"]["coordinatebreak"] == "reconciled"
+    assert status["surface_type"]["other"] == "refused"
+    assert status["lens"]["decenter_tilt"] == "reconciled" and status["lens"]["mirror"] == "reconciled"
     assert status["lens"]["automatic_semi_diameter"] == "unreconciled"
     assert status["measurements"]["huygens"] == "refused"
     assert status["analyses"] == {"FftMtf": "unreconciled", "other": "refused"}
@@ -87,7 +88,7 @@ def test_operand_statuses_follow_the_rule_computed_by_uses(table):
         backend.operand("MTFT", 0, 1, [])
     assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTFT" not in operands["reconciled"] + operands["unreconciled"]
     merit = table["rtc"]["merit_operands"]
-    assert {"TRAC", "OPDX", "MNEG"} <= set(merit["unreconciled"]) and "BLNK" not in merit["unreconciled"]
+    assert {"TRAC", "OPDX"} <= set(merit["unreconciled"]) and "MNEG" in merit["reconciled"] and "BLNK" not in merit["unreconciled"]
 
 
 def test_afocal_is_refused_not_dropped():
@@ -155,7 +156,7 @@ def test_the_command_answers_without_a_daemon(capsys, tmp_path):
     path.write_text(json.dumps(_probe(capability._surface_type("CoordinateBreak"))), encoding="utf-8")
     assert cli.main(["backends", "--prescription", str(path)]) == 0
     verdict = json.loads(capsys.readouterr().out)["result"]
-    assert verdict["backend"] == "zos" and "CoordinateBreak" in verdict["refused"][0]
+    assert verdict["backend"] == "rtc"
     assert cli.main(["backends", "--lens", str(tmp_path / "missing.zmx")]) == 1
     assert json.loads(capsys.readouterr().out)["error"]["code"] == ErrorCode.FILE_NOT_FOUND
     path.write_text("{}", encoding="utf-8")

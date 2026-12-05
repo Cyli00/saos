@@ -7,8 +7,8 @@ from numbers import Integral
 import numpy as np
 from scipy.optimize import root
 
+from .. import solves
 from ..registry import register
-from ..seidel import paraxial
 from ..system import OpticalSystem
 from ..trace import aperture_clipped, trace
 
@@ -16,20 +16,20 @@ from ..trace import aperture_clipped, trace
 def _configured_eye(lens, config, wave, glasses):
     eye = deepcopy(lens.configured(config))
     number = config if eye.num_configs > 1 else 1
-    for k, surface in enumerate(sorted((s for s in eye.surfaces if s.index), key=lambda s: s.index)):
-        solve = surface.raw.get("MAZH")
-        if not solve:
+    for surface in sorted(eye.surfaces, key=lambda s: s.index):
+        solve = surface.solves.get("thickness")
+        if solve is None or solve.kind != "MarginalRayHeight":
             continue
-        params = solve.split()
-        if len(params) > 2 and float(params[2]) != 0:
+        if solve.zone:
             raise NotImplementedError("biocular analysis requires a paraxial marginal height solve for MAZH")
         if eye.cell("THIC", surface.index, number) is not None:
             raise NotImplementedError("a multi-configuration thickness cannot also have a marginal height solve")
-        primary = OpticalSystem(eye, config=number, glasses=glasses)
-        y, _, slope = paraxial(primary)[0][k]
-        if slope == 0:
-            raise ValueError("marginal height solve has no finite solution")
-        surface.thickness = (float(params[1]) - y) / slope
+        issue = solves.recompute_issue(eye, surface.index, solve)
+        if issue:
+            raise NotImplementedError(issue)
+        thickness = solves.evaluate(eye, number, surface.index, "thickness", solve,
+                                    lambda: OpticalSystem(eye, config=number, glasses=glasses))
+        solves.apply(surface, "thickness", thickness)
 
     if not 1 <= wave <= len(eye.active_wavelengths):
         raise ValueError("wavelength outside the eye configuration")

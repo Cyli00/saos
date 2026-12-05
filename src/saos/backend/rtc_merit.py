@@ -8,25 +8,25 @@ Rows mirror OpticStudio's merit editor; in a .zmx a row is ``OP Int1 Int2 D1 D2 
 24.1 saves it, so a lens saved on rtc goes to OpticStudio unchanged in stage 4.
 
 评价函数值按 OpticStudio 的定义：MF² = Σ W·(V−T)² / Σ W（W > 0 的行）。边界类操作数（*GT、*LT、MN**、MX**）满足时值等于目标、
-不计入，越界时取实际值。这些定义来自 OpticStudio 手册与 saos.ctx.rows 的实测说明；rtc 求得的行值尚未与 OpticStudio 逐行对账，
-所以用到的操作数都进 unverified。光线类行按 (结构, 波长, 视场) 合并成一次批量追迹。
+不计入，越界时取实际值。光线类行按 (结构, 波长, 视场) 合并成一次批量追迹。
 The merit value follows OpticStudio: MF² = Σ W·(V−T)² / Σ W over rows with W > 0. Boundary operands take their target
-when met and their actual value otherwise. Row values computed by rtc are not yet reconciled with OpticStudio row by row.
+when met and their actual value otherwise.
 """
 
 from __future__ import annotations
 
 import math
 import operator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
+from rtc import lens_data
 from saos.protocol import ErrorCode, SaosError
 
 # 不参与评价函数值的行
-INERT = frozenset({"BLNK", "DMFS"})
+INERT = frozenset({"BLNK", "DMFS", "USYM"})
 # 边界类：(实际值的取法, 方向)；方向 ">" 为下限、"<" 为上限
 BOUNDARY = {
     "CTGT": ("CTVA", ">"), "CTLT": ("CTVA", "<"),
@@ -34,33 +34,33 @@ BOUNDARY = {
     "COGT": ("COVA", ">"), "COLT": ("COVA", "<"),
     "PMGT": ("PMVA", ">"), "PMLT": ("PMVA", "<"),
     "OPGT": ("OPVA", ">"), "OPLT": ("OPVA", "<"),
-    "MNCT": ("center:all", ">"), "MXCT": ("center:all", "<"),
-    "MNCG": ("center:glass", ">"), "MXCG": ("center:glass", "<"),
-    "MNCA": ("center:air", ">"), "MXCA": ("center:air", "<"),
-    "MNET": ("edge:all", ">"), "MXET": ("edge:all", "<"),
-    "MNEG": ("edge:glass", ">"), "MXEG": ("edge:glass", "<"),
-    "MNEA": ("edge:air", ">"), "MXEA": ("edge:air", "<"),
+    **{name: (name, direction) for name, direction in lens_data.BOUNDARIES.items()},
 }
 LENS_DATA = frozenset({"CTVA", "CVVA", "COVA", "PMVA"})
 ARITHMETIC = frozenset({"OPVA", "SUMM", "DIFF", "PROD", "DIVI", "ABSO", "SQRT", "CONS"})
 BINARY = {"SUMM": operator.add, "DIFF": operator.sub, "PROD": operator.mul, "DIVI": operator.truediv}
 # 相对主光线（逐条有定义）与相对质心（按同组行求质心）的像差行
-CHIEF_ABERRATIONS = frozenset({"TRAR", "TRAX", "TRAY", "OPDC"})
+CHIEF_ABERRATIONS = frozenset({"TRAR", "TRAX", "TRAY", "ANAR", "ANAX", "ANAY", "OPDC"})
 ANGULAR_GROUPS = frozenset({"ANAC", "ANCX", "ANCY"})
 GROUP_ABERRATIONS = ANGULAR_GROUPS | frozenset({"TRAC", "TRCX", "TRCY", "OPDX", "OPDM"})
 # 质心参考的光斑行：OpticStudio 对同一视场的各波长用同一个复色质心（2026-11-14 真机，sequential 上 Spot Radius/X/Y
 # 三种向导：按波长各求质心差到 3.7e-4 mm，改为全部波长的行按行权重求一个质心后差 1e-14 mm）
 SPOT_GROUPS = ANGULAR_GROUPS | frozenset({"TRAC", "TRCX", "TRCY"})
 ABERRATIONS = CHIEF_ABERRATIONS | GROUP_ABERRATIONS
+CONTRAST = frozenset({"MECS", "MECT"})
 WAVEFRONT = frozenset({"OPDC", "OPDX", "OPDM"})
 # 向导：(数据类型, 参考) → 操作数。波前一行照 OpticStudio 24.1 向导实际写出的操作数（2026-11-10 真机逐项枚举）：
-# Chief Ray 写出的是按均值参考的 OPDM，Unreferenced 才是按主光线参考的 OPDC；rtc 写出同一种操作数（轴上视场的行数还不同，见 TODO.md）。
+# Chief Ray 写出的是按均值参考的 OPDM，Unreferenced 才是按主光线参考的 OPDC。
 WIZARD_OPERANDS = {
     ("wavefront", "centroid"): ("OPDX",), ("wavefront", "chiefray"): ("OPDM",), ("wavefront", "unreferenced"): ("OPDC",),
     ("spotradius", "centroid"): ("TRAC",), ("spotradius", "chiefray"): ("TRAR",),
     ("spotx", "centroid"): ("TRCX",), ("spotx", "chiefray"): ("TRAX",),
     ("spoty", "centroid"): ("TRCY",), ("spoty", "chiefray"): ("TRAY",),
-    ("spotx+y", "centroid"): ("TRCX", "TRCY"), ("spotx+y", "chiefray"): ("TRAX", "TRAY"),
+    ("spotx+y", "centroid"): ("TRCX", "TRCY"), ("spotx+y", "chiefray"): ("TRAD", "TRAE"),
+    ("angularradius", "centroid"): ("ANAC",), ("angularradius", "chiefray"): ("ANAR",),
+    ("angularx", "centroid"): ("ANCX",), ("angularx", "chiefray"): ("ANAX",),
+    ("angulary", "centroid"): ("ANCY",), ("angulary", "chiefray"): ("ANAY",),
+    ("contrast", "centroid"): ("MECS", "MECT"), ("contrast", "chiefray"): ("MECS", "MECT"),
 }
 
 
@@ -133,7 +133,7 @@ def merit_operands() -> frozenset[str]:
     """rtc 的评价函数能算的全部操作数。/ Every operand rtc's merit function computes."""
     from saos.backend.rtc import RAY_OPERANDS, SYSTEM_OPERANDS
 
-    return INERT | {"CONF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
+    return INERT | {"CONF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
 
 
 def unsupported(message: str, rows: list[int] | None = None) -> SaosError:
@@ -216,11 +216,12 @@ class Evaluator:
             raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}); it has {sorted(known - INERT)}. "
                               "Replace those rows, or run this merit function on an OpticStudio instance", bad)
         for k, r in enumerate(rows, 1):
-            if r.type in ABERRATIONS and (r.int1 != 0 or r.int2 < 1):
+            if r.type in {"ANAR", "ANAX", "ANAY", "TRAD", "TRAE"}:
+                if r.int1 != 0 or r.int2 < 0:
+                    raise unsupported(f"row {k} {r.type} requires Int1 = 0 and a nonnegative wavelength number", [k])
+            elif r.type in ABERRATIONS and (r.int1 != 0 or r.int2 < 1):
                 raise unsupported(f"row {k} {r.type}: rtc computes these rows with Int1 = 0 and one wavelength (Int2 ≥ 1); rebuild the "
                                   "rows with saos opt merit wizard on the rtc instance", [k])
-            if r.type.startswith(("MNE", "MXE")) and r.data[0] != 0.0:
-                raise unsupported(f"row {k} {r.type}: rtc computes edge thickness at the semi-diameter only (zone 0)", [k])
             if r.type in BOUNDARY and BOUNDARY[r.type][0] == "OPVA" or r.type in ("OPVA", "ABSO", "SQRT"):
                 refs = [r.int1]
             elif r.type in ("SUMM", "DIFF", "PROD", "DIVI"):
@@ -254,6 +255,10 @@ class Evaluator:
 
         traces = self._traces(segment)
         trad_y = 0.0
+        try:
+            contrast = self._contrast(rows, segment)
+        except NotImplementedError as exc:
+            raise unsupported(f"rtc: {exc}") from exc
         for k in range(segment.lo, segment.hi):
             r = rows[k]
             try:
@@ -269,6 +274,8 @@ class Evaluator:
                     trad_y = float(entry["y"][i] - entry["cy"])
                 elif r.type == "TRAE":
                     values[k] = trad_y
+                elif r.type in CONTRAST:
+                    values[k] = contrast[k]
                 elif r.type in ABERRATIONS:
                     values[k] = self._aberration(rows, k, traces, segment.groups)
                 elif r.type in RAY_OPERANDS:
@@ -280,9 +287,8 @@ class Evaluator:
                     how, direction = BOUNDARY[r.type]
                     found = self._actual(how, r, values)
                     actual[k] = found
-                    met = all((v >= r.target) if direction == ">" else (v <= r.target) for _, v in found)
-                    worst = (min if direction == ">" else max)(v for _, v in found) if found else r.target
-                    values[k] = r.target if met else worst
+                    clip = min if direction == ">" else max
+                    values[k] = r.target + sum(clip(0.0, v - r.target) for _, v in found)
                 elif r.type in LENS_DATA:
                     values[k] = self._lens_data(r.type, r)
                 elif r.type in ARITHMETIC:
@@ -319,12 +325,14 @@ class Evaluator:
                 system = backend._system(primary)
                 rays = segment.pupils.get((primary, hx, hy))
                 block = whole[primary].part(rays["rays"]) if rays is not None and primary in whole else trace(system, [0.0], [0.0], hx, hy)
+                block = replace(block, vig=np.zeros_like(block.vig))
                 image = len(system.items) - 1
                 try:
                     sphere = reference_sphere(system, block, 0)
                 except ValueError as exc:
                     sphere = str(exc)
-                chiefs[hx, hy] = (float(block.x[0, image]), float(block.y[0, image]), bool(block.error[0] == 0 and block.vig[0] == 0), sphere)
+                chiefs[hx, hy] = (float(block.x[0, image]), float(block.y[0, image]), float(block.l[0, image]), float(block.m[0, image]),
+                                      bool(block.error[0] == 0), sphere)
             return chiefs[hx, hy]
 
         whole = {}
@@ -340,15 +348,18 @@ class Evaluator:
             system = backend._system(key[0])
             block = whole[key[0]].part(pupil["rays"])
             image = len(system.items) - 1
-            ok = (block.error == 0) & (block.vig == 0)
-            cx, cy, chief_ok, sphere = primary_chief(key[1], key[2])
+            ok = block.error == 0
+            cx, cy, cl, cm, chief_ok, sphere = primary_chief(key[1], key[2])
             entry = {"index": points, "block": block, "system": system, "x": block.x[:, image], "y": block.y[:, image], "ok": ok,
-                     "chief_ok": bool(ok[0]) and chief_ok, "cx": cx, "cy": cy}
+                     "chief_ok": bool(ok[0]) and chief_ok, "cx": cx, "cy": cy, "cl": cl, "cm": cm, "l": block.l[:, image], "m": block.m[:, image]}
             if key in segment.wavefront:
                 try:
                     if isinstance(sphere, str):
                         raise ValueError(sphere)
-                    opd, good = opd_from_trace(system, block, chief_index=0, hx=key[1], hy=key[2], reference=sphere)
+                    if block.vig[0]:
+                        block = replace(block, vig=np.zeros_like(block.vig))
+                    opd, good = opd_from_trace(system, block, chief_index=0, hx=key[1], hy=key[2], reference=sphere,
+                                                experimental=not system.has_pose, include_vignetted=True)
                 except NotImplementedError as exc:
                     raise unsupported(f"rtc: {exc}") from exc
                 except ValueError as exc:
@@ -357,6 +368,52 @@ class Evaluator:
                 entry["opd"] = opd / (system.wavelength * 1e-3)
                 entry["opd_ok"] = good
             out[key] = entry
+        return out
+
+    def _contrast(self, rows, segment):
+        """Moore–Elliott 对比度：各波长与视场的四条瞳缘光线决定两方向的剪切量，同组两套光瞳点一起追。"""
+        from rtc.psf import opd_from_trace, reference_sphere
+        from rtc.trace import trace
+
+        groups = {}
+        fields = self.backend.lens.fields
+        for k in range(segment.lo, segment.hi):
+            r = rows[k]
+            if r.type in CONTRAST:
+                field, freq = r.data[:2]
+                if int(field) != field or not 1 <= field <= len(fields) or freq <= 0 or not 1 <= r.int2 <= len(self.backend.lens.active_wavelengths):
+                    raise SaosError(ErrorCode.BAD_ARGS, f"row {k+1} {r.type} requires a field, a wavelength and a positive frequency")
+                groups.setdefault((r.int2, int(field), freq), []).append(k)
+        out = {}
+        for (wave, field, freq), group in groups.items():
+            system = self.backend._system(wave)
+            x, y, _ = fields[field-1]
+            sx, sy = system._field_scale()
+            hx, hy = x / sx if sx else 0., y / sy if sy else 0.
+            primary = self.backend._system(self.backend.lens.primary_wave)
+            chief = trace(primary, [0.], [0.], hx, hy)
+            sphere = reference_sphere(primary, replace(chief, vig=np.zeros_like(chief.vig)))
+            rim = trace(system, [0., 1., -1., 0., 0.], [0., 0., 0., 1., -1.], hx, hy)
+            if rim.error.any():
+                raise unsupported("Moore-Elliott pupil shear requires four traceable rim rays")
+            d = np.column_stack((rim.l[:, -1], rim.m[:, -1], rim.n[:, -1]))
+            numerical_apertures = abs(system.items[-1].n_after) * np.linalg.norm(np.cross(d[0], d[1:]), axis=1)
+            na = (numerical_apertures[::2] + numerical_apertures[1::2]) / 2
+            if np.any(na == 0):
+                raise unsupported("Moore-Elliott pupil shear is undefined for zero image-space NA")
+            p = np.array([rows[k].data[2:4] for k in group])
+            axis = np.array([0 if rows[k].type == "MECS" else 1 for k in group])
+            wavelength = system.wavelength * 1e-3
+            q = p.copy()
+            at = (np.arange(len(group)), axis)
+            q[at] -= np.where(p[at] >= 0, 1., -1.) * wavelength * freq / na[axis]
+            block = trace(system, np.r_[0., p[:, 0], q[:, 0]], np.r_[0., p[:, 1], q[:, 1]], hx, hy)
+            opd, _ = opd_from_trace(system, replace(block, vig=np.zeros_like(block.vig)), hx=hx, hy=hy, reference=sphere,
+                                    experimental=not system.has_pose)
+            original, shifted = np.split(opd[1:], 2)
+            clear = block.vig[1:1 + len(group)] == 0
+            delta = np.where(clear, (shifted - original) / wavelength, 0.)
+            out.update(zip(group, delta))
         return out
 
     def _aberration(self, rows, k, traces, groups) -> float:
@@ -374,21 +431,20 @@ class Evaluator:
             raise ValueError(f"ray (Hx {key[1]}, Hy {key[2]}, Px {r.data[2]}, Py {r.data[3]}) or its chief ray does not reach the image")
         if r.type == "OPDC":
             return float(entry["opd"][i])
+        angular = r.type.startswith("AN")
+        x, y = ("l", "m") if angular else ("x", "y")
         if r.type in CHIEF_ABERRATIONS:
-            dx, dy = entry["x"][i] - entry["cx"], entry["y"][i] - entry["cy"]
-            return float({"TRAR": math.hypot(dx, dy), "TRAX": dx, "TRAY": dy}[r.type])
-        group = groups[k]
-        ref = _group_reference(rows, group, entry, r.type, lambda m: traces[self._key(rows[m])])
-        if r.type in ANGULAR_GROUPS:
-            dl = entry["block"].l[i, -1] - ref[0]
-            dm = entry["block"].m[i, -1] - ref[1]
-            return float({"ANAC": math.hypot(dl, dm), "ANCX": dl, "ANCY": dm}[r.type])
-        if r.type in ("TRAC", "TRCX", "TRCY"):
-            dx, dy = entry["x"][i] - ref[0], entry["y"][i] - ref[1]
-            return float({"TRAC": math.hypot(dx, dy), "TRCX": dx, "TRCY": dy}[r.type])
-        # OPDX：去掉组内加权的 piston 与倾斜；OPDM：只去均值
+            ref = (entry["cl"], entry["cm"]) if angular else (entry["cx"], entry["cy"])
+        else:
+            ref = _group_reference(rows, groups[k], entry, r.type, lambda m: traces[self._key(rows[m])])
+        if r.type not in WAVEFRONT:
+            dx, dy = entry[x][i] - ref[0], entry[y][i] - ref[1]
+            if r.type in ("TRAR", "TRAC", "ANAC", "ANAR"):
+                return math.hypot(dx, dy)
+            return float(dx if r.type.endswith(("X", "D")) else dy)
+        # OpticStudio 的倾斜在像方方向余弦上拟合，各波长共用，piston 逐波长扣除。
         a, bx, by = ref
-        return float(entry["opd"][i] - (a + bx * r.data[2] + by * r.data[3]))
+        return float(entry["opd"][i] - (a + bx * entry["l"][i] + by * entry["m"][i]))
 
     # ---- 镜头数据
 
@@ -411,34 +467,13 @@ class Evaluator:
             if v is None:
                 raise ValueError(f"row {r.int1} has no value")
             return [(f"row {r.int1}", float(v))]
-        part, which = how.split(":")
-        return [(f"surface {i}", v) for i, v in self._thicknesses(part, which, r.int1, r.int2)]
-
-    def _thicknesses(self, part: str, which: str, first: int, last: int) -> list[tuple[int, float]]:
-        """first..last（含两端；都为 0 时为全部面）中，面后是玻璃、空气或任意介质的中心或边缘厚度。边缘取两面半口径的较大值处，
-        沿 +y 方向（旋转对称面上与方向无关）。
-        Centre or edge thickness after each surface first..last (both 0: every surface) whose following medium is glass,
-        air or anything; edges at the larger semi-diameter of the two surfaces, along +y."""
-        backend = self.backend
-        lens = backend.lens
-        image = len(lens.surfaces) - 1
-        lo, hi = (1, image - 1) if first == 0 and last == 0 else (max(1, first), min(image - 1, last or first))
-        out = []
-        for i in range(lo, hi + 1):
-            s = lens.surface(i)
-            glass = s.material is not None
-            if (which == "glass" and not glass) or (which == "air" and glass):
-                continue
-            t = float(lens.thickness(i, backend.config))
-            if part == "center":
-                out.append((i, t))
-                continue
-            h = max(s.semi_diameter, lens.surface(i + 1).semi_diameter)
-            front, back = backend.sag(i, 0.0, h), backend.sag(i + 1, 0.0, h)
-            if front is None or back is None:
-                raise ValueError(f"no sag at height {h} on surface {i} or {i + 1}")
-            out.append((i, t + back - front))
-        return out
+        if how == "ZTHI":
+            return [("configurations", self.backend.operand("ZTHI", r.int1, r.int2, r.data))]
+        try:
+            actual = lens_data.components(self.backend._system(self.backend.lens.primary_wave), how, r.int1, r.int2, r.data)
+        except NotImplementedError as exc:
+            raise unsupported(f"{how}: {exc}") from exc
+        return [(f"surface {i}", value) for i, value in actual]
 
     @staticmethod
     def _arithmetic(r: Row, values) -> float:
@@ -462,8 +497,7 @@ class Evaluator:
 
 
 def _groups(rows, lo, hi) -> dict[int, list[int]]:
-    """相对质心的行按连续出现、同一操作数、同一视场分组；OPDX/OPDM 另按波长分，TRAC/TRCX/TRCY 的组跨波长（复色质心）。
-    Centroid rows grouped by run, operand and field; OPDX/OPDM also by wavelength, while spot groups span wavelengths."""
+    """同视场的连续参考行分组；OPDM 独立使用各波长的均值，其他参考跨波长。"""
     out: dict[int, list[int]] = {}
     current: list[int] = []
     for k in range(lo, hi):
@@ -473,7 +507,7 @@ def _groups(rows, lo, hi) -> dict[int, list[int]]:
             continue
         if current:
             p = rows[current[0]]
-            if p.type != r.type or (p.int2 != r.int2 and r.type not in SPOT_GROUPS) or (p.data[0], p.data[1]) != (r.data[0], r.data[1]):
+            if (p.type != r.type and {p.type, r.type} != {"TRCX", "TRCY"}) or (p.int2 != r.int2 and r.type == "OPDM") or (p.data[0], p.data[1]) != (r.data[0], r.data[1]):
                 current = []
         current.append(k)
         out[k] = current
@@ -481,60 +515,57 @@ def _groups(rows, lo, hi) -> dict[int, list[int]]:
 
 
 def _group_reference(rows, group: list[int], entry, kind: str, entry_of=None):
-    """组内按行权重求的参考：TRAC/TRCX/TRCY 为质心 (x, y)；OPDX 为 piston 与倾斜 (a, bx, by)，OPDM 为均值 (a, 0, 0)。
-    权重全为 0 时等权。
-
-    向导在假定轴对称时只写半个光瞳的行（px 同号）。视场在 y–z 平面内（Hx = 0）时系统关于这个平面左右对称，另一半光瞳
-    的光线是这一半的镜像：质心的 x 为 0，波前没有 x 方向的倾斜。只拿半边的行去求会把 x 方向求偏，所以这种组按对称补全。
-    2026-11-10 真机：不补全时 TRAC 与 OpticStudio 差 1.4e-2 mm、OPDX 差 0.45 个波，差值与补全带来的变化一致到 4 位。
-    Hx ≠ 0 的半光瞳组 OpticStudio 怎么取没有测过，仍按组内的行求。
-    The weighted group reference: the centroid for spots, piston and tilt for OPDX, the mean for OPDM. A group whose rows
-    cover half the pupil (px of one sign) at a field in the y-z plane is completed by mirror symmetry: the centroid's x
-    and the wavefront's x tilt are zero, as OpticStudio has them."""
-    # 跨波长的光斑组缓存在组首行的追迹上，整组只求一次
-    spans = kind in SPOT_GROUPS and entry_of is not None
+    """同视场的加权质心或波前参考。不同波长各去均值，倾斜共用方向余弦的加权中心。"""
+    spans = kind != "OPDM" and entry_of is not None
     cache = (entry_of(group[0]) if spans else entry).setdefault("refs", {})
     key = (kind, group[0])
     if key in cache:
-        return cache[key]
+        return cache[key][entry["system"].wavelength] if kind == "OPDX" else cache[key]
     w = np.array([max(rows[k].weight, 0.0) for k in group], dtype=float)
     if not w.any():
         w = np.ones(len(group))
     px = np.array([rows[k].data[2] for k in group])
-    py = np.array([rows[k].data[3] for k in group])
-    mirrored = float(rows[group[0]].data[0]) == 0.0 and bool(px.any()) and bool((px >= 0).all() or (px <= 0).all())
+    mirrored = bool(px.any()) and bool((px >= 0).all() or (px <= 0).all())
+    entries = [entry_of(k) if entry_of is not None else entry for k in group]
+    pick = [(e, e["index"][(float(rows[k].data[2]), float(rows[k].data[3]))]) for e, k in zip(entries, group)]
+    valid_key = "ok" if kind in SPOT_GROUPS else "opd_ok"
+    keep = np.array([e[valid_key][i] for e, i in pick], dtype=bool)
+    if not keep.any():
+        raise ValueError(entry.get("opd_error") or "no ray of this group reaches the image")
+    w = w[keep]
+    if not w.any():
+        w = np.ones_like(w)
+
+    def column(name):
+        return np.array([e[name][i] for e, i in pick])[keep]
+
+    axial = rows[group[0]].data[:2] == [0., 0.]
     if kind in SPOT_GROUPS:
-        # 组跨波长：每行取它自己那个波长的追迹
-        entries = [entry_of(k) if entry_of is not None else entry for k in group]
-        pick = [(e, e["index"][(float(rows[k].data[2]), float(rows[k].data[3]))]) for e, k in zip(entries, group)]
-        angular = kind in ANGULAR_GROUPS
-        ok = np.array([e["block"].error[i] == 0 if angular else bool(e["ok"][i]) for e, i in pick])
-        if not ok.any():
-            raise ValueError("no ray of this group reaches the image")
-        if angular:
-            x = np.array([e["block"].l[i, -1] for e, i in pick])
-            y = np.array([e["block"].m[i, -1] for e, i in pick])
-            mirrored = rows[group[0]].data[0] == 0.
-        else:
-            x = np.array([e["x"][i] for e, i in pick])
-            y = np.array([e["y"][i] for e, i in pick])
-        ref = (0.0 if mirrored else float(np.average(x[ok], weights=w[ok])), float(np.average(y[ok], weights=w[ok])))
+        x, y = ("l", "m") if kind.startswith("AN") else ("x", "y")
+        mirror_x = rows[group[0]].data[0] == 0. if kind in ANGULAR_GROUPS else mirrored
+        ref = (0.0 if mirror_x else float(np.average(column(x), weights=w)),
+               0.0 if mirrored and axial else float(np.average(column(y), weights=w)))
+    elif kind == "OPDM":
+        ref = (float(np.average(column("opd"), weights=w)), 0., 0.)
     else:
-        idx = [entry["index"][(float(rows[k].data[2]), float(rows[k].data[3]))] for k in group]
-        ok = entry["opd_ok"][idx]
-        if not ok.any():
-            raise ValueError(entry.get("opd_error") or "no ray of this group reaches the image")
-        opd = entry["opd"][idx][ok]
-        if kind == "OPDM" or ok.sum() < 3:
-            ref = (float(np.average(opd, weights=w[ok])), 0.0, 0.0)
-        elif mirrored:
-            A = np.stack([np.ones(int(ok.sum())), py[ok]], axis=1) * np.sqrt(w[ok])[:, None]
-            coef, *_ = np.linalg.lstsq(A, opd * np.sqrt(w[ok]), rcond=None)
-            ref = (float(coef[0]), 0.0, float(coef[1]))
-        else:
-            A = np.stack([np.ones(int(ok.sum())), px[ok], py[ok]], axis=1) * np.sqrt(w[ok])[:, None]
-            coef, *_ = np.linalg.lstsq(A, opd * np.sqrt(w[ok]), rcond=None)
-            ref = (float(coef[0]), float(coef[1]), float(coef[2]))
+        opd = column("opd")
+        wavelength = np.array([e["system"].wavelength for e in entries])[keep]
+        piston = {}
+        for wave in np.unique(wavelength):
+            mask = wavelength == wave
+            piston[wave] = np.average(opd[mask], weights=w[mask]) if w[mask].any() else opd[mask].mean()
+            opd[mask] -= piston[wave]
+        directions = np.column_stack((column("l"), column("m")))
+        center = np.average(directions, axis=0, weights=w)
+        directions -= center
+        if mirrored:
+            directions[:, 0] = 0.
+            if axial:
+                directions[:, 1] = 0.
+        root_w = np.sqrt(w)
+        tilt = np.linalg.lstsq(directions * root_w[:, None], opd * root_w, rcond=None)[0]
+        cache[key] = {wave: (p - center @ tilt, *tilt) for wave, p in piston.items()}
+        return cache[key][entry["system"].wavelength]
     cache[key] = ref
     return ref
 
@@ -561,83 +592,150 @@ def merit_value(rows: list[Row], values: list[float | None]) -> tuple[float, lis
 
 # ---- 优化向导
 
-def wizard_rows(lens, settings: dict[str, Any]) -> list[Row]:
-    """rtc 的序列优化向导：高斯求积光瞳采样（rings 个环，环半径 √((1+x)/2)、x 为 Gauss–Legendre 节点；每环 arms 条臂，
-    假设轴对称时只取 px ≥ 0 的半个光瞳），每个视场、每个波长一组行，行权重 = 视场权重 × 波长权重 × 环权重 / 臂数；
-    glass、air 给出 [最小, 最大, 边缘] 时加 MNCG/MXCG/MNEG、MNCA/MXCA/MNEA（面 1 到像面前一面）。
-    环半径与 OpticStudio 24.1 存盘镜头里 4 环 8 臂向导行的光瞳坐标一致（rtc fixtures/lenses/codex-r017.zmx）；行权重未对账。
-    The rtc sequential wizard: Gaussian-quadrature pupil sampling, one group per field and wavelength, optional glass and
-    air boundaries. Ring radii match OpticStudio's 4-ring 8-arm wizard rows in a saved lens; the row weights are not reconciled."""
-    known = {"type", "data", "reference", "rings", "arms", "glass", "air", "start_at", "assume_axial_symmetry"}
+def _pupil_grid(rings, arms, grid, obscuration, ptv, axial, symmetric):
+    if grid:
+        coords = [(2 * k + 1 - grid) / grid for k in range(grid)]
+        return [(x, y, (4 if axial else 2) if symmetric else 1)
+                for x in coords for y in coords if x*x + y*y < 1 and (not symmetric or (x > 0 and (not axial or y > 0)))]
+    if ptv:
+        radii = np.sin(np.arange(1, rings + 1) * math.pi / (2 * rings + 1))
+        masses = np.full(rings, arms, dtype=float)
+    else:
+        nodes, weights = np.polynomial.legendre.leggauss(rings)
+        radii = np.sqrt(obscuration**2 + (1 - obscuration**2) * (nodes + 1) / 2)
+        masses = weights * (math.pi / 2)
+    count = 1 if symmetric and axial else arms // 2 if symmetric else arms
+    samples = []
+    for j in range(count):
+        angle = 0 if count == 1 else math.radians(90 - (j + .5) * 360 / arms)
+        samples.extend((r * math.cos(angle), r * math.sin(angle), w / count) for r, w in zip(radii, masses))
+    return samples
+
+
+def _wizard_bounds(lens, bounds):
+    used = [key for key in ("air", "glass") if bounds[key] is not None]
+    if not used:
+        return [Row("BLNK", comment="No air or glass constraints.")]
+    label = "Default individual " + " and ".join(used) + " thickness boundary constraints."
+    for key in bounds:
+        if key not in used:
+            label += f" No {key} constraints."
+    rows = [Row("BLNK", comment=label)]
+    sign = 1
+    for surface in lens.surfaces[1:-1]:
+        if surface.mirror:
+            sign *= -1
+        for key in used:
+            medium = "A" if key == "air" else "G"
+            operators = ("MNC", "MXC", "MNE") if sign > 0 else ("MXC", "MNC", "MXE")
+            rows.extend(Row(op + medium, _padded([surface.index, surface.index]), sign * target, 1.0)
+                        for op, target in zip(operators, bounds[key]))
+    return rows
+
+
+def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
+    """按 OpticStudio 序列向导生成各结构的边界与光瞳采样行。GQ 使用环臂积分，RA 使用单元格中心并可删去渐晕光线。"""
+    if settings.get("criterion") == "center_weighted_spot":
+        if extra := sorted(set(settings) - {"criterion", "start_at"}):
+            raise SaosError(ErrorCode.BAD_ARGS, f"center_weighted_spot only takes start_at, got {extra}")
+        from saos.backend.rtc_aut import center_weighted_spot_rows
+
+        return center_weighted_spot_rows(lens, settings.get("start_at", 1))
+    known = {"type", "data", "reference", "rings", "arms", "glass", "air", "start_at", "assume_axial_symmetry",
+             "integration", "grid", "delete_vignetted", "overall_weight", "configuration", "obscuration"}
     extra = sorted(set(settings) - known)
     if extra:
         raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard settings {extra} unknown; allowed {sorted(known)}")
-    kind = str(settings.get("type", "RMS")).replace(" ", "").lower()
-    if kind != "rms":
-        raise unsupported(f"the rtc wizard builds RMS merit functions only, got type {settings.get('type')!r}")
-    data = str(settings.get("data", "Wavefront")).replace(" ", "").lower()
-    reference = str(settings.get("reference", "Centroid")).replace(" ", "").lower()
-    operands = WIZARD_OPERANDS.get((data, reference))
-    if operands is None:
-        raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard data/reference {settings.get('data')!r}/{settings.get('reference')!r} unknown; "
-                        f"rtc has data Wavefront, Spot Radius, Spot X, Spot Y, Spot X+Y with reference Centroid or Chief Ray (also Unreferenced for Wavefront)")
 
-    def integer(key: str, default: int) -> int:
-        v = settings.get(key, default)
-        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
-            raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard {key} must be an integer from 1, got {v!r}")
+    def integer(name, default, low, high):
+        v = settings.get(name, default)
+        if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= high:
+            raise SaosError(ErrorCode.BAD_ARGS, f"wizard {name} must be an integer from {low} to {high}")
         return v
 
-    rings, arms = integer("rings", 3), integer("arms", 6)
-    if arms not in (6, 8, 10):
-        raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard arms must be 6, 8 or 10, got {arms!r}")
-    if rings > 20:
-        raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard rings must be 1–20, got {rings}")
+    def number(name, default):
+        v = settings.get(name, default)
+        if isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v):
+            raise SaosError(ErrorCode.BAD_ARGS, f"wizard {name} must be a finite number")
+        return v
+
+    kind = str(settings.get("type", "RMS")).upper()
+    if kind not in ("RMS", "PTV"):
+        raise SaosError(ErrorCode.BAD_ARGS, f"wizard type must be RMS or PTV, got {kind!r}")
+    data = str(settings.get("data", "Wavefront")).lower().replace(" ", "")
+    reference = str(settings.get("reference", "Centroid")).lower().replace(" ", "")
+    operands = WIZARD_OPERANDS.get((data, reference))
+    if operands is None:
+        raise SaosError(ErrorCode.BAD_ARGS, f"wizard data/reference {data!r}/{reference!r} is unknown")
+    integration = str(settings.get("integration", "GQ")).upper()
+    rings, arms = integer("rings", 3, 1, 20), integer("arms", 6, 6, 10)
+    grid = integer("grid", 4, 4, 204) if integration == "RA" else 0
+    if integration not in ("RA", "GQ") or grid % 2 or arms % 2:
+        raise SaosError(ErrorCode.BAD_ARGS, "choose integration GQ or RA, arms 6, 8 or 10, and an even grid size")
     symmetric = settings.get("assume_axial_symmetry", True)
-    if not isinstance(symmetric, bool):
-        raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard assume_axial_symmetry must be true or false, got {symmetric!r}")
-    bounds = {}
-    for key in ("glass", "air"):
-        v = settings.get(key)
-        if v is not None and not (isinstance(v, list) and len(v) == 3
-                                  and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in v)):
-            raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard {key} must be [minimum, maximum, edge] numbers, got {v!r}")
-        bounds[key] = v
-    nodes, weights = np.polynomial.legendre.leggauss(rings)
-    radii = np.sqrt((1.0 + nodes) / 2.0)
-    ring_w = weights / 2.0
-    count = arms // 2 if symmetric else arms
-    angles = [math.radians(90.0 - (j + 0.5) * 360.0 / arms) for j in range(count)]
+    delete = settings.get("delete_vignetted", False)
+    if not isinstance(symmetric, bool) or not isinstance(delete, bool):
+        raise SaosError(ErrorCode.BAD_ARGS, "assume_axial_symmetry and delete_vignetted must be booleans")
+    weight = number("overall_weight", 1)
+    obscuration = abs(number("obscuration", 0))
+    if obscuration >= 1:
+        obscuration = 0
+    bounds = {key: settings.get(key) for key in ("glass", "air")}
+    for name, bound in bounds.items():
+        if bound is not None and not (isinstance(bound, list) and len(bound) == 3 and
+                                      all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in bound)):
+            raise SaosError(ErrorCode.BAD_ARGS, f"wizard {name} requires three finite numbers")
+    cfg = integer("configuration", 0, 0, max(1, lens.num_configs))
+    configs = [cfg] if cfg else range(1, max(1, lens.num_configs) + 1)
+    single_component = data.endswith(("x", "y")) and data != "spotx+y"
+    use_symmetry = symmetric and not single_component
+    label = data.replace("spot", "spot ").replace("angular", "angular ")
+    ref_label = "chief" if reference == "chiefray" else reference
+    name = f"Sequential merit function: {kind} {label} {ref_label}"
+    if data == "contrast":
+        name = "contrast s+t S Wgt = 1.0000 T Wgt = 1.0000 Contrast at 30 lp/MM"
+    elif single_component or data == "spotx+y":
+        components = "xy" if data == "spotx+y" else data[-1]
+        name += "".join(f" {component.upper()} Wgt = 1.0000" for component in components)
+    name += (f" RA {grid} x {grid} rays" + (" delete vignetted" if delete else "")) if grid else f" GQ {rings} rings {arms} arms"
+    if weight != 1:
+        name += f" Overall Wgt = {weight:.4f}"
+    rows = [Row("DMFS"), Row("BLNK", comment=name)]
+    if obscuration and not grid:
+        rows.append(Row("BLNK", comment=f"Pupil obscuration = {obscuration:.4f}"))
+    natural_symmetry = (all(x == 0 for x, _, _ in lens.fields) and
+                        all(s.type in ("STANDARD", "EVENASPH", "PARAXIAL") and not s.has_pose and not s.ap_dx and not s.ap_dy for s in lens.surfaces))
+    if symmetric and not natural_symmetry:
+        rows.append(Row("USYM"))
     sx = max((abs(x) for x, _, _ in lens.fields), default=0.0)
     sy = max((abs(y) for _, y, _ in lens.fields), default=0.0)
     if lens.field_normalization != "rectangular":
         sx = sy = max((math.hypot(x, y) for x, y, _ in lens.fields), default=0.0)
-    rows = [Row("DMFS"), Row("BLNK", comment=f"Sequential merit function (rtc): RMS {settings.get('data', 'Wavefront')} "
-                                              f"{settings.get('reference', 'Centroid')} GQ {rings} rings {arms} arms")]
-    image = len(lens.surfaces) - 1
-    # 多结构时每个结构一组（边界加光线），每组以 CONF 开头；DMFS 之前还有一行 CONF 1，OpticStudio 读文件时不补时行号会错开，所以同它存盘的行序
-    configurations = max(1, lens.num_configs)
-    if configurations > 1:
-        rows.insert(0, Row("CONF", _padded([1])))
-    for config in range(1, configurations + 1):
-        if configurations > 1:
+    waves = lens.active_wavelengths
+    scale = weight / (len(waves) * len(lens.fields))
+    for config in configs:
+        if lens.num_configs > 1:
             rows.append(Row("CONF", _padded([config])))
-        for key, (glass_ops, air_ops) in (("glass", (("MNCG", "MXCG", "MNEG"), None)), ("air", (None, ("MNCA", "MXCA", "MNEA")))):
-            v = bounds[key]
-            ops = glass_ops or air_ops
-            if v is None:
-                continue
-            rows.append(Row("BLNK", comment=f"Default {key} boundaries"))
-            for op, target in zip(ops, v):
-                rows.append(Row(op, _padded([1, image - 1]), float(target), 1.0))
+        rows.extend(_wizard_bounds(lens, bounds))
+        systems = {}
         for f, (x, y, fw) in enumerate(lens.fields, 1):
             hx, hy = (x / sx if sx else 0.0), (y / sy if sy else 0.0)
             rows.append(Row("BLNK", comment=f"Operands for field {f}."))
-            for w, (_, ww) in enumerate(lens.active_wavelengths, 1):
-                for op in operands:
-                    # 先臂后环，同 OpticStudio 存盘的行序
-                    for th in angles:
-                        for rho, a in zip(radii, ring_w):
-                            weight = float(fw) * float(ww) * float(a) / count
-                            rows.append(Row(op, _padded([0, w, hx, hy, rho * math.cos(th), rho * math.sin(th)]), 0.0, weight))
+            points = _pupil_grid(rings, arms, grid, obscuration, kind == "PTV" and data != "contrast",
+                                 not (hx or hy), use_symmetry)
+            for w, (um, ww) in enumerate(waves, 1):
+                sample = points
+                if grid and delete:
+                    from rtc.system import OpticalSystem
+                    from rtc.trace import trace
+
+                    if w not in systems:
+                        systems[w] = OpticalSystem(lens, um, config=config, glasses=glasses, allow_unverified=True)
+                    px, py, _ = np.asarray(points).T
+                    rays = trace(systems[w], px, py, hx, hy)
+                    sample = [p for p, keep in zip(points, (rays.error == 0) & (rays.vig == 0)) if keep]
+                coords = [float(f), 30.] if data == "contrast" else [hx, hy]
+                for px, py, area in sample:
+                    for op in operands:
+                        rows.append(Row(op, _padded([0, w, *coords, px, py]), 0., scale * fw * ww * area))
     return rows

@@ -113,14 +113,17 @@ def _illumination_system(lens, wave, remove_vignetting):
     _, systems = selection(clean, 0, lens.primary_wave if wave is None else wave)
     if len(systems) != 1:
         raise ValueError("select one wavelength for relative illumination")
-    return next(iter(systems.values())), freeze
+    system, = systems.values()
+    if system.has_pose:
+        raise NotImplementedError("relative illumination on posed systems requires an off-axis exit pupil reference sphere")
+    return system, freeze
 
 
 def relative_illumination(lens, *, wave=None, density=10, intervals=20, scan="+y", remove_vignetting=True,
                           polarization=False):
     """返回单色扫描的场值、相对最亮场的照度、等效 F 数及投影立体角。默认使用主波长。
 
-    像方余弦网格经参考球校正、孔径遮挡与光瞳边缘升余弦加权。边缘逆映射的剩余误差未完全对账。
+    共轴系统的像方余弦网格经参考球校正、孔径遮挡与光瞳边缘升余弦加权。边缘逆映射的剩余误差未完全对账。
     """
     if polarization:
         raise NotImplementedError("polarization-weighted relative illumination is unavailable")

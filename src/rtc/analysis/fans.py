@@ -40,6 +40,10 @@ def _intermediate(lens, surface):
         s.thickness = item.thickness
     h, _, u = seidel.paraxial(system)[0][k]
     if u == 0:
+        if system.has_pose:
+            raise NotImplementedError(
+                "posed intermediate fan has no finite paraxial focus; the afocal reference plane is unreconciled"
+            )
         raise ValueError("intermediate group has no finite paraxial focus")
     image.surfaces[-1].thickness = -h/u
     medium = next((item.surface.material for item in reversed(system.items[:k+1]) if not item.reflect), None)
@@ -64,6 +68,7 @@ def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y
 
     rays 为每半轴采样数。横向扇图可分别选 x、y 分量；渐晕光瞳选项控制横坐标。多色横向扇图
     以主波长主光线为参考，单色以本波长为参考。OPD 的出瞳位置始终取主波长。
+    有面位姿且截至所选面的光组无有限近轴焦点时，中间面的横向和 OPD 扇图不支持。
     """
     if kind not in ("transverse", "opd", "pupil"):
         raise ValueError("kind must be transverse, opd or pupil")
