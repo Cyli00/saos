@@ -83,8 +83,8 @@ def _coordinates(p, system, row, wave, targets, *, chief=False, fan=False):
     return block
 
 
-def _at(p, row, op, index, wave):
-    system = p.backend._system(wave)
+def surface_value(p, row, op, index, wave, *, system=None):
+    system = p.backend._system(wave) if system is None else system
     k = p.indices[index]
     item = system.items[k]
     first = system.items[0].index
@@ -157,7 +157,7 @@ def gradient(p, row, *, surface=None):
         return tangent(_normal_value(p, row))
     primary = p.system.lens.primary_wave
     if op in ray.BOUNDS:
-        return tangent(_at(p, row, op, surface, int(row.data[4]) or primary))
+        return tangent(surface_value(p, row, op, surface, int(row.data[4]) or primary))
     if op in ("MNAI", "MXAI"):
         if row.data[2]:
             return p.zero
@@ -171,7 +171,7 @@ def gradient(p, row, *, surface=None):
         xy = field_xy(p.backend._system(wave), field)
         pupil = ((0., 0.), (0., 1.), (0., -1.), (1., 0.), (-1., 0.))[number]
         sample = Row(op, [index, wave, *xy, *pupil, 0., 0.])
-        return tangent(_at(p, sample, "MXRI", index, wave))
+        return tangent(surface_value(p, sample, "MXRI", index, wave))
     wave = row.int2 or (1 if op in ("RAEN", "RAIN") else primary)
     if op == "PLEN":
         first, last = ray.path_span(row.int1, row.int2)
@@ -188,4 +188,4 @@ def gradient(p, row, *, surface=None):
         block = _coordinates(p, system, row, wave, [image], fan=True)
         coord = p.at(block, image)[op[1].lower()]
         return tangent((coord[1]-coord[0]) / (2*ray.PUPIL_STEP))
-    return tangent(_at(p, row, op, row.int1 or 1, wave))
+    return tangent(surface_value(p, row, op, row.int1 or 1, wave))

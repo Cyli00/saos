@@ -13,7 +13,7 @@ from .cardinal import paraxial_ray
 from .ghost import ghost_path, ghost_surfaces
 
 
-def _pair(system, first, second):
+def ray_path(system, first, second):
     if any(i.type == "NONSEQCO" for i in system.items):
         raise NotImplementedError("ghost operands require a sequential lens")
     valid = ghost_surfaces(system)
@@ -38,25 +38,29 @@ def _image_metric(system, mode):
     return abs(system.pupil_radius() / output) if output else 0.
 
 
-@register("GPIM", reconciled=True, summary="主波长双反射鬼瞳/像距或瞳倍率的倒数")
-def _gpim(request):
-    nominal = request.system()
-    mode = int(request.data[0])
+def strongest_ghost(nominal, first, second, mode):
     if mode not in (0, 1, 2):
         raise ValueError("GPIM mode must be 0, 1 or 2")
-    first = request.int1 or 2
-    second = request.int2 or 1
+    first = first or 2
+    second = second or 1
     candidates = ghost_surfaces(nominal)
     seconds = [i.index for i in nominal.items if i.index in candidates or i.reflect]
-    values = []
+    best, largest = None, 0.
     for a in candidates if first < 0 else (first,):
         for b in seconds if second < 0 else (second,):
-            if path := _pair(nominal, a, b):
-                values.append(_image_metric(path.system, mode))
-    return max(values, default=0.)
+            if path := ray_path(nominal, a, b):
+                value = _image_metric(path.system, mode)
+                if best is None or value > largest:
+                    best, largest = path, value
+    return best, largest
 
 
-def _aoi(path, rays, direction, selector):
+@register("GPIM", reconciled=True, summary="主波长双反射鬼瞳/像距或瞳倍率的倒数")
+def _gpim(request):
+    return strongest_ghost(request.system(), request.int1, request.int2, int(request.data[0]))[1]
+
+
+def incidence_index(path, selector):
     n = len(path.system.items)
     if selector < 0:
         k = min(n, -selector)-1
@@ -66,6 +70,11 @@ def _aoi(path, rays, direction, selector):
         final_turn = path.bounces[-1]
         second = path.original[final_turn-1]
         k = min(n-1, final_turn+max(0, selector-second))
+    return k
+
+
+def _aoi(path, rays, direction, selector):
+    k = incidence_index(path, selector)
     item = path.system.items[k]
     if rays.error[0] and abs(rays.error[0]) <= item.index:
         return 0.
@@ -78,7 +87,7 @@ def _aoi(path, rays, direction, selector):
 
 def _ghost_ray(request, name):
     nominal = request.system()
-    path = _pair(nominal, request.int1 or 2, request.int2 or 1)
+    path = ray_path(nominal, request.int1 or 2, request.int2 or 1)
     if path is None:
         return 0.
     system = path.system

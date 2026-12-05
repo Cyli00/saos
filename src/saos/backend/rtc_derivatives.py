@@ -1044,6 +1044,10 @@ def segment_gradients(p, segment, base, raw, components):
             elif (op in ray_operands.HIT or op in ray_operands.FAN or op in ray_operands.NORMAL
                   or op in ("PLEN", "WLEN", "MXAI", "MNAI")):
                 grad = rtc_ray_jacobian.gradient(p, r)
+            elif op in ("GPRX", "GPRY", "GPSX", "GPSY", "GAOI", "GPIM"):
+                from .rtc_ghost_jacobian import ghost_gradient
+
+                grad = ghost_gradient(p, r)
             elif op == "TTHI":
                 lo, hi = sorted([r.int1, r.int2])
                 grad = sum((p.cell(k, "thickness") for k in range(lo, hi + 1)), p.zero)

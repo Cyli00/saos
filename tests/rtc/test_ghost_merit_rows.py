@@ -24,3 +24,31 @@ def test_ghost_rows_against_opticstudio(case):
         else:
             assert backend.operand(name, first, second, data) == pytest.approx(expected, rel=1e-9, abs=1e-10), (
                 name, first, second, data)
+
+
+@pytest.mark.parametrize("case", ["sequential", "iris"])
+def test_ghost_jacobian_against_central_differences(case):
+    import numpy as np
+
+    backend = RtcBackend(FIXTURES / "cases" / f"{case}.zmx", standalone=True)
+    backend.merit_clear()
+    for name in ("thickness", "curvature"):
+        backend.vary(1, name, True)
+    for name in ("GPRX", "GPRY", "GPSX", "GPSY", "GAOI", "GPRT", "GPIM"):
+        data = [0.2, -.3, .34, -.45, -3] if name != "GPIM" else [1.]
+        backend.merit_add([{"type": name, "int1": 2, "int2": 1, "data": data, "weight": 1.}])
+    for mode in (0., 2.):
+        backend.merit_add([{"type": "GPIM", "int1": 2, "int2": 1, "data": [mode], "weight": 1.}])
+    result = backend.merit_jacobian()
+    assert result["differenced_rows"] == [6]
+    for j, key in enumerate(result["variables"]):
+        center = backend.get_param(key)
+        step = max(2e-8, abs(center)*2e-6)
+        try:
+            backend.set_param(key, center + step)
+            upper = np.array([r["value"] for r in backend.merit_rows()])
+            backend.set_param(key, center - step)
+            lower = np.array([r["value"] for r in backend.merit_rows()])
+        finally:
+            backend.set_param(key, center)
+        np.testing.assert_allclose(np.array(result["jacobian"])[:, j], (upper-lower)/(2*step), rtol=2e-5, atol=2e-8)
