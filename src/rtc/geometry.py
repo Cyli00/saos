@@ -595,6 +595,7 @@ class Superconic(Implicit):
 
 class Irregular(Implicit):
     kind = "IRREGULA"
+    real_exit_pupil = True
     basis = implicit.IRREGULAR
     param_count = 8
 

@@ -1,6 +1,7 @@
 """经公开 ZOS-API 在原生镜头上记录 TOLR、制造良率向导与 HYLD。"""
 
 from contextlib import ExitStack
+from itertools import groupby
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -79,10 +80,14 @@ def _yield(zos, folder):
     wizard.Apply()
     native = folder / "wizard.zmx"
     zos.export_native(native)
-    result = [line.strip() for line in decode_zmx_bytes(native.read_bytes()).splitlines() if line.startswith("HYLD ")]
+    tokens = {str(zos.system.MFE.GetOperandAt(i).Type) for i in range(1, zos.system.MFE.NumberOfOperands + 1)} - {"BLNK"}
+    lines = [line for line in decode_zmx_bytes(native.read_bytes()).splitlines() if line.split(" ", 1)[0] in tokens]
+    result = [line for line in lines if line.startswith("HYLD ")]
+    layout = [[op, len(list(group))] for op, group in groupby(line.split(" ", 1)[0] for line in lines)]
     if not result:
         raise ValueError("high-yield wizard produced no HYLD rows")
-    return {"weight": .7, "wizard_rows": result, "columns": ["surf", "wave", "hx", "hy", "px", "py",
+    return {"weight": .7, "wizard_rows": result, "nominal_rows": [line for line in lines if not line.startswith("HYLD ")],
+            "layout": layout, "columns": ["surf", "wave", "hx", "hy", "px", "py",
             "HYLD", "RAID_deg", "RAED_deg"], "rays": rows}
 
 

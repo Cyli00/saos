@@ -32,3 +32,73 @@ def test_catalog_tolerance_tangents_follow_the_displaced_image(wave):
 
         expected = (height(step) - height(-step)) / (2 * step)
         np.testing.assert_allclose(actual.d[j], expected, atol=1e-8, rtol=1e-6)
+
+
+def test_as_built_merit_matches_uniform_wavefront_sensitivities():
+    from rtc.analysis.wavefront import wavefront_rays
+    from saos.backend.rtc import RtcBackend
+
+    lens = zmx.parse(FIXTURES / "cases/sequential.zmx")
+    for surface in lens.surfaces:
+        surface.solves.clear()
+    lens.tolerances = [Row("TIND", 1, minimum=-.001, maximum=.001),
+                       Row("TRAD", 2, minimum=-.07, maximum=.07)]
+    backend = RtcBackend.from_lens(lens, recompute=False)
+    backend.merit_clear()
+    backend.merit_append([{"type": "ASBL", "params": [8, 2, 1], "weight": 1}])
+    axis = (np.arange(8) + .5) / 4 - 1
+    x, y = np.meshgrid(axis, axis)
+    disk = x*x + y*y < 1
+    total = 0.
+    for row, h in zip(lens.tolerances, (1e-5, .01)):
+        def opd(v):
+            s = OpticalSystem(perturb(lens, row, v), lens.active_wavelengths[1][0])
+            return wavefront_rays(s, x[disk], y[disk], experimental=True)
+
+        gradient = (opd(h) - opd(-h)) / (2 * h)
+        total += np.var(gradient) * (row.maximum - row.minimum)**2 / 12
+    assert backend.merit_value() == pytest.approx(np.sqrt(total), abs=1e-7)
+
+
+def test_sab_merit_crosschecks_codev_and_its_design_gradient():
+    import json
+
+    from saos.backend.rtc import RtcBackend
+    from saos.backend.rtc_optim import Problem
+
+    fixture = json.loads((FIXTURES / "rtc/desens/codev_sequential.json").read_text())
+    lens = zmx.parse(FIXTURES / "cases/sequential.zmx")
+    lens.fields = [(0., 0., 1.)]
+    lens.wavelengths = [(fixture["wavelength_nm"] * .001, 1.)]
+    lens.num_waves = lens.num_fields = lens.primary_wave = 1
+    lens.vignetting = []
+    lens.surface(3).solves.clear()
+    lens.tolerances = [Row("TIND", i, minimum=-.001, maximum=.001) for i in (1, 2)]
+    backend = RtcBackend.from_lens(lens, recompute=False)
+    backend.merit_clear()
+    backend.merit_append([{"type": "SABR", "params": [32, 1, 1], "weight": 1.}])
+    problem = Problem(backend, backend.merit, ["1.curvature", "3.thickness"])
+    x = problem.values()
+    nominal = problem.measure(x)
+    assert nominal.merit**2 == pytest.approx(fixture["probes"]["both"]["sab_f"], abs=2e-8)
+    jac, _ = problem.jacobian(nominal)
+    for j, step in enumerate([2e-7, .0002]):
+        h = np.zeros_like(x)
+        h[j] = step
+        expected = (problem.measure(x + h).r - problem.measure(x - h).r) / (2 * step)
+        np.testing.assert_allclose(jac[:, j], expected, rtol=5e-4, atol=2e-6)
+
+
+def test_as_built_wizard_trades_nominal_wavefront_for_uniform_glass_tolerance():
+    from saos.backend.rtc import RtcBackend
+
+    lens = zmx.parse(FIXTURES / "cases/sequential.zmx")
+    lens.tolerances = [Row("TIND", 1, minimum=-.001, maximum=.001)]
+    lens.surface(3).solves.clear()
+    b = RtcBackend.from_lens(lens, recompute=False)
+    b.merit_wizard({"criterion": "as_built"})
+    assert b.merit_rows()[-1]["type"] == "SABR"
+    assert np.isfinite(b.merit_value())
+    b.merit_wizard({"criterion": "as_built", "method": "sensitivity", "weight": 1})
+    assert b.merit_rows()[-1]["type"] == "ASBL"
+    assert b.merit_value() > 0

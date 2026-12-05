@@ -134,7 +134,7 @@ def merit_operands() -> frozenset[str]:
     """rtc 的评价函数能算的全部操作数。/ Every operand rtc's merit function computes."""
     from saos.backend.rtc import RAY_OPERANDS, SYSTEM_OPERANDS
 
-    return INERT | {"CONF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
+    return INERT | {"CONF", "ASBL", "SABR"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
 
 
 def unsupported(message: str, rows: list[int] | None = None) -> SaosError:
@@ -239,9 +239,10 @@ class Evaluator:
         values: list[float | None] = [None] * len(rows)
         actual: dict[int, list[tuple[str, float]]] = {}
         failed: dict[int, str] = {}
+        tolerance = {}
         try:
             for segment in self.segments:
-                self._segment(rows, segment, values, actual, failed)
+                self._segment(rows, segment, values, actual, failed, tolerance)
                 if segment.hi < len(rows):
                     values[segment.hi] = 0.0
                     backend.select_configuration(rows[segment.hi].int1)
@@ -250,7 +251,7 @@ class Evaluator:
         merit, contributions = merit_value(rows, values)
         return Result(values, actual, failed, merit, contributions)
 
-    def _segment(self, rows, segment, values, actual, failed) -> None:
+    def _segment(self, rows, segment, values, actual, failed, tolerance) -> None:
         """一个结构内的一段行：先把光线类行按 (波长, 视场) 合并追迹，再逐行求值。"""
         from saos.backend.rtc import RAY_OPERANDS
 
@@ -266,6 +267,27 @@ class Evaluator:
             try:
                 if r.type in INERT:
                     values[k] = 0.0
+                elif r.type in ("ASBL", "SABR"):
+                    from saos.backend.rtc_desens import as_built
+
+                    try:
+                        values[k] = as_built(self.backend, r.int1, r.int2, r.data[0], sab=r.type == "SABR")
+                    except NotImplementedError as exc:
+                        raise unsupported(str(exc), [k + 1]) from exc
+                elif r.type == "TOLR":
+                    from rtc.tolerance.desens import tolerance_result
+
+                    if r.int1 not in (0, 1, 2):
+                        raise ValueError("TOLR Data must be 0, 1 or 2")
+                    last_conf = rows[segment.lo - 1].int1 if segment.lo else 1
+                    key = r.int2, r.data[0], last_conf
+                    if key not in tolerance:
+                        try:
+                            tolerance[key] = tolerance_result(self.backend.lens, r.int2, r.data[0], last_conf)
+                        except NotImplementedError as exc:
+                            raise unsupported(str(exc), [k + 1]) from exc
+                    values[k] = tolerance[key][r.int1]
+                    self.backend._used.add("TOLR")
                 elif r.type == "TRAD":
                     entry = traces[self._key(r)]
                     i = entry["index"][tuple(r.data[2:4])]
@@ -659,6 +681,10 @@ def _wizard_bounds(lens, bounds):
 
 def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
     """按 OpticStudio 序列向导生成各结构的边界与光瞳采样行。GQ 使用环臂积分，RA 使用单元格中心并可删去渐晕光线。"""
+    if settings.get("criterion") == "as_built":
+        from .rtc_desens import wizard
+
+        return wizard(lens, settings, glasses)
     if settings.get("criterion") == "center_weighted_spot":
         if extra := sorted(set(settings) - {"criterion", "start_at"}):
             raise SaosError(ErrorCode.BAD_ARGS, f"center_weighted_spot only takes start_at, got {extra}")
@@ -666,7 +692,8 @@ def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
 
         return center_weighted_spot_rows(lens, settings.get("start_at", 1))
     known = {"type", "data", "reference", "rings", "arms", "glass", "air", "start_at", "assume_axial_symmetry",
-             "integration", "grid", "delete_vignetted", "overall_weight", "configuration", "obscuration"}
+             "integration", "grid", "delete_vignetted", "overall_weight", "configuration", "obscuration",
+             "manufacturing_yield_weight"}
     extra = sorted(set(settings) - known)
     if extra:
         raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard settings {extra} unknown; allowed {sorted(known)}")
@@ -701,6 +728,9 @@ def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
     if not isinstance(symmetric, bool) or not isinstance(delete, bool):
         raise SaosError(ErrorCode.BAD_ARGS, "assume_axial_symmetry and delete_vignetted must be booleans")
     weight = number("overall_weight", 1)
+    yield_weight = number("manufacturing_yield_weight", 0)
+    if yield_weight < 0:
+        raise SaosError(ErrorCode.BAD_ARGS, "manufacturing_yield_weight must be nonnegative")
     obscuration = abs(number("obscuration", 0))
     if obscuration >= 1:
         obscuration = 0
@@ -725,6 +755,8 @@ def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
     if weight != 1:
         name += f" Overall Wgt = {weight:.4f}"
     rows = [Row("DMFS"), Row("BLNK", comment=name)]
+    if yield_weight:
+        rows.append(Row("BLNK", comment=f"High Manufacturing Yield mode is on, weight = {yield_weight:.4f}"))
     if obscuration and not grid:
         rows.append(Row("BLNK", comment=f"Pupil obscuration = {obscuration:.4f}"))
     natural_symmetry = (all(x == 0 for x, _, _ in lens.fields) and
@@ -747,6 +779,7 @@ def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
             rows.append(Row("BLNK", comment=f"Operands for field {f}."))
             points = _pupil_grid(rings, arms, grid, obscuration, kind == "PTV" and data != "contrast",
                                  not (hx or hy), use_symmetry)
+            yield_rows = []
             for w, (um, ww) in enumerate(waves, 1):
                 sample = points
                 if grid and delete:
@@ -759,7 +792,18 @@ def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
                     rays = trace(systems[w], px, py, hx, hy)
                     sample = [p for p, keep in zip(points, (rays.error == 0) & (rays.vig == 0)) if keep]
                 coords = [float(f), 30.] if data == "contrast" else [hx, hy]
+                if yield_weight and w == lens.primary_wave:
+                    from rtc.system import OpticalSystem
+
+                    if w not in systems:
+                        systems[w] = OpticalSystem(lens, um, config=config, glasses=glasses, allow_unverified=True)
+                    system = systems[w]
+                    surfaces = [it.index for k, it in enumerate(system.items) if it.n_after != system.n_before(k)]
+                    for px, py, area in sample:
+                        yield_rows.extend(Row("HYLD", _padded([i, w, hx, hy, px, py]), 0.,
+                                              yield_weight * scale * fw * ww * area) for i in surfaces)
                 for px, py, area in sample:
                     for op in operands:
                         rows.append(Row(op, _padded([0, w, *coords, px, py]), 0., scale * fw * ww * area))
+            rows.extend(yield_rows)
     return rows

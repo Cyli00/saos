@@ -38,6 +38,7 @@
 - :mod:`rtc.analysis.pop_fiber`：由 POP 终面复场或 ZBF 计算与接收模的重叠及 FICP
 - :mod:`rtc.analysis.ghost` / :mod:`rtc.analysis.ghost_energy`：折返镜头、近轴鬼像、实光线及有无镀膜的辐照度估计
 - :mod:`rtc.lens_data`：镜头数据与材料约束操作数
+- :mod:`rtc.tolerance.desens`：评价函数的公差灵敏度与制造良率操作数
 - :mod:`rtc.surface_data`：孔径内的矢高、斜率、曲率和相位统计
 - :mod:`rtc.tools` / :mod:`rtc.coordinates`：顺序处方的反转、缩放、折镜、双程、孔径、坐标与支点变换
 - :mod:`rtc.quick`：快速调焦、调节半径或厚度，返回 RMS 和原生终点对账状态

@@ -169,6 +169,7 @@ class Problem:
                     columns |= need_raw[i]
                     fallback.add(i + 1)
         self.differenced_rows = sorted(fallback)
+        span_fraction = .001 if any(self.rows[i - 1].type in ("ASBL", "SABR") for i in fallback) else .01
         try:
             for j in np.flatnonzero(columns):
                 if self.budget:
@@ -184,7 +185,7 @@ class Problem:
 
                 diff = None
                 if method == "hybrid":
-                    h = max(self.spans[j]*.01, self.steps[j]*100)
+                    h = max(self.spans[j]*span_fraction, self.steps[j]*100)
                     stencil = [sample(offset*h) for offset in (-1.,-.5,.5,1.)]
                     if all(v is not None for v in stencil):
                         lo,midlo,midhi,hi = stencil

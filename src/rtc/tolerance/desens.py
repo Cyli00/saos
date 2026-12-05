@@ -1,0 +1,100 @@
+"""在评价函数中读取 OpticStudio 公差分析结果。RTC_ZEMAX_CONFIGS 可指定原生配置目录。"""
+
+import copy
+import os
+from pathlib import Path
+import struct
+
+from ..registry import register
+from .criteria import Criterion
+from .engine import sensitivity
+
+
+def sab_variance(nominal, excursions):
+    """由去活塞波前及公差半宽对应的波前变化估计 SAB 的场分量，单位为波平方。"""
+    import numpy as np
+
+    diagonal = np.mean(excursions**2, axis=0)
+    linear = 2 * nominal @ excursions / len(nominal)
+    mean = np.mean(nominal**2) + diagonal.sum() / 3
+    # AUT 同轴公差的交叉系数为 2√(Ai Aj)，其平方项乘 1/3。
+    pairs = np.triu_indices(len(diagonal), 1)
+    cross = 4 * np.sum(diagonal[pairs[0]] * diagonal[pairs[1]])
+    spread = 4 / 45 * (diagonal @ diagonal) + (linear @ linear + cross) / 3
+    return float(mean + 2 * np.sqrt(spread))
+
+
+def tolerance_result(lens, file, configuration, last_conf=1):
+    """从 24.1 的 TOP 读取准则、采样、视场和补偿方式，计算一次灵敏度统计。"""
+    if not 0 <= file <= 999 or int(configuration) != configuration or not -2 <= configuration <= lens.num_configs:
+        raise ValueError("invalid TOLR file or configuration number")
+    directory = Path(os.environ.get("RTC_ZEMAX_CONFIGS", Path.home() / "Documents" / "Zemax" / "Configs"))
+    path = directory / (f"TOLR{file:03d}.TOP" if file else "TOP.CFG")
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(2232)
+    except FileNotFoundError as exc:
+        raise NotImplementedError(f"TOLR needs the saved tolerance settings at {path}") from exc
+    if len(data) != 2231 or struct.unpack_from("<I", data)[0] != 1008:
+        raise NotImplementedError(f"unrecognized tolerance settings format in {path}")
+
+    def integer(offset):
+        return struct.unpack_from("<i", data, offset)[0]
+
+    criterion = {0: "spot", 1: "spot_x", 2: "spot_y", 3: "wavefront", 11: "boresight"}.get(integer(36))
+    compensation = {0: "optimize", 1: "paraxial", 2: "none"}.get(integer(60))
+    fields = {0: "y", 1: "xy", 2: "user"}.get(integer(44))
+    change = {0: "linear", 1: "rss"}.get(integer(1164))
+    if not all((criterion, compensation, fields, change)) or integer(88) or integer(628):
+        raise NotImplementedError("unsupported TOLR criterion, compensation, fields, change or aiming setting")
+    if lens.num_configs > 1:
+        selected = last_conf if configuration == -2 else (integer(96) if configuration == 0 else configuration)
+        if selected < 1:
+            raise NotImplementedError("TOLR combined across multiple configurations")
+        if selected > lens.num_configs:
+            raise ValueError("saved TOLR configuration is outside the lens")
+        lens = copy.deepcopy(lens)
+        lens.current_config = int(selected)
+    settings = Criterion(criterion, integer(48) + 1, fields)
+    result = sensitivity(lens, criterion=settings, compensation=compensation, change=change, cycles=integer(28) or 5)
+    return result.rss, result.nominal, result.estimated
+
+
+@register("TOLR", reconciled=True, summary="Tolerance sensitivity change, nominal or estimated criterion from a saved TOP")
+def tolr(request):
+    """Int1 选择变化量、名义值、预计值；Int2 选择 TOP 文件，Data1 选择结构。"""
+    if request.int1 not in (0, 1, 2):
+        raise ValueError("TOLR Data must be 0, 1 or 2")
+    lens = getattr(request.source, "lens", request.lens)
+    return tolerance_result(lens, request.int2, request.data[0])[request.int1]
+
+
+@register("HYLD", reconciled=True, summary="High manufacturing yield penalty for a ray at a refracting surface")
+def hyld(request):
+    """折射界面的加工敏感度，Int1 面号，Int2 波长，Data1–4 为视场及光瞳坐标。"""
+    import numpy as np
+
+    from ..trace import trace
+
+    system = request.system(request.int2 or 1)
+    k = next((i for i, item in enumerate(system.items) if item.index == request.int1), None)
+    if k is None:
+        raise ValueError("invalid HYLD surface number")
+    item = system.items[k]
+    if item.reflect or item.type not in ("STANDARD", "EVENASPH"):
+        raise NotImplementedError("HYLD requires a homogeneous refracting standard or even asphere surface")
+    before, after = abs(system.n_before(k)), abs(item.n_after)
+    if before == after:
+        return 0.
+    hx, hy, px, py = request.data[:4]
+    ray = trace(system, px, py, hx, hy)
+    if ray.error[0] and abs(ray.error[0]) <= item.index:
+        raise ValueError("HYLD ray failed before the requested surface")
+    _, gx, gy = item.shape.sag(ray.x[:, k], ray.y[:, k])
+    normal = np.array([-np.ravel(gx)[0], -np.ravel(gy)[0], 1.])
+    direction = np.array([ray.l[0, k], ray.m[0, k], ray.n[0, k]])
+    sin_angle = np.linalg.norm(np.cross(normal, direction)) / np.linalg.norm(normal)
+    sin2 = min(1., (sin_angle * max(1., after / before))**2)
+    primary = request.system(0)
+    contrast = abs(abs(primary.items[k].n_after) - abs(primary.n_before(k)))
+    return contrast * sin2 / (1. + np.sqrt(1. - sin2))
