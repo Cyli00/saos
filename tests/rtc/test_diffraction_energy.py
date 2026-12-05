@@ -41,3 +41,10 @@ def test_fft_energy_rim_tie_is_reported(tmp_path):
     with pytest.raises(SaosError, match="pupil rim tie") as failure:
         backend.operand("DENF", 1, 2, [1, 10., 1, 2, 1, 1.])
     assert failure.value.code == ErrorCode.BACKEND_UNSUPPORTED
+
+
+def test_small_radius_and_inverse_energy_with_independent_image_sampling():
+    fixtures = WAVE.parents[1]
+    backend = RtcBackend(fixtures / "cases" / "sequential.zmx", standalone=True)
+    for op, pupil, wave, args, expected in json.loads((WAVE.parent / "gaps" / "energy-nodes.json").read_bytes()):
+        assert backend.operand(op, pupil, wave, args) == pytest.approx(expected, abs=1e-9, rel=1e-6)

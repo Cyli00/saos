@@ -140,8 +140,7 @@ def _disa(request):
 def _dimx(request):
     s = request.system(request.int2)
     ref = np.zeros(2)
-    f = request.int1 or max(range(1, len(s.lens.fields)+1), key=lambda n: np.hypot(*s.lens.fields[n-1][:2]))
-    h = _ref_field(s, f)
+    h = _ref_field(s, request.int1) if request.int1 else np.array([0., 1.])
     if request.data[0] not in (0, 1):
         raise ValueError("Absolute must be 0 or 1")
     actual, expected = _projection(s, ref, h[None, :], _matrix(s, ref))

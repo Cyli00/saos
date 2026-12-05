@@ -153,3 +153,34 @@ def apertures(zos):
 
 
 GROUPS["apertures"] = apertures
+
+
+def distortion_field_zero(zos):
+    from saos import prescription
+
+    rows = []
+    for norm in ("radial", "rectangular"):
+        for x, y in ((.4, 1.2), (2., .5), (-1., .75)):
+            raw = case_variants.base("sequential")
+            raw["fields"] = dict(type="angle", normalization=norm, x=[0., x/2, x], y=[0., y/2, y])
+            zos.build(prescription.normalize(raw))
+            rows.append(dict(normalization=int(norm == "rectangular"), field=[x, y],
+                             expected=[zos.operand("DIMX", 0, 2, [absolute]) for absolute in (0, 1)]))
+    save("dimx.json", (json.dumps(rows, indent=2)+"\n").encode())
+
+
+GROUPS["distortion"] = distortion_field_zero
+
+
+def diffraction_energy(zos):
+    zos.load((case_variants.CASES / "sequential.zmx").resolve())
+    rows = []
+    for pupil, image, delta in ((1, 1, 1.), (2, 1, 1.), (1, 2, 1.), (1, 0, 0.)):
+        for shape in (1, 2, 3, 4):
+            for op, target in (("DENF", .5), ("DENF", 2.), ("DENC", .15), ("DENC", .5)):
+                data = [1, target, shape, 3, image, delta]
+                rows.append([op, pupil, 1, data, zos.operand(op, pupil, 1, data)])
+    save("energy-nodes.json", (json.dumps(rows, separators=(",", ":"))+"\n").encode())
+
+
+GROUPS["energy"] = diffraction_energy

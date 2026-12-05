@@ -69,3 +69,19 @@ def test_aperture_edges_and_diffraction(shape, suffix, tmp_path):
             np.testing.assert_allclose(actual["x"], expected["x"], rtol=1e-6, atol=1e-9)
             for axis in expected["y"]:
                 np.testing.assert_allclose(actual["y"][axis], expected["y"][axis], rtol=1e-6, atol=1e-9)
+
+
+def test_zero_dimx_uses_the_positive_normalized_y_field(tmp_path):
+    from rtc import zmx
+    from saos.backend.rtc_lens import write
+
+    for row in json.loads((DATA / "dimx.json").read_bytes()):
+        lens = zmx.parse(DATA.parents[1] / "cases" / "sequential.zmx")
+        x, y = row["field"]
+        lens.fields = [(0., 0., 1.), (x/2, y/2, 1.), (x, y, 1.)]
+        lens.field_normalization = "rectangular" if row["normalization"] else "radial"
+        path = tmp_path / "dimx.zmx"
+        write(lens, path)
+        backend = RtcBackend(path, standalone=True)
+        for absolute, expected in enumerate(row["expected"]):
+            assert backend.operand("DIMX", 0, 2, [absolute]) == pytest.approx(expected, abs=1e-9, rel=1e-6)
