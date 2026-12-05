@@ -258,7 +258,8 @@ class Evaluator:
         bad = [k for k, r in enumerate(rows, 1) if r.type not in known]
         if bad:
             names = sorted({rows[k - 1].type for k in bad})
-            raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}); it has {sorted(known - INERT)}. "
+            details = ". ".join(f"{n}: {reason}" for n in names if (reason := registry.unreconciled_reason(n)))
+            raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}). {details}. "
                               "Replace those rows, or run this merit function on an OpticStudio instance", bad)
         for k, r in enumerate(rows, 1):
             if r.type in {"ANAR", "ANAX", "ANAY", "TRAD", "TRAE"}:

@@ -37,3 +37,14 @@ def test_installed_public_sdk_matches_classification():
     members = {str(n): int(System.Convert.ToInt32(System.Enum.Parse(enum, n)))
                for n in System.Enum.GetNames(enum)}
     assert members == read("enum.json")["members"]
+
+
+@pytest.mark.parametrize(("name","reason"),[("MSWT","nonzero frequencies"),("I3VA","local indices"),
+                                             ("FOUC","shadowgram"),("SCRV","curvature")])
+def test_unreconciled_row_reports_why_optimization_cannot_use_it(name, reason):
+    from saos.backend.rtc import RtcBackend
+    from saos.protocol import ErrorCode, SaosError
+    b = RtcBackend(DATA.parents[1] / "cases/sequential.zmx", standalone=True)
+    with pytest.raises(SaosError, match=reason) as exc:
+        b.merit_add([dict(type=name,int1=1,int2=1,weight=1)])
+    assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED

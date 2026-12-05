@@ -335,6 +335,28 @@
       "SPHS",
       "SSLP",
       "TSAG"
+    ],
+    "multi-configuration cells and editor markers": [
+      "MCOG",
+      "MCOL",
+      "MCOV",
+      "OOFF"
+    ],
+    "ghost operands": [
+      "GAOI",
+      "GPIM",
+      "GPRT",
+      "GPRX",
+      "GPRY",
+      "GPSX",
+      "GPSY"
+    ],
+    "Huygens MTF": [
+      "MTHA",
+      "MTHN",
+      "MTHS",
+      "MTHT",
+      "MTHX"
     ]
   },
   "parallel": {
@@ -397,6 +419,7 @@
     ],
     "unused enum slot per OpticStudio manual": [
       "BIPF",
+      "COSA",
       "HACG",
       "QOAC",
       "TRAN"
@@ -407,24 +430,22 @@
       "BFSD",
       "CEHX",
       "CEHY",
-      "CMFV",
-      "COSA",
       "CVIG",
-      "DLTN",
       "ERFP",
       "FDMO",
       "FDRE",
-      "FOUC",
-      "GAOI",
-      "GPIM",
-      "GPRT",
-      "GPRX",
-      "GPRY",
-      "GPSX",
-      "GPSY",
+      "IMSF",
+      "MECA",
+      "OGSS",
+      "PRIM",
+      "PSLP",
+      "SPHD",
+      "SVIG"
+    ],
+    "Gradient 1 has nonzero indices at six sample points; this integration base cannot build Gradient 1": [
+      "DLTN",
       "GRMN",
       "GRMX",
-      "HYLD",
       "I1GT",
       "I1LT",
       "I1VA",
@@ -443,31 +464,30 @@
       "I6GT",
       "I6LT",
       "I6VA",
-      "IMSF",
-      "LPTD",
-      "MCOG",
-      "MCOL",
-      "MCOV",
-      "MECA",
+      "LPTD"
+    ],
+    "FFT harmonic synthesis differs from measured square-wave response at nonzero frequency": [
       "MSWA",
       "MSWN",
       "MSWS",
       "MSWT",
-      "MSWX",
-      "MTHA",
-      "MTHN",
-      "MTHS",
-      "MTHT",
-      "MTHX",
-      "OGSS",
-      "OOFF",
-      "PRIM",
-      "PSLP",
+      "MSWX"
+    ],
+    "Foucault saved reference shadowgram absent; native value 9e9 on both cases": [
+      "FOUC"
+    ],
+    "Construction lens and construction merit are required; normal lens returns invalid total merit": [
+      "CMFV"
+    ],
+    "Local curvature finite differences differ from native directional subtraction and rounding": [
       "SCRV",
-      "SCUR",
-      "SPHD",
-      "SVIG",
+      "SCUR"
+    ],
+    "Saved tolerance setup, configuration and nominal criterion are required": [
       "TOLR"
+    ],
+    "Native image sensitivity is nonzero; perturbation and ray weighting unverified": [
+      "HYLD"
     ]
   }
 }
