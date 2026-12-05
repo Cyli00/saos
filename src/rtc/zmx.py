@@ -126,9 +126,6 @@ class MCEOperand:
     #: 中间轮次出现过 pickup（scale −1 / offset 0.1），见 rtc.geometry 模块说明「其它实测事实」。
     solve: list[float] = field(default_factory=list)
     raw: str = ""
-    #: 厚度拾取的比例、偏移，以及解析源行与源结构得到的 (面号, 结构号)。
-    pickup: tuple[float, float] | None = None
-    pickup_source: tuple[int, int] | None = None
     #: GLSS 行的玻璃名（去掉引号）；其余行为空
     text: str = ""
     #: 读入后改过：存盘时按 :attr:`value` 重新生成这一行，而不是原样写回 :attr:`raw`
@@ -137,7 +134,8 @@ class MCEOperand:
     @property
     def solve_code(self) -> int:
         """求解码：0 固定、1 变量、2 结构拾取；热跟随的码随结构数变（见 :attr:`Lens.thermal_code`）。"""
-        return int(self.solve[0]) if self.solve and isfinite(self.solve[0]) else 0
+        code = int(self.solve[0]) if self.solve and isfinite(self.solve[0]) else 0
+        return 2 if code > 2 and code == 1 + self.source_config else code
 
     @property
     def param(self) -> int:
@@ -150,10 +148,13 @@ class MCEOperand:
         return int(self.solve[3]) if len(self.solve) > 3 else 1
 
     @property
+    def pickup(self) -> tuple[float, float] | None:
+        """厚度单元格受结构拾取控制时的比例和偏移。"""
+        return self.pickup_terms if self.op == "THIC" and self.solve_code == 2 else None
+
+    @property
     def pickup_terms(self) -> tuple[float, float]:
-        """结构拾取的 (比例, 偏移)：解析时只有厚度行填 :attr:`pickup`，其余行直接取 ``solve[5]``、``solve[6]``。"""
-        if self.pickup is not None:
-            return self.pickup
+        """结构拾取的比例和偏移。"""
         if len(self.solve) > 6 and isfinite(self.solve[5]) and isfinite(self.solve[6]):
             return self.solve[5], self.solve[6]
         return 1.0, 0.0
@@ -231,6 +232,22 @@ class Lens:
             self._cells_size = len(self.mce)
         return self._cells.get((op, surface, param, config))
 
+    def pickup_cell(self, cell: MCEOperand) -> MCEOperand:
+        """按原生配置号和行号找到拾取源，支持引用另一面的同类数据。"""
+        from .thermal import ThermalUnsupported
+
+        rows = self.row_keys()
+        if len(cell.solve) < 7 or not isfinite(cell.solve[4]) or not float(cell.solve[4]).is_integer():
+            raise ThermalUnsupported(f"invalid {cell.op} pickup record")
+        row = int(cell.solve[4])
+        if not 1 <= row <= len(rows) or not 1 <= cell.source_config <= self.num_configs:
+            raise ThermalUnsupported(f"invalid {cell.op} pickup source row {row} configuration {cell.source_config}")
+        op, surface, par = rows[row - 1]
+        source = self.cell(op, surface, cell.source_config, par)
+        if source is None or (op == "GLSS") != (cell.op == "GLSS"):
+            raise ThermalUnsupported(f"{cell.op} pickup from {op} row {row} is not supported")
+        return source
+
     def configured(self, config: int) -> "Lens":
         """结构 config 的完整状态：一份没有多重结构行的镜头，面数据和环境都已解析（拾取、热跟随在这里算）。
         追迹、一阶量都读它，所以逐结构的结果和"把同样的值写进单结构镜头"一致。只有厚度行的镜头原样返回，由 :meth:`thickness` 解析。"""
@@ -282,14 +299,16 @@ class Lens:
             from . import thermal
 
             return thermal.thickness_cell(self, cell, _seen=seen)
-        if cell.pickup is not None:
-            src_surf, src_cfg = cell.pickup_source or key
-            scale, offset = cell.pickup
-            if (src_surf, src_cfg) == key:
-                raise ThermalUnsupported(f"多重结构拾取成环：THIC 面 {index} 结构 {config}")
-            return scale * self.thickness(src_surf, src_cfg, seen) + offset
         if cell.solve_code == 2:
-            return self.thickness(index, cell.source_config, seen)
+            source = self.pickup_cell(cell)
+            scale, offset = cell.pickup_terms
+            if source.op == "THIC":
+                value = self.thickness(source.surface, source.config, seen)
+            else:
+                from .thermal import _literal
+
+                value = _literal(self, source.op, source.surface, source.config, source.param, seen)
+            return scale * value + offset
         return cell.value
 
 
@@ -377,7 +396,10 @@ def parse_text(text: str, path: str = "") -> Lens:
                 elif parts[1].upper() == "___BLANK":
                     if len(parts) < 6:
                         raise MaterialUnsupported(f"面 {cur.index}: GLAS 模型缺少 nd/Vd")
-                    cur.material = Model(float(parts[4]), float(parts[5]), float(parts[6]) if len(parts) > 6 else 0.0)
+                    if "material" in cur.solves and float(parts[4]) == 1 and float(parts[5]) == 0:
+                        cur.material = None
+                    else:
+                        cur.material = Model(float(parts[4]), float(parts[5]), float(parts[6]) if len(parts) > 6 else 0.0)
                 else:
                     cur.material = Catalog(parts[1])
             elif key == "DIAM":
@@ -504,17 +526,6 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
-    rows = lens.row_keys()
-    for cell in lens.mce:
-        if cell.op == "THIC" and cell.solve_code == 2:
-            source = int(cell.solve[4])
-            if not 1 <= source <= len(rows) or not 1 <= cell.source_config <= lens.num_configs:
-                raise ValueError(f"invalid THIC pickup source row {source} configuration {cell.source_config}")
-            op, surface, _ = rows[source - 1]
-            if op != "THIC":
-                raise ValueError(f"THIC pickup from {op} is not supported")
-            cell.pickup = cell.pickup_terms
-            cell.pickup_source = (surface, cell.source_config)
     _fields_from_raw(lens)
     _environment_from_raw(lens)
     return lens

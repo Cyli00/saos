@@ -1,7 +1,7 @@
 """rtc 实例（SAOS_BACKEND=rtc）的镜头：处方 → rtc 镜头，rtc 镜头 → .zmx，以及 OpticStudio 会替用户重算的量
-（边缘光线高度求解、自动半口径）。
+（LDE 求解、自动半口径）。
 Lenses of the rtc instance: prescription → rtc lens, rtc lens → .zmx, and what OpticStudio recomputes for the user
-(marginal-ray-height solves, automatic semi-diameters).
+(LDE solves, automatic semi-diameters).
 
 .zmx 只写 OpticStudio 24.1 存盘样本里的格式（含 tests/fixtures/cases/truth.json 的 zmx 字段）。
 膜层、倾斜偏心等未建模的处方项报 BACKEND_UNSUPPORTED。
@@ -439,7 +439,8 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         spec = s.material
         if "material" in s.solves:
             name = "MIRROR" if isinstance(spec, Mirror) else "___BLANK" if isinstance(spec, Model) else s.glass or "___BLANK"
-            lines.append(f"  GLAS {name} {solves.record('material', s.solves['material'])}")
+            model = f"{spec.nd:.17g} {spec.vd:.17g} {spec.dpgf:.17g}" if isinstance(spec, Model) else "1 0 0"
+            lines.append(f"  GLAS {name} 2 {s.solves['material'].reference} {model} 0 0 0 0 0")
         elif isinstance(spec, Model):
             lines.append(f"  GLAS ___BLANK 1 0 {_num(spec.nd)} {_num(spec.vd)} {_num(spec.dpgf)} 0 0 0 0 0 ")
         elif isinstance(spec, Mirror):

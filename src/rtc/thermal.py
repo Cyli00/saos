@@ -142,7 +142,6 @@ def _literal(lens, op: str, index: int, config: int, param: int = 0, _seen: set 
     code = cell.solve_code
     if code == lens.thermal_code:
         raise ThermalUnsupported(f"{op} 面 {index} 结构 {config}: 热跟随的源必须是固定值或变量")
-    # 厚度行的拾取判据和源的取法与其它行不同（见 zmx.MCEOperand.pickup），统一走 Lens.thickness
     if op == "THIC":
         return lens.thickness(index, config, _seen)
     if code in (FIXED, VARIABLE):
@@ -155,17 +154,19 @@ def _literal(lens, op: str, index: int, config: int, param: int = 0, _seen: set 
         raise ThermalUnsupported(f"多重结构拾取成环：{op} 面 {index} 结构 {config}")
     seen.add(key)
     scale, offset = cell.pickup_terms
-    return scale * _literal(lens, op, index, cell.source_config, param, seen) + offset
+    src = lens.pickup_cell(cell)
+    return scale * _literal(lens, src.op, src.surface, src.config, src.param, seen) + offset
 
 
 def _glass_cell(lens, index: int, config: int):
     """结构 config 的玻璃所在的单元格：拾取跟到底，没有这一行时为 None。"""
     seen = set()
     while (cell := lens.cell("GLSS", index, config)) is not None and cell.solve_code == CONFIG_PICKUP:
-        if config in seen:
+        if (index, config) in seen:
             raise ThermalUnsupported(f"多重结构拾取成环：GLSS 面 {index} 结构 {config}")
-        seen.add(config)
-        config = cell.source_config
+        seen.add((index, config))
+        source = lens.pickup_cell(cell)
+        index, config = source.surface, source.config
     return cell
 
 

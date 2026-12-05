@@ -127,6 +127,13 @@ SPEC_TYPES = {
 }
 
 
+_KNOWN = frozenset({entry[1] for entry in SPEC_TYPES.values()} | {"SurfacePickup"})
+
+
+def known(solve):
+    return solve.kind in _KNOWN
+
+
 def from_spec(col, spec):
     kind = spec.get("type")
     if kind == "pickup":
@@ -189,7 +196,7 @@ def _height(system, k, solve):
     return (solve.value - row[0]) / row[2]
 
 
-def _curvature(system, k, solve):
+def _curvature(system, k, solve, chief_steps):
     from .seidel import paraxial
 
     n1, n2 = system.n_before(k), system.items[k].n_after
@@ -206,10 +213,23 @@ def _curvature(system, k, solve):
     if kind == "Aplanatic":
         return -u / h * (1 + n2 / n1)
     angle = -0.5 / solve.value if kind == "FNumber" else solve.value
-    return (n1 * u - n2 * angle) / ((n2 - n1) * h)
+    if not h:
+        return system.items[k].surface.curvature
+    if kind in ("MarginalRayAngle", "FNumber"):
+        angle *= math.copysign(1.0, n2)
+        curvature = (n1 * u - n2 * angle) / ((n2 - n1) * h)
+        # OpticStudio 的边缘角与 F 数从零曲率修正十次；出射介质非空气时留下可测的余差。
+        return curvature * (1 - (1 - 1 / abs(n2)) ** 10)
+    if n2 < 0:
+        raise NotImplementedError("chief ray angle solve diverges in a negative-index propagation space")
+    curvature = system.items[k].surface.curvature
+    if not chief_steps:
+        return curvature
+    target = (n1 * u - n2 * angle) / ((n2 - n1) * h)
+    return target + (curvature - target) * (1 - 1 / n2) ** chief_steps
 
 
-def evaluate(lens, config, index, col, solve, optical_system):
+def evaluate(lens, config, index, col, solve, optical_system, *, chief_steps=10):
     """求解一个单元格；仅需要追迹的类型才构造光学系统。半径列返回曲率。"""
     kind = solve.kind
     if kind == "SurfacePickup":
@@ -234,13 +254,13 @@ def evaluate(lens, config, index, col, solve, optical_system):
     if kind in ("MarginalRayHeight", "ChiefRayHeight"):
         return _height(system, k, solve)
     if col == "radius" and kind in RADIUS:
-        return _curvature(system, k, solve)
+        return _curvature(system, k, solve, chief_steps)
     if kind == "PupilPosition":
         return _pupil_position(system, k)
     if kind == "OpticalPathDifference":
         return _opd_thickness(system, index, solve)
     if kind == "EdgeThickness":
-        radius = solve.zone or lens.surface(index).mech_semi_diameter
+        radius = solve.zone or lens.surface(index).semi_diameter
         s1, s2 = (it.shape.sag(0.0, radius)[0] for it in system.items[k:k + 2])
         return float(s1 - s2 + solve.value)
     raise NotImplementedError(f"surface {index} {col}: {kind}")
@@ -295,10 +315,10 @@ def _opd_thickness(system, index, solve):
 def _pupil_position(system, k):
     from .trace import trace
 
-    if system.lens.field_type != "ANGLE" or system.lens.ray_aiming:
-        raise NotImplementedError("pupil position solve with ray aiming or object-height fields")
+    if system.lens.field_type not in ("ANGLE", "OP1"):
+        raise NotImplementedError("pupil position solve requires angular or object-height fields")
     scale = system._field_scale()[1]
     if not scale:
-        raise NotImplementedError("pupil position solve without an angular field scale")
+        raise NotImplementedError("pupil position solve without a field scale")
     ray = trace(system, 0, 0, 0, 0.01 / scale)
     return ray.z[0, k] - ray.y[0, k] * ray.n[0, k] / ray.m[0, k]

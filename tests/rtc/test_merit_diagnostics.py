@@ -1,5 +1,6 @@
 """检查行灵敏度、奇异值与边界上的乘子。"""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -27,3 +28,14 @@ def test_effects_and_kkt_multiplier_at_a_thickness_limit():
     endpoint = run["constraint_diagnostics"]
     assert [r["multiplier"] for r in endpoint["active"]] == pytest.approx([4])
     assert endpoint["stationarity_norm"] < 1e-8
+
+
+def test_row_percentages_match_the_opticstudio_listing():
+    root = Path(__file__).parents[1] / "fixtures"
+    truth = json.loads((root / "rtc/optim/contributions.json").read_text(encoding="utf-8"))
+    backend = RtcBackend(root / "cases/sequential.zmx", standalone=True)
+    backend.merit_clear()
+    backend.merit_add(truth["input"])
+    assert backend.merit_value() == pytest.approx(truth["merit"], abs=1e-12)
+    pct = [r["contribution"] for r in backend.merit_rows()]
+    assert pct == pytest.approx([r["contribution"] for r in truth["rows"]], abs=1e-12)

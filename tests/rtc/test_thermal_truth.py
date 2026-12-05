@@ -206,31 +206,34 @@ def test_pickup_follows_its_source_when_the_source_changes():
 def test_pickup_ring_is_refused_not_a_recursion_error(op, param):
     lens = thermal_instance().lens
     surface = 0 if op == "TEMP" else 1
+    row = lens.row_keys().index((op, surface, param)) + 1
     for config, source in ((1, 2), (2, 1)):
-        lens.cell(op, surface, config, param).solve = [2.0, float(param), 0.0, float(source), 1.0, 1.0, 0.0]
+        lens.cell(op, surface, config, param).solve = [2.0, float(param), 0.0, float(source), row, 1.0, 0.0]
     with pytest.raises(thermal.ThermalUnsupported, match="成环"):
         lens.configured(2)
 
 
 def test_glass_and_thickness_pickup_rings_are_refused():
     lens = lens_of("seq_3")
+    row = lens.row_keys().index(("GLSS", 1, 0)) + 1
     for config, source in ((1, 2), (2, 1)):
-        lens.cell("GLSS", 1, config).solve = [2.0, 0.0, 0.0, float(source), 1.0, 0.0, 0.0]
+        lens.cell("GLSS", 1, config).solve = [2.0, 0.0, 0.0, float(source), row, 0.0, 0.0]
     with pytest.raises(thermal.ThermalUnsupported, match="成环"):
         lens.configured(2)
     lens = thermal_instance().lens
+    row = lens.row_keys().index(("THIC", 1, 0)) + 1
     for config, source in ((1, 2), (2, 1)):
-        lens.cell("THIC", 1, config).solve = [2.0, 0.0, 0.0, float(source), 1.0, 1.0, 0.0]
+        lens.cell("THIC", 1, config).solve = [2.0, 0.0, 0.0, float(source), row, 1.0, 0.0]
     with pytest.raises(thermal.ThermalUnsupported, match="成环"):
         lens.thickness(1, 2)
 
 
-def test_old_thickness_pickup_keeps_its_same_configuration_source():
-    """-1·THIC(面 1, 同结构) + 0.1：实测的旧语义，solve[3] 不参与。"""
+def test_thickness_pickup_keeps_its_same_configuration_source():
+    """-1·THIC(面 1, 同结构) + 0.1。"""
     lens = thermal_instance().lens
     cell = lens.cell("THIC", 2, 2)
-    cell.solve = [2.0, 0.0, 0.0, 1.0, 1.0, -1.0, 0.1]
-    cell.pickup, cell.pickup_source = (-1.0, 0.1), (1, 2)
+    row = lens.row_keys().index(("THIC", 1, 0)) + 1
+    cell.solve = [2.0, 0.0, 0.0, 2.0, row, -1.0, 0.1]
     want = -lens.thickness(1, 2) + 0.1
     assert lens.thickness(2, 2) == pytest.approx(want, rel=1e-12)
     assert lens.configured(2).surface(2).thickness == pytest.approx(want, rel=1e-12)
