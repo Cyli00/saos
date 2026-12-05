@@ -11,7 +11,7 @@ POP = ROOT / "rtc/pop"
 SOURCE = PopSettings(wave=2, waist=(.5, .5), width=(4., 4.), input_power=1.)
 
 
-@pytest.mark.parametrize("name", ["space", "sequential", "focusing"])
+@pytest.mark.parametrize("name", ["space", "sequential", "focusing", "singlet"])
 def test_prescription_to_all_surfaces(name):
     lens = ROOT / "cases/sequential.zmx" if name == "sequential" else POP / name / f"{name}.zmx"
     planes = propagate(lens, SOURCE)
@@ -32,7 +32,7 @@ def test_explicit_surface_range_and_prescription_limits():
         propagate(ROOT / "cases/folded.zmx", SOURCE)
 
 
-@pytest.mark.parametrize("name", ["resample", "resample_phase"])
+@pytest.mark.parametrize("name", ["resample", "resample_phase", "resample_auto"])
 def test_native_resample_controls(name):
     root = POP / "controls"
     actual = propagate(root / f"{name}.zmx", SOURCE, end=1)[0].field

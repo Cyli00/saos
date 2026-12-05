@@ -23,3 +23,16 @@ def reference_path(x, y, u, v, pilots, *, direction=None):
 def sample_area_ratio(u, v, dx, dy):
     """按 OpticStudio 的两个轴向像元伸缩量相乘；仅保留各自方向上的导数。"""
     return np.gradient(u, dx, axis=1)*np.gradient(v, dy, axis=0)
+
+
+def surface_power_scale(ex, ey, illuminated, area_ratio, grid_scale):
+    """按透过光线的功率检查重新采样后的总通量。振幅偏差超过 1e−5 时统一校正。"""
+    intensity = abs(ex)**2
+    if ey is not None:
+        intensity += abs(ey)**2
+    power = np.where(illuminated, intensity, 0.)
+    received = np.sum(power/area_ratio)*grid_scale[0]*grid_scale[1]
+    if received <= 0.:
+        return 1.
+    scale = np.sqrt(power.sum()/received)
+    return scale if abs(scale-1.) > 1e-5 else 1.

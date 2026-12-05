@@ -10,7 +10,7 @@ from ..analysis.pop_fiber import PopField
 from ..coating import CoatingFile, lens_catalog
 from ..polarization import _transfer
 from .beam import BeamPlane, Pilot
-from .reference import reference_path, sample_area_ratio
+from .reference import reference_path, sample_area_ratio, surface_power_scale
 
 
 def _rays(local, x, y, cx, cy):
@@ -97,6 +97,7 @@ def surface_transfer(system, k, beam):
         raise NotImplementedError("POP probe grid folds within the surface transfer")
     factor = np.where(vignetted == 0, np.exp(1j*(gouy + 2*np.pi*aberration/(system.wavelength*.001)))/np.sqrt(jac), 0.)
     ex, ey = (field.ex, None) if field.ey is None else _jones(system, k, rays, incoming, field)
+    factor *= surface_power_scale(ex, ey, vignetted == 0, jac, scales)
     dx, dy = field.dx*scales[0], field.dy*scales[1]
     out = PopField(ex*factor, dx, dy, -(nx//2)*dx, -(ny//2)*dy, wavelength,
                    field.input_power, None if ey is None else ey*factor, tuple(p.reference_radius for p in after))
