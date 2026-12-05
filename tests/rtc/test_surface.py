@@ -97,12 +97,11 @@ def test_biconic_zernike_polynomial_terms_use_x1_and_y1_slots():
     assert z == pytest.approx(expected, rel=1e-15)
 
 
-def test_biconic_zernike_refuses_active_zernike_terms():
+def test_biconic_zernike_zero_coefficients_give_zero_departure():
     s = _biconic(np.inf, 0.0, ry=np.inf, kx=0.0)
     s.type = "BICONICZ"
     s.params.update({3: 9, 4: 1.0})
-    with pytest.raises(NotImplementedError):
-        sag(s, 0.1, 0.1)
+    assert sag(s, 0.1, 0.1)[0] == 0.0
 
 
 def test_toroid_with_zero_rotation_radius_is_a_cylinder():
@@ -115,9 +114,9 @@ def test_toroid_with_zero_rotation_radius_is_a_cylinder():
     assert np.allclose(z1, sag(Surface(index=1, curvature=1.0 / -0.3), np.zeros_like(y), y)[0], atol=0.0)
 
 
-def test_toroid_refuses_finite_rotation_radius():
-    with pytest.raises(NotImplementedError):
-        sag(Surface(index=1, type="TOROIDAL", curvature=0.1, params={1: 100.0}), 0.0, 0.0)
+def test_toroid_finite_rotation_radius_sets_transverse_curvature():
+    surface = Surface(index=1, type="TOROIDAL", curvature=0.1, params={1: 100.0})
+    assert sag(surface, 1.0, 0.0)[0] == pytest.approx(1 / (100 + np.sqrt(9999)), abs=1e-15)
 
 
 def test_paraxial_surface_is_plane():

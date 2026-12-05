@@ -36,9 +36,9 @@ SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2,
 # 系统孔径类型：OpticStudio 的名字 ↔ .zmx 的写法。float_by_stop 的孔径值由光阑半口径定，文件里没有数值。
 APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA"}
 APERTURE_NAMES = {v: k for k, v in APERTURE_TYPES.items()}
-# 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）；rtc 另有的 BINARY_2、FRESNELS 只在几个小样本上对过，没有真值回归，一律拒绝
-RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "PARAXIAL", "COORDBRK",
-                    *rtc_lens.SERIES_TYPES)
+# 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）
+RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "PARAXIAL", "COORDBRK",
+                    *rtc_lens.SURFACE_TYPES)
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
@@ -72,11 +72,19 @@ SEMI_INDEPENDENT = frozenset({"REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "E
 WAVEFRONT_GRID = 64
 # rtc 实例能解析的多重结构操作数（rtc.thermal.SUPPORTED_OPS）；CHZN 只有 0
 THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN", "GLSS", "TEMP", "PRES", "MOFF"})
-# .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）；BICONICZ 的名字没有实测过
+# .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
               "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
-              "ODDASPHE": "Odd Asphere", "XASPHERE": "Extended Asphere", "XOSPHERE": "Extended Odd Asphere",
-              "XPOLYNOM": "Extended Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere"}
+              "ALTERNAT": "Alternate Even", "ALTERNAO": "Alternate Odd", "ODDASPHE": "Odd Asphere", "XASPHERE": "Extended Asphere", "XOSPHERE": "Extended Odd Asphere",
+              "XPOLYNOM": "Extended Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere",
+              "SUPERCON": "Superconic", "IRREGULA": "Irregular", "CONJUGAT": "Conjugate",
+              "FZERNSAG": "Zernike Fringe Sag", "SZERNSAG": "Zernike Standard Sag", "AZERNSAG": "Zernike Annular Standard Sag",
+              "OFFAXISCF": "Off-Axis Conic Freeform", "QFREEFORM": "Q-Type Freeform",
+              "CHEBYSHV": "Chebyshev Polynomial", "PARAX_XY": "Paraxial XY", "BINARY_1": "Binary 1", "BINARY_2": "Binary 2", "DGRATING": "Diffraction Grating",
+              "RGRATING": "Radial Grating", "TOROGRAT": "Toroidal Grating", "ELLIGRAT": "Elliptical Grating 1",
+              "ELLIGRA2": "Elliptical Grating 2", "VARLSGRT": "Variable Line Space Grating",
+              "FZERNPHA": "Zernike Fringe Phase", "SZERNPHA": "Zernike Standard Phase", "AZERNPHA": "Zernike Annular Phase",
+              "HOLOGRM1": "Hologram 1", "HOLOGRM2": "Hologram 2", "FRESNELS": "Fresnel"}
 # rtc 读不出、也改不了的系统设置：存盘时原样带过去，结构指纹不比较，交付前在 OpticStudio 上复测时才核对
 UNREAD_SETTINGS = ("apodization", "polarization", "coating_file")
 # 局部优化 cycles 与迭代次数；auto 也有上限
@@ -321,6 +329,10 @@ class RtcBackend(Backend):
                     out.append(f"multi-configuration row {row.op} {row.surface} solve code {row.solve_code} (rtc knows fixed, variable, pickup and thermal)")
                     break
         # 下面几条路径没有 OpticStudio 真值，对账前拒绝
+        try:
+            geometry.alternate_start(lens.surfaces)
+        except NotImplementedError as exc:
+            out.append(str(exc))
         mirrors = [s.index for s in lens.surfaces[1:] if s.mirror]
         for s in lens.surfaces[1:]:
             if s.aperture_code not in SURFACE_APERTURES.values():
@@ -678,7 +690,8 @@ class RtcBackend(Backend):
         lens = self.lens
         if lens is None:
             return []
-        out = []
+        out = [f"surface {s.index} Fresnel: geometric trace reconciled, phase path unsupported"
+               for s in lens.surfaces if s.type == "FRESNELS"]
         if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
         if not self.standalone:
@@ -699,7 +712,7 @@ class RtcBackend(Backend):
             out.append("mirrors with real ray aiming (rays match OpticStudio on the truth cases only)")
         for surface in lens.surfaces[1:]:
             shape = geometry.make(surface)
-            if not getattr(shape, "verified", False):
+            if not shape.verified and surface.type != "FRESNELS":
                 out.append(f"surface {surface.index} type {surface.type}")
         if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces):
             out.append(AUTO_SEMI)
@@ -1212,7 +1225,7 @@ class RtcBackend(Backend):
     @staticmethod
     def _conic(s) -> float:
         # 近轴面没有圆锥系数：ZOS-API 读作 inf、存盘为 0；按 OpticStudio 的读数给出，结构指纹才与批准记录一致
-        return math.inf if s.type.upper() == "PARAXIAL" else s.conic
+        return math.inf if s.type.upper() in rtc_lens.NO_CONIC_TYPES else s.conic
 
     @staticmethod
     def _material(s) -> str | dict[str, float]:
@@ -1694,7 +1707,7 @@ class RtcBackend(Backend):
         return "MaterialSubstitute"
 
     # 面型的 SurfaceType 名（ZosBackend.change_surface_type 的返回值）
-    SURFACE_TYPES = {"STANDARD": "Standard", "EVENASPH": "EvenAspheric", **rtc_lens.SERIES_TYPES}
+    SURFACE_TYPES = {"STANDARD": "Standard", "EVENASPH": "EvenAspheric", **rtc_lens.SURFACE_TYPES}
 
     def change_surface_type(self, index: int, surface_type: str) -> str:
         """更换面型并恢复目标面参数的默认值。
@@ -1716,14 +1729,34 @@ class RtcBackend(Backend):
                 raise _unsupported(f"surface {index} has CONN rows; change its type before adding them")
             if kind == "EVENASPH" and any(r.op == "PRAM" and r.surface == index for r in lens.mce):
                 raise _unsupported(f"surface {index} already has PRAM rows")
-            if kind in rtc_lens.SERIES_TYPES and not lens.plain_configurations:
+            if kind in rtc_lens.SURFACE_TYPES and not lens.plain_configurations:
                 raise _unsupported(f"surface {index}: thermal rows for {kind} have not been reconciled")
-            s.type = kind
-            s.params, s.extra, s.variable_params = dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})), {}, set()
-            if kind == "TILTSURF":
-                s.curvature = s.conic = 0.0
-            self._asphere_rows(index, kind)
-            self._changed()
+            from rtc import geometry
+
+            candidate = replace(s, type=kind, params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})), extra={}, variable_params=set())
+            if kind == "BICONICZ":
+                candidate.params[1] = 1. / s.curvature if s.curvature else 0.
+            if kind in rtc_lens.PLANE_TYPES:
+                candidate.curvature = 0.
+            if kind in rtc_lens.NO_CONIC_TYPES:
+                candidate.conic = 0.
+            try:
+                geometry.make(candidate).row()
+                geometry.alternate_start([candidate if surf.index == index else surf for surf in lens.surfaces])
+            except (NotImplementedError, ValueError) as exc:
+                raise _unsupported(f"surface {index}: {exc}") from exc
+            draft = copy.deepcopy(lens)
+            draft.surfaces[lens.surfaces.index(s)] = candidate
+            previous = self._dirty, dict(self.held), set(self.unverified_paths)
+            self.lens = draft
+            try:
+                self._asphere_rows(index, kind)
+                self._changed()
+            except BaseException:
+                self.lens, self._view = lens, None
+                self._dirty, self.held, self.unverified_paths = previous
+                self._systems.clear()
+                raise
         return self.SURFACE_TYPES[kind]
 
     def _asphere_rows(self, index: int, kind: str) -> None:
@@ -1827,13 +1860,17 @@ class RtcBackend(Backend):
         self._need_lens()
         before = {k: self.get_param(k) for k in values}
         self._batch = True
+        self._edited_shapes = set()
         try:
             for key, value in values.items():
                 self.set_param(key, value)
+            for index in self._edited_shapes:
+                self._validate_shape(self.lens.surface(index))
         except BaseException:
             self._restore(before)
             raise
         finally:
+            self._edited_shapes.clear()
             self._batch = False
         try:
             self._changed()
@@ -2161,7 +2198,7 @@ class RtcBackend(Backend):
             "system": {**{k: info[k] for k in ("title", "lens_units", "aperture", "fields", "wavelengths", "stop_surface")},
                        "primary_wave": primary, "normalization": lens.field_normalization.capitalize(), "normalized_fields": norm,
                        "stop_semi_diameter": stop["semi_diameter"] if stop else None, "image_surface": image,
-                       "non_axial": system.has_pose or any(s.type in ("BICONICX", "BICONIC", "BICONICZ", "TOROIDAL") for s in lens.surfaces),
+                       "non_axial": system.has_pose or any(s.type in rtc_lens.NON_ROTATIONAL_TYPES for s in lens.surfaces),
                        "backend": "rtc"},
             "surfaces": surfaces,
             "layout": {"wave": primary, "rays": paths, **({} if rays else {"rays_paused": True})},
@@ -2387,10 +2424,10 @@ class RtcBackend(Backend):
             if index == 0 and math.isfinite(number) and lens.aperture_type in ("EPD", "FNO", "FLOA") and not self.standalone:
                 raise _unsupported("rtc traces an entrance pupil aperture with the object at infinity only")
             s.thickness = number
-        elif param == "conic" and s.type.upper() == "PARAXIAL":
+        elif param == "conic" and s.type.upper() in rtc_lens.NO_CONIC_TYPES:
             # 读出的 inf 原样写回（kept 恢复时）不改任何东西；其他值无处可写
             if not math.isinf(parse_numeric(param, value)):
-                raise SaosError(ErrorCode.BAD_ARGS, f"surface {index} is Paraxial and has no conic")
+                raise SaosError(ErrorCode.BAD_ARGS, f"surface {index} ({TYPE_NAMES.get(s.type, s.type)}) has no conic")
         elif param in ("conic", "semi_diameter", "mech_semi_diameter"):
             number = parse_numeric(param, value)
             check_size(param, number)
@@ -2403,13 +2440,28 @@ class RtcBackend(Backend):
                     s.ap_max = number
         elif PAR_RE.match(param):
             n = int(PAR_RE.match(param).group(1))
-            s.params[n] = parse_numeric(param, value)
+            number = parse_numeric(param, value)
+            if s.type in rtc_lens.SURFACE_TYPES:
+                if getattr(self, "_batch", False):
+                    self._edited_shapes.add(index)
+                else:
+                    self._validate_shape(replace(s, params={**s.params, n: number}))
+            s.params[n] = number
             if n > 12:
                 s.extra[n - 12] = s.params[n]
         else:
             raise _unsupported(f"rtc cannot write {param}")
         self._write_cell(index, param)
         self._changed()
+
+    @staticmethod
+    def _validate_shape(surface) -> None:
+        from rtc import geometry
+
+        try:
+            geometry.make(surface).row()
+        except (ValueError, NotImplementedError) as exc:
+            raise _unsupported(f"surface {surface.index} type {surface.type}: {exc}") from exc
 
     def _write_cell(self, index: int, param: str) -> None:
         """改了 LDE 的值：有这一行时同步写进当前结构的单元格（set_param 已挡住拾取和热跟随的格）。"""
@@ -2493,8 +2545,26 @@ class RtcBackend(Backend):
             # 只有目标面及其之前的错误和渐晕才算数，与 OpticStudio 追到目标面为止一致
             error = np.where((np.abs(block.error) > 0) & (np.abs(block.error) <= to), block.error, 0)
             vig = np.where((block.vig > 0) & (block.vig <= to), block.vig, 0)
-            rows = np.column_stack([error, vig, block.x[:, k], block.y[:, k], block.z[:, k], block.l[:, k], block.m[:, k],
-                                    block.n[:, k], np.where(error == 0, 1.0, 0.0)])
-            rows[error != 0, 2:8] = np.nan
+            target = np.full(len(error), k)
+            reported_intercept = np.zeros(len(error), dtype=bool)
+            alternate_path = False
+            for j, item in enumerate(system.items):
+                if alternate_path and j <= k:
+                    stopped = (block.error == item.index) & np.isfinite(block.x[:, j])
+                    target[stopped] = j
+                    reported_intercept |= stopped
+                if item.type in ("ALTERNAT", "ALTERNAO"):
+                    alternate_path = True
+                if item.type == "CHEBYSHV":
+                    rx, ry = (item.surface.params.get(col, 1.) for col in (3, 4))
+                    outside = (block.error == 2) & ((np.abs(block.x[:, j]) > rx) | (np.abs(block.y[:, j]) > ry))
+                    error[outside] = 2 if j <= k else 0
+                    if j <= k:
+                        target[outside] = j
+                        reported_intercept |= outside
+            samples = np.arange(len(error))
+            columns = [getattr(block, col)[samples, target] for col in ("x", "y", "z", "l", "m", "n")]
+            rows = np.column_stack([error, vig, *columns, np.where(error == 0, 1.0, 0.0)])
+            rows[(error != 0) & ~reported_intercept, 2:8] = np.nan
             out[sel] = rows
         return Rays.from_rows(arr, out, to)

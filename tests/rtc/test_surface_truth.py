@@ -12,12 +12,14 @@ from rtc.system import OpticalSystem
 from rtc.trace import trace
 from saos import prescription
 from saos.backend.rtc import RtcBackend
+from saos.protocol import ErrorCode, SaosError
 from surface_truth import VARIANTS
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "rtc" / "surfaces"
-VERIFIED = ("ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNOM", "XPOLYNOM_low", "TILTSURF",
+VERIFIED = ("ALTERNAT", "ALTERNAO", "ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNOM", "XPOLYNOM_low", "TILTSURF",
             "QED_TYPE_bfs", "QED_TYPE_con", "QED_TYPE_bfs_high", "QED_TYPE_con_high",
-            "QED_TYPE_bfs_base", "QED_TYPE_con_base")
+            "QED_TYPE_bfs_base", "QED_TYPE_con_base", "SUPERCON", "IRREGULA", "CONJUGAT", "BICONICZ", "TOROIDAL",
+            "TOROIDAL_negative", "FZERNSAG", "SZERNSAG", "AZERNSAG", "PARAX_XY", "CHEBYSHV", "CHEBYSHV_edge", "OFFAXISCF", "QFREEFORM", "QFREEFORM_mixed", "QFREEFORM_mixed3")
 COLUMNS = ("x", "y", "z", "l", "m", "n")
 
 
@@ -46,6 +48,12 @@ def test_opticstudio_sag_normals_batch_rays_and_focal_length(name, tmp_path):
     ("XOSPHERE", (14, 15, 16, 17, 254)), ("XPOLYNOM", (14, 17, 18, 19, 26, 244)),
     ("TILTSURF", (1, 2)), ("QED_TYPE_bfs_high", (15, 16, 19, 26, 31)),
     ("QED_TYPE_con_high", (15, 16, 19, 26, 31)),
+    ("CHEBYSHV", (3, 4, 13, 14, 19, 34)), ("PARAX_XY", (1, 2)),
+    ("OFFAXISCF", (13, 15, 16, 18, 19, 24)), ("QFREEFORM", (1, 2, 4, 13, 14, 16)),
+    ("QFREEFORM_mixed", tuple(range(13, 26))), ("QFREEFORM_mixed3", tuple(range(13, 21))),
+    ("SUPERCON", (14, 15, 16, 17)), ("IRREGULA", (1, 2, 3, 4, 5, 6, 7, 8)), ("CONJUGAT", (1, 2, 3, 4, 5, 6)),
+    ("FZERNSAG", (9, 10, 14, 15, 29, 51)), ("SZERNSAG", (9, 10, 14, 15, 29, 245)),
+    ("AZERNSAG", (15, 16, 19, 21, 32)), ("BICONICZ", (1, 4, 14, 45, 56)), ("TOROIDAL", (1, 2, 14, 15, 26)),
 ])
 def test_image_ray_coefficient_derivatives(name, columns):
     record = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
@@ -67,16 +75,64 @@ def test_image_ray_coefficient_derivatives(name, columns):
             np.testing.assert_allclose(got[key].d[j], difference, rtol=5e-5, atol=2e-6 / max(1e-6, step / 2e-9))
 
 
-@pytest.mark.parametrize("name", ["ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNOM", "QED_TYPE_bfs", "TILTSURF"])
+@pytest.mark.parametrize("name", ["ALTERNAT", "ALTERNAO", "ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNOM", "QED_TYPE_bfs", "TILTSURF", "IRREGULA", "SUPERCON",
+                                  "CONJUGAT", "FZERNSAG", "SZERNSAG", "BICONICZ", "TOROIDAL", "AZERNSAG", "PARAX_XY", "BINARY_1", "BINARY_2",
+                                  "DGRATING", "FRESNELS", "FZERNPHA", "SZERNPHA", "AZERNPHA", "HOLOGRM1", "HOLOGRM2", "RGRATING", "TOROGRAT", "ELLIGRAT", "ELLIGRA2", "VARLSGRT", "CHEBYSHV", "OFFAXISCF", "QFREEFORM"])
 def test_build_and_switch_surface(name):
     kind, params = VARIANTS[name]
     p = case_variants.base("sequential")
     del p["surfaces"][2]["solves"]
     p["surfaces"][0].update(type=kind, params={f"par{k}": v for k, v in params.items()})
-    if name == "TILTSURF":
+    if name == "IRREGULA":
+        p["surfaces"][0]["semi_diameter"] = 5.0
+    if name in ("TILTSURF", "PARAX_XY"):
         p["surfaces"][0]["radius"] = "inf"
     backend = RtcBackend(None, standalone=True)
     backend.build(prescription.normalize(p))
     assert np.isfinite(backend.operand("EFFL", 0, 2, []))
     assert backend.change_surface_type(1, "Standard") == "Standard"
     assert backend.change_surface_type(1, kind) == kind
+
+@pytest.mark.parametrize("batch", (False, True))
+def test_edit_refuses_out_of_range_freeform_without_changing_lens(batch, tmp_path):
+    record = json.loads((FIXTURES / "QFREEFORM_mixed.json").read_text(encoding="utf-8"))
+    path = tmp_path / "freeform.zmx"
+    path.write_text(record["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    with pytest.raises(SaosError, match="radial power") as failed:
+        if batch:
+            backend.apply_values({"1.par4": 3.75, "1.par3": 8})
+        else:
+            backend.set_param("1.par3", 8)
+    assert failed.value.code == ErrorCode.BACKEND_UNSUPPORTED
+    assert backend.get_param("1.par3") == 4
+    assert backend.get_param("1.par4") == 4.9
+    assert backend.operand("EFFL", 0, 2, []) == pytest.approx(record["effl"], rel=1e-9)
+
+
+def test_polynomial_sag_and_refused_native_batch_trace(tmp_path):
+    record = json.loads((FIXTURES / "POLYNOMI.json").read_text(encoding="utf-8"))
+    lens = zmx.parse_text(record["zmx"])
+    grid = np.array(record["grid"])
+    actual = np.column_stack(geometry.make(lens.surface(1)).sag(*grid[:, :2].T))
+    np.testing.assert_allclose(actual, grid[:, 2:], rtol=0, atol=1e-12)
+    path = tmp_path / "polynomial.zmx"
+    path.write_text(record["zmx"], encoding="utf-16")
+    with pytest.raises(SaosError, match="POLYNOMI") as failed:
+        RtcBackend(path, standalone=True)
+    assert failed.value.code == ErrorCode.BACKEND_UNSUPPORTED
+
+@pytest.mark.parametrize("name", ("FRESNELS", "FRESNELS_second"))
+def test_fresnel_backend_reports_geometry_and_refuses_phase(name, tmp_path):
+    record = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    path = tmp_path / "fresnel.zmx"
+    path.write_text(record["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    assert backend.operand("EFFL", 0, 2, []) == pytest.approx(record["effl"], rel=1e-9)
+    batch = backend.trace_batch(record["rays"], 4)
+    actual = np.column_stack([getattr(batch, key) for key in COLUMNS])
+    np.testing.assert_allclose(actual, np.array(record["trace"]["4"])[:, 2:], rtol=0, atol=1e-9)
+    assert any("Fresnel" in reason for reason in backend.unverified())
+    with pytest.raises(SaosError, match="Fresnel") as failed:
+        backend.wavefront_rms(2, [1])
+    assert failed.value.code == ErrorCode.BACKEND_UNSUPPORTED
