@@ -62,17 +62,20 @@ def test_registered_operands_propagate_through_prescription(tmp_path):
             assert value == pytest.approx(expected, rel=1e-9, abs=1e-10), (surface, column)
 
 
-def test_default_pop_settings_and_unreadable_sidecar(tmp_path):
+@pytest.mark.parametrize("case", ["space", "sequential"])
+def test_default_pop_settings_and_unreadable_sidecar(tmp_path, case):
     from saos.backend.rtc import RtcBackend
     from saos.protocol import ErrorCode, SaosError
 
-    root = TRUTH / "space"
+    root = TRUTH / case
     truth = json.loads((root / "truth.json").read_bytes())
-    native = tmp_path / "space.zmx"
-    native.write_bytes((root / "space.zmx").read_bytes())
+    native = tmp_path / f"{case}.zmx"
+    source = root / native.name if case == "space" else TRUTH.parents[1] / "cases" / native.name
+    native.write_bytes(source.read_bytes())
     backend = RtcBackend(native, standalone=True)
     for code, expected in zip((3, 4), truth["defaults"], strict=True):
         assert backend.operand("POPD", 0, 2, [0, code]) == pytest.approx(expected, rel=1e-9)
+    assert backend.operand("POPI", 0, 2, [0, 0, 0]) == pytest.approx(truth["default_popi"], rel=1e-9, abs=1e-15)
     native.with_suffix(".CFG").write_bytes(b"native analysis settings")
     with pytest.raises(SaosError) as error:
         backend.operand("POPI", 0, 2, [1, 0, 528])
