@@ -110,6 +110,7 @@ class Surface:
     coating: str = ""
     coating_layers: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     coating_pickups: bool = False
+    component_records: list[str] = field(default_factory=list)
 
     @property
     def has_pose(self) -> bool:
@@ -465,8 +466,8 @@ def parse_text(text: str, path: str = "") -> Lens:
                 elif parts[1].upper() == "___BLANK":
                     if len(parts) < 6:
                         raise MaterialUnsupported(f"面 {cur.index}: GLAS 模型缺少 nd/Vd")
-                    if "material" in cur.solves and float(parts[4]) == 1 and float(parts[5]) == 0:
-                        cur.material = None
+                    if "material" in cur.solves:
+                        cur.material = lens.surface(cur.solves["material"].reference).material
                     else:
                         cur.material = Model(float(parts[4]), float(parts[5]), float(parts[6]) if len(parts) > 6 else 0.0)
                 else:
@@ -482,6 +483,9 @@ def parse_text(text: str, path: str = "") -> Lens:
             elif key == "PARM":
                 cur.params[int(parts[1])] = float(parts[2])
             elif key == "SCBD":
+                if len(parts) == 4 and parts[1:3] == ["3", "3"] and 0 <= int(parts[3]) < cur.index:
+                    cur.raw[key] = raw_line.strip()
+                    continue
                 if len(parts) != 9:
                     raise ValueError(f"surface {cur.index}: invalid SCBD record")
                 side, order, mode = map(int, parts[1:4])
@@ -499,6 +503,7 @@ def parse_text(text: str, path: str = "") -> Lens:
                 # 同时写进 params，面型代码只认 params，extra 留作原始记录。
                 n = int(parts[1])
                 v = float(parts[2])
+                cur.raw["XDAT"] = "\n".join(filter(None, (cur.raw.get("XDAT"), raw_line.strip())))
                 cur.extra[n] = v
                 cur.params.setdefault(12 + n, v)
             elif key == "VPAR":
@@ -527,6 +532,8 @@ def parse_text(text: str, path: str = "") -> Lens:
                 cur.ap_dy = nums[1] if len(nums) > 1 else 0.0
                 cur.raw[key] = raw_line.strip()
             else:
+                if cur.type == "NONSEQCO" and (key.startswith("NS") or key == "NOID"):
+                    cur.component_records.append(raw_line.strip())
                 cur.raw[key] = raw_line.strip()
             continue
 
@@ -619,6 +626,17 @@ def parse_text(text: str, path: str = "") -> Lens:
     _fields_from_raw(lens)
     _environment_from_raw(lens)
     return lens
+
+
+def extra_data_records(surface: Surface):
+    """生成 XDAT 值并保留每项原有的求解字段。"""
+    tails = {}
+    for record in surface.raw.get("XDAT", "").splitlines():
+        parts = record.split(maxsplit=3)
+        tails[int(parts[1])] = parts[3] if len(parts) > 3 else ""
+    for number, value in sorted(surface.extra.items()):
+        tail = tails.get(number, '0 0 1 0 0 ""')
+        yield f"XDAT {number} {value:.17g} {tail}".rstrip()
 
 
 def _read_coating_layer(surface, parts, line):
