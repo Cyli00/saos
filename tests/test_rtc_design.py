@@ -139,8 +139,8 @@ def test_merit_rows_rtc_cannot_compute_are_refused_as_a_batch():
     backend = _designed()
     before = len(backend.merit)
     with pytest.raises(SaosError) as err:
-        backend.merit_add([{"type": "CTGT", "int1": 1, "target": 3.0}, {"type": "DCRV", "int1": 1, "target": 1.0}])
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "DCRV" in err.value.message
+        backend.merit_add([{"type": "CTGT", "int1": 1, "target": 3.0}, {"type": "UNKN", "int1": 1, "target": 1.0}])
+    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "UNKN" in err.value.message
     assert len(backend.merit) == before
 
 

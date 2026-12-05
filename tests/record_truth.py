@@ -257,13 +257,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.what == "optim":
         import optim_constraint_truth
         import optim_solve_angles
+        import optim_solve_limits
+        import optim_surface_truth
         import optim_truth
         import optim_wizard_truth
 
-        groups = {"solves": (optim_truth.record, optim_truth.record_dependencies, optim_truth.record_config_pickups,
-                             optim_truth.record_cross_numeric, optim_truth.record_geometry, optim_solve_angles.record),
-                  "wizard": (optim_wizard_truth.record,), "constraints": (optim_constraint_truth.record, optim_constraint_truth.record_extra),
-                  "diagnostics": (optim_truth.record_diagnostics,)}
+        groups = {
+            "solves": (optim_truth.record, optim_truth.record_dependencies, optim_truth.record_config_pickups,
+                       optim_truth.record_cross_numeric, optim_truth.record_geometry, optim_solve_angles.record, optim_solve_limits.record),
+            "wizard": (optim_wizard_truth.record,),
+            "constraints": (optim_constraint_truth.record, optim_constraint_truth.record_extra, optim_surface_truth.record),
+            "diagnostics": (optim_truth.record_diagnostics,),
+        }
         for name in dict.fromkeys(args.variants or groups):
             if name not in groups:
                 parser.error(f"unknown optim group {name}; choose from {list(groups)}")
@@ -271,8 +276,8 @@ def main(argv: list[str] | None = None) -> int:
     from saos.backend.zos import ZosBackend
 
     zos = ZosBackend()
-    zos.start()
     try:
+        zos.start()
         for record in recorders:
             record(zos)
         if args.what == "doublet":
