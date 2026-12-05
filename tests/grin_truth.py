@@ -169,7 +169,7 @@ def record(zos, name, directory=FIXTURES, *, steps=None):
             ref = _sample(zos)
             data = {"source": "OpticStudio 24.1 ZOS-API", "case": "sequential", "variant": name,
                     "step": step, "zmx": native.read_text(encoding="utf-16"), "rays": RAYS, **ref}
-            if step == .17 and name in ("gradium", "cartesian20", "cartesian20_gk"):
+            if name in ("gradium", "cartesian20", "cartesian20_gk"):
                 data["index_probes"] = []
                 for thickness, radius in ((.13, .27), (1.23, .91), (2.58, 1.71), (4.62, 2.3)):
                     for i in (1, 2):
