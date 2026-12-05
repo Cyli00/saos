@@ -63,3 +63,37 @@ def test_coated_singlet_codev_cross_check():
 def test_malformed_coating_rejected(text):
     with pytest.raises(ValueError):
         CoatingFile.parse(text)
+
+
+def test_decentered_rotated_taper():
+    data = json.loads((POLAR / "probes" / "taper_terms.json").read_text(encoding="utf-8"))
+    file = CoatingFile.parse(data["coating_text"])
+    for _, _, x, y, angle, re, im in data["rows"]:
+        result = file.coefficients("WPTEST", data["wave"], data["wave"], 1., data["index"], angle, x=x, y=y, curvature=1/data["radius"])
+        assert result.ts == pytest.approx(complex(re, im), rel=1e-9, abs=1e-15)
+
+
+def test_matched_grazing_ray_and_critical_layer():
+    angle = 30.
+    tangent = 2. * np.sin(np.deg2rad(angle))
+    file = CoatingFile.parse(f"MATE FILM\n.5 {tangent!s} 0\nCOAT CRITICAL\nFILM .2 1")
+    matched = file.coefficients("", .5, .5, 1., 1., 90.)
+    np.testing.assert_allclose(matched.intensities(), [0, 0, 1, 1, 0, 0], atol=1e-15)
+    result = file.coefficients("CRITICAL", .5, .5, 2., 1.5, angle)
+    below = file.coefficients("CRITICAL", .5, .5, 2., 1.5, angle - 1e-8)
+    above = file.coefficients("CRITICAL", .5, .5, 2., 1.5, angle + 1e-8)
+    np.testing.assert_allclose(result.intensities(), (np.array(below.intensities()) + above.intensities()) / 2, atol=1e-12)
+    assert abs(result.rs)**2 + abs(result.ts)**2 == pytest.approx(1., abs=1e-14, rel=0.)
+
+
+def test_evanescent_layer_ray_and_field_phase():
+    truth = json.loads((POLAR / "probes" / "evanescent.json").read_text(encoding="utf-8"))
+    catalog = CoatingFile.parse(truth["coating_text"])
+    for row in truth["cases"]:
+        for kind in ("Field", "Ray"):
+            coeff = catalog.coefficients(row["coating"], truth["wave"], truth["wave"], truth["incident_index"],
+                                         row["substrate_index"] or 1., 45., mirror=row["mirror"], ray_phase=kind == "Ray" and row["convert"])
+            for key, value in row["report"].items():
+                if key.startswith(kind + " Amplitude"):
+                    name = ("r" if "Reflection" in key else "t") + ("s" if " S pol" in key else "p")
+                    assert getattr(coeff, name) == pytest.approx(complex(*map(float, value.split())), abs=1e-12, rel=0.)

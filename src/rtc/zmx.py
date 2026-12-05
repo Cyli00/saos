@@ -102,12 +102,14 @@ class Surface:
     mirror: bool = False
     raw: dict[str, str] = field(default_factory=dict)
     model_dpgf: float = 0.0
-    coating: str = ""
     solves: dict[str, Solve] = field(default_factory=dict)
 
     before: TiltDecenter | None = None
     after: TiltDecenter | None = None
     reverse_after: bool = False
+    coating: str = ""
+    coating_layers: dict[int, tuple[float, float, float]] = field(default_factory=dict)
+    coating_pickups: bool = False
 
     @property
     def has_pose(self) -> bool:
@@ -430,6 +432,9 @@ def parse_text(text: str, path: str = "") -> Lens:
                     continue
             except (ValueError, IndexError) as exc:
                 raise ValueError(f"surface {cur.index}: invalid solve record {raw_line.strip()}: {exc}") from exc
+            if key == "COST":
+                _read_coating_layer(cur, parts, raw_line.strip())
+                continue
             if key == "TYPE":
                 cur.type = parts[1]
             elif key == "CURV":
@@ -593,6 +598,8 @@ def parse_text(text: str, path: str = "") -> Lens:
         elif key == "BLNK" and seen_surface and not in_mce:
             # 面之后的 BLNK 是评价函数的空行或注释行：要占一个行号，OPGT、DIFF 等按行号引用
             lens.mfe.append(MFERow(op=key, numbers=[], raw=raw_line.strip()))
+        elif key == "COFN" and lens.raw.get(key, "").startswith("COFN QF ") and parts[1:2] != ["QF"]:
+            continue
         elif key in HEADER_KEYS:
             lens.raw[key] = raw_line.strip()
         elif seen_surface:
@@ -608,6 +615,19 @@ def parse_text(text: str, path: str = "") -> Lens:
     return lens
 
 
+def _read_coating_layer(surface, parts, line):
+    if len(parts) < 8:
+        raise ValueError("invalid COST record")
+    number = int(parts[1])
+    values = tuple(float(parts[i]) for i in (3, 5, 7))
+    if number <= 0 or not all(map(isfinite, values)):
+        raise ValueError("invalid coating layer number or setting")
+    surface.coating_layers[number] = values
+    surface.coating_pickups |= any(int(parts[i]) not in (0, 1) for i in (2, 4, 6))
+    previous = surface.raw.get("COST")
+    surface.raw["COST"] = f"{previous}\n  {line}" if previous else line
+
+
 def _coatings_from_raw(lens: Lens) -> None:
     row = lens.raw.get("COFN", "")
     if row:
@@ -615,7 +635,7 @@ def _coatings_from_raw(lens: Lens) -> None:
         if names:
             lens.coating_file = names[0]
     for surface in lens.surfaces:
-        surface.coating = surface.raw.get("COAT", "").partition(" ")[2].strip()
+        surface.coating = " ".join(surface.raw.get("COAT", "").split()[1:])
 
 
 def _polarization_from_raw(lens: Lens) -> None:

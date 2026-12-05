@@ -1,9 +1,11 @@
-"""OpticStudio 膜系文件、薄膜散射递推和功率归一化的 s/p 场系数。波长、物理膜厚用 µm，角度用度。"""
+"""OpticStudio 膜系文件、缩放薄膜特征矩阵和功率归一化的 s/p 场系数。波长、物理膜厚用 µm，角度用度。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from math import isqrt
+import os
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +76,8 @@ class Layer:
     thickness: float
     absolute: bool
     taper: str
+    number: int
+    closes_repeat: bool = False
 
 
 @dataclass
@@ -108,6 +112,8 @@ def _ideal(kind, args):
     if kind == "IDEAL2":
         v = _numbers(args, 8, 10)
         sr, st, pr, pt = (complex(*v[i:i+2]) for i in range(0, 8, 2))
+        if len(v) == 10 and v[9] < 0:
+            raise ValueError("negative ideal coating TIR intensity")
         return Ideal((sr, pr, st, pt), bool(v[8]) if len(v) >= 9 else False, v[9] if len(v) == 10 else 1.)
     v = _numbers(args, 2, 3)
     if min(v) < 0:
@@ -118,7 +124,7 @@ def _ideal(kind, args):
 
 def _layers(rows, materials, tapers):
     layers, start, repeat = [], 0, 0
-    for material, *args in rows:
+    for number, (material, *args) in enumerate(rows, 1):
         if material not in materials or not 1 <= len(args) <= 4:
             raise ValueError(f"invalid coating layer {material} {args}")
         d, = _numbers(args[:1], 1, 1)
@@ -127,7 +133,7 @@ def _layers(rows, materials, tapers):
         taper = args[3] if len(args) == 4 else ""
         if d < 0 or count < 0 or (taper and taper not in tapers):
             raise ValueError(f"invalid layer thickness, repeat or taper {args}")
-        layers.append(Layer(material, d, absolute, taper))
+        layers.append(Layer(material, d, absolute, taper, number, repeat > 0 and count == repeat))
         if count > 1:
             if repeat == 0:
                 start, repeat = len(layers) - 1, count
@@ -157,7 +163,7 @@ def _table(rows):
         else:
             raise ValueError(f"invalid TABLE row {key}")
     grid = np.asarray(grids)
-    if not grids or grid.ndim != 3 or not grid.shape[1] or np.any(np.diff(angles) <= 0):
+    if not grids or grid.ndim != 3 or not grid.shape[1] or np.any(np.diff(angles) <= 0) or min(angles) < 0 or max(angles) > 90:
         raise ValueError("invalid TABLE angle grid")
     waves = grid[0, :, 0]
     if waves[0] <= 0 or np.any(np.diff(waves) <= 0) or np.any(grid[:, :, 0] != waves):
@@ -230,10 +236,10 @@ class CoatingFile:
         return np.interp(wavelength, grid[:, 0], grid[:, 1] + 1j * grid[:, 2])
 
     def coefficients(self, name, wavelength, primary, n_in, n_out, angle_deg, *, mirror=False, reverse=False,
-                     x=0., y=0., curvature=0., ray_phase=False):
+                     x=0., y=0., curvature=0., ray_phase=False, modifiers=None):
         """给定入射角求场系数。玻璃出空气时 reverse=True；镜面最后一层作半无限基底。"""
         a = np.asarray(angle_deg, dtype=float)
-        if not np.all(np.isfinite(a) & (a >= 0) & (a < 90)) or not all(np.isfinite(v) and v > 0 for v in (wavelength, primary, n_in, n_out)):
+        if not np.all(np.isfinite(a) & (a >= 0) & (a <= 90)) or not all(np.isfinite(v) and v > 0 for v in (wavelength, primary, n_in, n_out)):
             raise ValueError("invalid wavelength, incident angle or refractive index")
         cosine = np.cos(np.deg2rad(a))
         tangential = n_in * np.sin(np.deg2rad(a))
@@ -264,10 +270,14 @@ class CoatingFile:
         indices = [n_in]
         distances = []
         for layer in layers:
-            indices.append(self.index(layer.material, wavelength))
-            d = layer.thickness
+            multiplier, dn, dk = (modifiers or {}).get(layer.number, (1., 0., 0.))
+            index = self.index(layer.material, wavelength) + complex(dn, dk)
+            indices.append(index)
+            d = layer.thickness * multiplier
             if not layer.absolute:
-                d *= primary / self.index(layer.material, primary).real
+                # 主波长的相对厚度用偏置后的折射率，其他波长取主波长表值。
+                reference = index.real if wavelength == primary else self.index(layer.material, primary).real
+                d *= primary / reference
             if layer.taper:
                 d = d * self.tapers[layer.taper].factor(x, y, curvature)
             distances.append(d)
@@ -276,54 +286,82 @@ class CoatingFile:
         else:
             substrate = 0.7 - 7j if mirror else n_out
         indices.append(substrate)
-        coefficients = _stack(indices, distances, wavelength, tangential, cosine)
+        optical_distances = distances
+        if mirror and layers and not layers[-1].closes_repeat:
+            optical_distances = [*distances[:-1], 0.]
+        coefficients = _stack(indices, optical_distances, wavelength, tangential, cosine)
         if not ray_phase or not layers:
             return coefficients
-        total = sum(distances)
+        total = sum(optical_distances)
         kz_ref = np.sqrt(np.maximum(0., n_out ** 2 - tangential ** 2)) if reverse else n_in * cosine
         bulk_index = n_out if reverse else n_in
         if np.all(tangential == 0.):
             delay = total * bulk_index
         else:
+            if np.any(kz_ref == 0.):
+                raise NotImplementedError("ray-equivalent transmission phase at total internal reflection")
             delay = total * bulk_index ** 2 / kz_ref
-            for index, d in zip(indices[1:], distances):
+            for index, d in zip(indices[1:], optical_distances):
                 axial = np.sqrt(np.maximum(0., index.real ** 2 - tangential ** 2))
-                if np.any(axial == 0.) or np.any(kz_ref == 0.):
-                    raise NotImplementedError("ray-equivalent transmission phase in an evanescent layer")
-                delay -= d * tangential ** 2 / axial
+                # 倏逝膜计入几何厚度，真机相位换算中它的横向位移为零。
+                shift = np.divide(tangential ** 2, axial, out=np.zeros_like(axial), where=axial > 0.)
+                delay -= d * shift
         phase = np.exp(2j * np.pi * delay / wavelength)
         reflected = np.exp(4j * np.pi * total * kz_ref / wavelength)
         return Coefficients(coefficients.rs * reflected, coefficients.rp * reflected, coefficients.ts * phase, coefficients.tp * phase)
 
 
 def _stack(indices, distances, wavelength, tangential, cos_in):
-    kz = [np.sqrt(n ** 2 - tangential ** 2 + 0j) for n in indices]
+    kz = [indices[0] * cos_in if n == indices[0] else np.sqrt(n ** 2 - tangential ** 2 + 0j) for n in indices]
     kz = [np.where((v.real == 0) & (v.imag > 0), -v, v) for v in kz]
-    propagation = [np.exp(-2j * np.pi / wavelength * d * k) for d, k in zip(distances, kz[1:])]
     results = []
     for p in (False, True):
-        reflection, transmission = 0., 1.
-        for i in reversed(range(len(indices) - 1)):
-            n1, n2 = indices[i:i + 2]
-            left, right = kz[i:i + 2]
-            if p:
-                a, b = n1 ** 2 * right, n2 ** 2 * left
-                t = 2 * n1 * n2 * left
-            else:
-                a, b = left, right
-                t = 2 * left
-            r = (a - b) / (a + b)
-            t = t / (a + b)
-            phase = propagation[i] if i < len(propagation) else 1.
-            returned = reflection * phase ** 2
-            denominator = 1 + r * returned
-            transmission = t * phase * transmission / denominator
-            reflection = (r + returned) / denominator
+        admittance = [k / n ** 2 if p else k for k, n in zip(kz, indices)]
+        field, flux_field, scale = 1., admittance[-1], 1.
+        for i in reversed(range(1, len(indices) - 1)):
+            length = 2 * np.pi * distances[i - 1] / wavelength
+            exponent = -1j * length * kz[i]
+            multiplier = np.exp(exponent)
+            # 特征矩阵乘以单程传播因子，吸收厚层不溢出；临界角用 sin(δ)/导纳的解析极限。
+            sine = -0.5 * np.expm1(2 * exponent)
+            cosine = 1. - sine
+            y = admittance[i]
+            limit = 1j * length * (indices[i] ** 2 if p else 1.)
+            ratio = np.where(y == 0., limit, sine / np.where(y == 0., 1., y))
+            field, flux_field = cosine * field + ratio * flux_field, sine * y * field + cosine * flux_field
+            rescale = np.maximum(abs(field), abs(flux_field))
+            rescale = np.where(rescale > 1e100, rescale, 1.)
+            field, flux_field, scale = field / rescale, flux_field / rescale, scale * multiplier / rescale
+        incident = admittance[0] * field
+        denominator = incident + flux_field
+        reflection = (incident - flux_field) / denominator
+        transmission = 2 * admittance[0] * scale / denominator
         flux = kz[-1].real
         if p:
+            reflection = -reflection
             cos_out = kz[-1] / indices[-1]
-            transmission *= np.exp(1j * np.angle(cos_out))
+            transmission = transmission * (indices[0] / indices[-1]) * np.exp(1j * np.angle(cos_out))
             flux = (indices[-1].conjugate() * cos_out).real
         results.append((reflection, transmission * np.sqrt(np.maximum(0., flux) / (indices[0] * cos_in)), np.angle(transmission)))
     (rs, ts, ps), (rp, tp, pp) = results
     return Coefficients(rs, rp, ts, tp, (ps, pp))
+
+
+@lru_cache(maxsize=8)
+def _cached_catalog(path, mtime_ns, size):
+    return CoatingFile.read(path)
+
+
+def lens_catalog(lens):
+    """按镜头 COFN 查找镀膜文件，可用 RTC_COATINGS 指定目录。"""
+    if not any(s.coating for s in lens.surfaces):
+        return CoatingFile()
+    name = lens.coating_file
+    if not name or Path(name).name != name or "/" in name or "\\" in name:
+        raise ValueError("expected coating catalog filename")
+    path = Path(os.environ.get("RTC_COATINGS", Path.home() / "Documents" / "Zemax" / "Coatings")) / name
+    try:
+        stat = path.stat()
+    except FileNotFoundError as exc:
+        raise NotImplementedError(f"coating catalog unavailable: {path}") from exc
+    return _cached_catalog(path, stat.st_mtime_ns, stat.st_size)
