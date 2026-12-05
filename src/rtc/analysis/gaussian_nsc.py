@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import zmx
-from ..material import material_spec, resolve
+from ..material import MaterialSpec, material_spec, resolve
 from ..system import OpticalSystem, paraxial_rays
 
 
@@ -19,6 +19,7 @@ class Plate:
     exit_z: float
     widths: tuple[float, float, float, float]
     index: float
+    material: MaterialSpec = None
 
     def exit_height(self, height, slope, axis):
         j = 0 if axis == "x" else 1
@@ -66,7 +67,7 @@ def _plate(surface, lines, system):
     medium = resolve(spec, system.glasses, system.lens.catalogs)
     if medium.reflect:
         raise NotImplementedError("reflecting NSC volume")
-    return Plate(front, length, exit_z, dims, float(medium.index(system.wavelength, system.lens.environment)))
+    return Plate(front, length, exit_z, dims, float(medium.index(system.wavelength, system.lens.environment)), spec)
 
 
 def _native_system(path, wave):

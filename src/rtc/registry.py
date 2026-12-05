@@ -21,7 +21,7 @@ PROVIDERS: tuple[str, ...] = (".operands", ".lens_data", ".surface_data", ".anal
                              ".analysis.cardinal", ".analysis.distortion", ".analysis.sine_condition", ".analysis.biocular",
                              ".analysis.illumination", ".analysis.energy", ".analysis.power",
                              ".analysis.zernike", ".analysis.rms", ".analysis.diffraction", ".analysis.huygens",
-                             ".analysis.transmission", ".coating_operands", ".analysis.gaussian")
+                             ".analysis.transmission", ".coating_operands", ".analysis.gaussian", ".analysis.skew_gaussian")
 
 
 class Source(Protocol):
