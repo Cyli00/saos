@@ -24,10 +24,9 @@ def test_recorded_math_merit_rows(case):
                 assert row["value"] is None and "ASIN" in row["error"]
             else:
                 assert row["value"] == pytest.approx(expected[4], rel=1e-9, abs=1e-15), (case, expected)
-            if name != "math":
+            if isinstance(expected[5], float):
                 assert row["contribution"] == pytest.approx(expected[5], rel=1e-9, abs=1e-15)
-        if name != "math":
-            assert backend.merit_value() == pytest.approx(group["merit"], rel=1e-9)
+        assert backend.merit_value() == pytest.approx(group["merit"], rel=1e-9)
 
 
 @pytest.mark.parametrize("case", ["sequential", "folded"])

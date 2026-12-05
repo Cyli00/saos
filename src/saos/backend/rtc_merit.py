@@ -292,6 +292,9 @@ class Evaluator:
         finally:
             backend.select_configuration(start)
         merit, contributions = merit_value(rows, values)
+        if any(rows[i].type == "ASIN" and (arg := values[rows[i].int1-1]) is not None and abs(arg) > 1.
+               for i in failed):
+            merit = 9e9
         for i in self.controls:
             if self.rows[i].type == "BLNK":
                 values[i] = None

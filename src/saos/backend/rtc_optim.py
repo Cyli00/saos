@@ -117,7 +117,7 @@ class Problem:
         result = self.evaluator.evaluate()
         if self.budget is not None:
             self.budget.check()
-        if not math.isfinite(result.merit):
+        if not math.isfinite(result.merit) or any(self.rows[i].type == "ASIN" for i in result.failed):
             return None
         r, g, scale, labels = [], [], [], []
         for k, row in enumerate(self.rows):
