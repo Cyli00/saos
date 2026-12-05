@@ -2,6 +2,7 @@
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
+    uv run python tests/record_truth.py surfaces2 [变体 ...] → tests/fixtures/rtc/surfaces2/
     uv run python tests/record_truth.py surfaces [变体 ...] → tests/fixtures/rtc/surfaces/
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
     uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
@@ -306,7 +307,7 @@ def _chosen(variants, names: list[str]):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils", "beams",
-                                         "modes"])
+                                         "modes", "surfaces2"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     parser.add_argument("--codev", action="store_true", help="also cross-check wave MTF or utils higher-order aberrations on CODE V")
     args = parser.parse_args(argv)
@@ -316,6 +317,11 @@ def main(argv: list[str] | None = None) -> int:
             else _chosen(wave_truth.variants(), args.variants) if args.what == "wave"
             else _chosen(case_variants.GEOMETRY, args.variants) if args.what == "geometry"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
+    if args.what == "surfaces2":
+        import surface2_truth
+
+        if unknown := set(args.variants) - surface2_truth.VARIANTS.keys():
+            parser.error(f"unknown surfaces2 variants: {sorted(unknown)}")
     if args.what == "surfaces" and (unknown := set(args.variants) - surface_truth.VARIANTS.keys()):
         parser.error(f"unknown surfaces: {sorted(unknown)}")
     recorders = []
@@ -367,6 +373,10 @@ def main(argv: list[str] | None = None) -> int:
             from record_rays import record
 
             record(zos, args.variants)
+        if args.what == "surfaces2":
+            for name in args.variants or surface2_truth.VARIANTS:
+                surface2_truth.record(zos, name, FIXTURES / "surfaces2", _cells, rtc_roundtrip=True)
+                print(f"[{name}] recorded", flush=True)
         if args.what == "surfaces":
             for name in args.variants or surface_truth.VARIANTS:
                 surface_truth.record(zos, name, FIXTURES / "surfaces", _cells)

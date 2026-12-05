@@ -6,6 +6,10 @@
 - :mod:`rtc.surface_series` / :mod:`rtc.forbes` / :mod:`rtc.implicit` / :mod:`rtc.zernike_sag`：按面的实际项数计算矢高、空间导数和系数偏导
 - :mod:`rtc.chebyshev` / :mod:`rtc.freeform` / :mod:`rtc.polynomial`：Chebyshev、离轴二次曲面、二维 Forbes 曲面及二维齐次多项式
 - :mod:`rtc.grating` / :mod:`rtc.ruled_grating`：光栅的刻线相位、切向偏折及其导数
+- :mod:`rtc.grid_data` / :mod:`rtc.grid_surface`：DAT 交换和网格插值
+- :mod:`rtc.sampled` / :mod:`rtc.ray_matrix`：径向样条、周期面和 ABCD 矩阵
+- :mod:`rtc.facets`：Fresnel 基底与刻面法线
+- :mod:`rtc.zoned`：二元分区面的连续相位和波带片的分段厚度
 - :mod:`rtc.alternate`：Alternate 面后的反向球面分支
 - :mod:`rtc.surface_layout`：基础行与可变长系数区布局
 - :mod:`rtc.geometry`：把面参数排成内核的参数行，近轴曲率

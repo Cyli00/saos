@@ -6,7 +6,8 @@ import numpy as np
 
 NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "TILTSURF", "XPOLYNOM", "IRREGULA", "CONJUGAT",
                         "FZERNSAG", "SZERNSAG", "AZERNSAG", "PARAX_XY", "TOROGRAT", "ELLIGRAT", "ELLIGRA2", "VARLSGRT", "CHEBYSHV", "QFREEFORM", "OFFAXISCF", "BINARY_1", "DGRATING", "FZERNPHA",
-                        "SZERNPHA", "AZERNPHA", "HOLOGRM1", "HOLOGRM2")
+                        "SZERNPHA", "AZERNPHA", "HOLOGRM1", "HOLOGRM2", "GRID_SAG", "GRID_PHA", "POLYNOMI", "PERIODIC",
+                        "ODDCOSIN", "CFRESNEL", "GEN_FRES", "ABCDSURF")
 
 
 def _widen_to_rim(local, trace, wave: int, hx: float, hy: float, px, py) -> None:
