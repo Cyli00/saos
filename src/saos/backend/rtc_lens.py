@@ -407,14 +407,14 @@ def _adaptive_semi_diameters(system, lens, waves: int, trace) -> dict[int, float
 
 # ---- .zmx ----
 
-# dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）rtc 不建模，从读入的文件原样带过去
+# dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）从读入的文件原样带过去
 GENERATED_HEADER = frozenset({"VERS", "MODE", "NAME", "UNIT", "ENPD", "OBNA", "FLOA", "FNUM", "ENVD", "GCAT", "RAIM", "FTYP",
                               "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV", "XFLD",
                               "YFLD", "GLRS", "PICB"})
-# 面块里 rtc 不建模、但 OpticStudio 存盘总会写的显示类行：原样带过去
-SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID")
+# 面块里原样带回的设置，其中 COST 可有多行
+SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID", "COST")
 # 面块里 rtc 建模并自己写出的行
-SURFACE_MODELLED = frozenset({"VDSZ", "VCON", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
+SURFACE_MODELLED = frozenset({"COAT", "VDSZ", "VCON", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
 
 
 def carried_lines(text: str) -> dict[str, list[str]]:
@@ -435,43 +435,26 @@ def carried_lines(text: str) -> dict[str, list[str]]:
     return {"header": header, "tail": tail}
 
 
-# OpticStudio 缺省存盘写的膜层文件；换了名字就是 rtc 不应用的膜层
-DEFAULT_COATING_FILE = "COATING.DAT"
 # 读取器不认、但 OpticStudio 每次存盘都写的文件头行（EERA 见于仓库 836 份 .zmx 中的 738 份，NOTE 是备注），不影响任何计算
 SAVED_INERT_HEADER = frozenset({"EERA", "NOTE"})
 
 
 def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
-    """这份镜头偏离 OpticStudio 缺省、rtc 原样带回却从不应用的设置。POLS 不是非偏振（缺省存盘第一个数为 1）报
-    polarization；COFN 行写的不是 COATING.DAT 报 coating_file；其余读取器和 SAVED_INERT_HEADER 都不认识的文件头行报
-    "header line KEY"：rtc 分不出它是哪项设置（非均匀切趾应落在这里，但还没有带切趾的 OpticStudio 存盘样本核对过）。
-    Settings this lens sets away from OpticStudio's defaults that rtc carries over and never applies.
-
-    polarization when POLS is not unpolarized (first number 1 in a default save), coating_file when a COFN line names a
-    file other than COATING.DAT. Any other carried header line whose keyword neither the .zmx reader nor
-    SAVED_INERT_HEADER knows comes back as "header line KEY": rtc cannot tell which setting it holds (apodization other
-    than uniform is expected here, but no OpticStudio save with one has been checked yet)."""
+    """原样带回的未知设置按原生文件头关键字报告。
+    Unknown settings carried over from the native file, named by header keyword."""
     from rtc import zmx
 
     out: list[str] = []
     for line in (carried or {}).get("header", []):
-        key, *values = line.split()
-        key = key.upper()
-        if key == "POLS":
-            if values[:1] != ["1"]:
-                out.append("polarization")
-        elif key == "COFN":
-            files = [v.strip('"') for v in values if v != "QF"]
-            if files[:1] != [DEFAULT_COATING_FILE]:
-                out.append("coating_file")
-        elif key not in zmx.HEADER_KEYS and key not in SAVED_INERT_HEADER:
+        key = line.split()[0].upper()
+        if key not in zmx.HEADER_KEYS and key not in SAVED_INERT_HEADER:
             out.append(f"header line {key}")
     return sorted(set(out))
 
 
 def unknown_surface_lines(lens) -> list[str]:
-    """面块里 rtc 没见过、也不建模的行（例如未建模的求解或膜层）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
-    Surface lines rtc has neither seen nor models (unsupported solves, coatings, …); the caller refuses them."""
+    """面块里 rtc 没见过、也不建模的行（例如未建模的求解）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
+    Surface lines rtc has neither seen nor models (unsupported solves, …); the caller refuses them."""
     known = SURFACE_MODELLED | set(SURFACE_PASSTHROUGH)
     return [f"surface {s.index}: {s.raw[key]}" for s in lens.surfaces for key in s.raw if key not in known]
 
@@ -581,6 +564,8 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
             lines.append(f"  {line} {_num(s.ap_min)} {_num(maximum)} 0")
             if s.ap_dx or s.ap_dy:
                 lines.append(f"  OBDC {s.ap_dx:.12E} {s.ap_dy:.12E}")
+        if s.coating:
+            lines.append(f"  COAT {s.coating}")
         lines.extend(f"  {s.raw[key]}" for key in SURFACE_PASSTHROUGH if key in s.raw)
     # 评价函数行在面之后、多重结构之前（OpticStudio 存盘的顺序；放在 MNUM 之后会被读成多重结构行）
     lines.extend(row.raw for row in lens.mfe)

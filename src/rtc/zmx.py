@@ -107,6 +107,9 @@ class Surface:
     before: TiltDecenter | None = None
     after: TiltDecenter | None = None
     reverse_after: bool = False
+    coating: str = ""
+    coating_layers: dict[int, tuple[float, float, float]] = field(default_factory=dict)
+    coating_pickups: bool = False
 
     @property
     def has_pose(self) -> bool:
@@ -200,6 +203,17 @@ class MFERow:
     raw: str = ""
 
 
+@dataclass(frozen=True)
+class Polarization:
+    unpolarized: bool = True
+    jx: float = 0.
+    jy: float = 1.
+    x_phase: float = 0.
+    y_phase: float = 0.
+    convert_phase: bool = True
+    axis: str = "x"
+
+
 @dataclass
 class Lens:
     path: str = ""
@@ -234,6 +248,8 @@ class Lens:
     #: 按 (牌号, 目录表) 查玻璃的函数，算热跟随用；None 时用 rtc.system.catalog()。
     #: 存函数而不是目录对象：deepcopy(lens) 不会连带复制整个玻璃库
     glass_lookup: Callable[[str, list[str]], Any] | None = None
+    polarization: Polarization = field(default_factory=Polarization)
+    coating_file: str = "COATING.DAT"
     _cells: dict = field(default_factory=dict, repr=False, compare=False)
     _cells_size: int = field(default=-1, repr=False, compare=False)
 
@@ -245,6 +261,12 @@ class Lens:
         for name, value in vars(self).items():
             setattr(clone, name, copy.deepcopy(value, memo))
         return clone
+
+    @property
+    def pupil_apodization(self) -> tuple[float, int]:
+        """GFAC 给出的入瞳切趾因子与类型。缺省为均匀照明。"""
+        _, factor, kind, *_ = self.raw.get("GFAC", "GFAC 0 0").split()
+        return float(factor), int(kind)
 
     @property
     def global_reference(self) -> int:
@@ -416,6 +438,9 @@ def parse_text(text: str, path: str = "") -> Lens:
                     continue
             except (ValueError, IndexError) as exc:
                 raise ValueError(f"surface {cur.index}: invalid solve record {raw_line.strip()}: {exc}") from exc
+            if key == "COST":
+                _read_coating_layer(cur, parts, raw_line.strip())
+                continue
             if key == "TYPE":
                 cur.type = parts[1]
             elif key == "CURV":
@@ -581,6 +606,8 @@ def parse_text(text: str, path: str = "") -> Lens:
         elif key == "BLNK" and seen_surface and not in_mce:
             # 面之后的 BLNK 是评价函数的空行或注释行：要占一个行号，OPGT、DIFF 等按行号引用
             lens.mfe.append(MFERow(op=key, numbers=[], raw=raw_line.strip()))
+        elif key == "COFN" and lens.raw.get(key, "").startswith("COFN QF ") and parts[1:2] != ["QF"]:
+            continue
         elif key in HEADER_KEYS:
             lens.raw[key] = raw_line.strip()
         elif seen_surface:
@@ -589,9 +616,48 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    _coatings_from_raw(lens)
+    _polarization_from_raw(lens)
     _fields_from_raw(lens)
     _environment_from_raw(lens)
     return lens
+
+
+def _read_coating_layer(surface, parts, line):
+    if len(parts) < 8:
+        raise ValueError("invalid COST record")
+    number = int(parts[1])
+    values = tuple(float(parts[i]) for i in (3, 5, 7))
+    if number <= 0 or not all(map(isfinite, values)):
+        raise ValueError("invalid coating layer number or setting")
+    surface.coating_layers[number] = values
+    surface.coating_pickups |= any(int(parts[i]) not in (0, 1) for i in (2, 4, 6))
+    previous = surface.raw.get("COST")
+    surface.raw["COST"] = f"{previous}\n  {line}" if previous else line
+
+
+def _coatings_from_raw(lens: Lens) -> None:
+    row = lens.raw.get("COFN", "")
+    if row:
+        names = re.findall(r'"([^"]*)"', row) if row.startswith("COFN QF ") else row.split()[1:]
+        if names:
+            lens.coating_file = names[0]
+    for surface in lens.surfaces:
+        surface.coating = " ".join(surface.raw.get("COAT", "").split()[1:])
+
+
+def _polarization_from_raw(lens: Lens) -> None:
+    row = lens.raw.get("POLS", "").split()[1:]
+    if row:
+        values = [float(v) for v in row]
+        if not 5 <= len(values) <= 7 or not all(map(isfinite, values)):
+            raise ValueError("invalid POLS record")
+        unpolarized, jx, jy, xp, yp = values[:5]
+        convert = values[5] if len(values) > 5 else 1
+        axis = values[6] if len(values) > 6 else 0
+        if axis not in (0, 1, 2) or min(jx, jy) < 0:
+            raise ValueError("invalid POLS axis or amplitude")
+        lens.polarization = Polarization(bool(unpolarized), jx, jy, xp, yp, bool(convert), "xyz"[int(axis)])
 
 
 def _environment_from_raw(lens: Lens) -> None:
