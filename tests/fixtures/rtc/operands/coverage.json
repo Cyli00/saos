@@ -362,7 +362,6 @@
       "MTHT",
       "MTHX"
     ],
-    "Huygens centroid": [],
     "temporary merit state": [
       "FDMO",
       "FDRE",
@@ -437,7 +436,6 @@
     ]
   },
   "missing": {
-    "no reconciled sequential implementation": [],
     "Gradient 1 has nonzero indices at six sample points; this integration base cannot build Gradient 1": [
       "DLTN",
       "GRMN",

@@ -23,7 +23,9 @@ def point_value(request, name):
         return shape.sag(radius if name == "SAGX" else 0., radius if name == "SAGY" else 0.)[0]
     mode = request.int2
     if name == "BFSD":
-        if surface.type != "STANDARD" or surface.conic or request.int2 not in (0,1,2) or not surface.curvature:
+        if surface.type == "STANDARD" and not surface.curvature:
+            raise ValueError("a plane has no finite best-fit sphere radius")
+        if surface.type != "STANDARD" or surface.conic or request.int2 not in (0,1,2):
             raise NotImplementedError("BFSD supports curvature, radius and vertex offset of an exact sphere")
         if x < 0 or x > y and y != 0:
             raise ValueError("invalid radial interval for a best-fit sphere")
