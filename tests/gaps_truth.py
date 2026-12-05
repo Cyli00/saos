@@ -1,6 +1,7 @@
 """记录待对账边界在 OpticStudio 上的逐项数值。"""
 
 import json
+import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -80,3 +81,75 @@ def posed_pupils(zos):
 
 
 GROUPS["posed"] = posed_pupils
+
+
+SHAPES = {
+    "spider": {"type": "spider", "arms": 3, "width": .5},
+    "ellipse": {"type": "elliptical", "x_half": 3.125, "y_half": 2.5},
+    "ellipse_obscuration": {"type": "elliptical_obscuration", "x_half": 1.25, "y_half": .625},
+    "rect_obscuration": {"type": "rectangular_obscuration", "x_half": 1.25, "y_half": .625},
+}
+ANALYSES = {
+    "FftPsf": {"SampleSize": "PsfS_32x32", "OutputSize": "PsfS_64x64"},
+    "FftMtf": {"SampleSize": "S_32x32"},
+    "HuygensPsf": {"PupilSampleSize": "S_32x32", "ImageSampleSize": "S_32x32", "ImageDelta": 1.},
+    "HuygensMtf": {"PupilSampleSize": "S_32x32", "ImageSampleSize": "S_32x32"},
+}
+
+
+def _samples(aperture):
+    dx, dy = (aperture.get(k, 0.) for k in ("x_decenter", "y_decenter"))
+    points = set(case_variants.pupil_grid(11))
+    if aperture["type"] == "spider":
+        width = aperture["width"]/2
+        for arm in range(aperture["arms"]):
+            th = -arm*2*math.pi/aperture["arms"]
+            c, s = math.cos(th), math.sin(th)
+            for t in (0., 1.25, -1.25):
+                for edge in (-width, width):
+                    for d in (-1e-8, -1e-12, 0., 1e-12, 1e-8):
+                        points.add(((dx+t*c-(edge+d)*s)/5, (dy+t*s+(edge+d)*c)/5))
+    else:
+        a, b = aperture["x_half"], aperture["y_half"]
+        for u, v in ((1., 0.), (0., 1.), (-1., 0.), (0., -1.), (.6, .8), (1., 1.)):
+            for d in (-1e-8, -1e-12, 0., 1e-12, 1e-8):
+                points.add(((dx+a*u*(1+d))/5, (dy+b*v*(1+d))/5))
+    return [(2, 0., 0., x, y) for x, y in sorted(points)]
+
+
+def apertures(zos):
+    import gzip
+    from tempfile import TemporaryDirectory
+
+    from rtc import zmx
+    from saos import prescription
+
+    DIRECTORY.mkdir(exist_ok=True)
+    jobs = [(name, "sequential", offset, 0) for name in SHAPES for offset in (False, True)]
+    jobs += [("spider", "reflective", True, 1)]
+    for shape, case, offset, index in jobs:
+        raw = case_variants.base(case)
+        aperture = SHAPES[shape].copy()
+        if offset:
+            aperture.update(x_decenter=.3125, y_decenter=-.15625)
+        raw["surfaces"][index]["aperture"] = aperture
+        name = f"{case}-{shape}" + ("-decentred" if offset else "")
+        zos.build(prescription.normalize(raw))
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            native = Path(folder) / "lens.zmx"
+            zos.export_native(native)
+            rays = _samples(aperture)
+            traced = zos.trace_batch(rays, zos.surface_count()-1)
+            analyses = []
+            for analysis, settings in ANALYSES.items():
+                options = {"Field": 1, "Wavelength": 2, **settings}
+                result = zos.analysis(analysis, options, native.with_suffix(".txt"))
+                analyses.append([analysis, options, result["grids"], result["series"]])
+            doc = dict(source=f"OpticStudio {zos.identity()['version']} ZOS-API", case=case, aperture=aperture,
+                       index=index+1, zmx=zmx.decode_zmx_bytes(native.read_bytes()), rays=rays,
+                       error=traced.error.tolist(), vignette=traced.vignette.tolist(), analyses=analyses)
+        save(f"{name}.json.gz", gzip.compress(json.dumps(doc, allow_nan=False, separators=(",", ":")).encode(), mtime=0))
+        print(name, flush=True)
+
+
+GROUPS["apertures"] = apertures

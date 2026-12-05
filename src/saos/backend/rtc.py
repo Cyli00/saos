@@ -33,7 +33,8 @@ from saos.prescription import POLARIZATION_METHODS
 from saos.protocol import ErrorCode, SaosError
 
 PLAIN_SOLVES = ("Fixed", "Variable")
-SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "RectangularAperture": 4, "FloatingAperture": 10}
+SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "RectangularAperture": 4,
+                     "RectangularObscuration": 5, "EllipticalAperture": 6, "EllipticalObscuration": 7, "FloatingAperture": 10}
 # 系统孔径类型：OpticStudio 的名字 ↔ .zmx 的写法。float_by_stop 的孔径值由光阑半口径定，文件里没有数值。
 APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA",
                   "ObjectConeAngle": "CONE", "ParaxialWorkingFNum": "WFNO"}
@@ -62,7 +63,7 @@ SYSTEM_OPERANDS = BUILTIN_OPERANDS | frozenset(REGISTERED_OPERANDS)
 # 其中已与 OpticStudio 批量追迹或操作数实测逐值对过账的（rtc.operands 的说明）；其余按手册定义实现
 # EFFL 对 tests/fixtures/cases/reference.json 的真值到 1e-9；SPHA、COMA、ASTI、FCUR 2026-11-10 真机逐面差 1.3e-15 波。
 # DIST 与 ctx.seidel 整表（SEIDEL）不在内：OpticStudio 的 Seidel 表 W311 与它自己的 DIST 操作数差 3e-3 波
-RECONCILED_OPERANDS = frozenset({"REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR",
+RECONCILED_OPERANDS = frozenset({"RAED", "REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR",
                                  *(name for name, operand in REGISTERED_OPERANDS.items() if operand.reconciled)})
 
 AUTO_SEMI = "automatic semi-diameters (pupil-rim rays of every field and wavelength)"
@@ -839,8 +840,6 @@ class RtcBackend(Backend):
         if lens and (any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim
                 and (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust))):
             known = known - {"EXPP", "EXPD"}
-        if lens and any(s.has_pose for s in lens.surfaces) and self._system(lens.primary_wave).posed_exit_probe:
-            known = known | {"EXPD"}
         return sorted(set(used) - known)
 
     def provenance(self, single: bool = False) -> dict[str, Any]:

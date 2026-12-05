@@ -244,7 +244,7 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     rows = list(p["surfaces"]) + [{**(p.get("image") or {"type": "standard", "radius": math.inf}), "image": True}]
     for k, s in enumerate(rows, start=1):
         ap = s.get("aperture") or {}
-        if not experimental and ap.get("type") in ("spider", "elliptical", "elliptical_obscuration", "rectangular_obscuration"):
+        if not experimental and ap.get("type") == "spider":
             problems.append(f"surface {k} aperture {ap['type']} (not reconciled with OpticStudio)")
         try:
             surface = _surface(k, s)

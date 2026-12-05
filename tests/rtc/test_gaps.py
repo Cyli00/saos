@@ -36,6 +36,36 @@ def test_posed_exit_diameter_and_huygens_pixels(name, tmp_path):
     hits = rays[:, :2] + rays[:, 3:5] * ((doc["EXPP"]-rays[:, 2])/rays[:, 5])[:, None]
     assert 2000*np.linalg.norm(hits[1] - hits[0]) == pytest.approx(doc["EXPD"], abs=1e-10)
     assert backend.operand("EXPD", 0, 0, []) == pytest.approx(doc["EXPD"], rel=1e-6)
-    assert "EXPD" not in backend.unreconciled(["EXPD"])
+    assert "EXPD" in backend.unreconciled(["EXPD"])
     result = backend.analysis("HuygensPsf", doc["settings"], tmp_path / "psf.txt")
     np.testing.assert_allclose(result["grids"][0]["values"], doc["huygens"], rtol=1e-6, atol=1e-9)
+
+
+@pytest.mark.parametrize("shape", ["ellipse", "ellipse_obscuration", "rect_obscuration"])
+@pytest.mark.parametrize("suffix", ["", "-decentred"])
+def test_aperture_edges_and_diffraction(shape, suffix, tmp_path):
+    import gzip
+
+    import case_variants
+    from saos import prescription
+    from saos.backend.rtc_lens import from_prescription
+
+    doc = json.loads(gzip.decompress((DATA / f"sequential-{shape}{suffix}.json.gz").read_bytes()))
+    raw = case_variants.base(doc["case"])
+    raw["surfaces"][doc["index"] - 1]["aperture"] = doc["aperture"]
+    from_prescription(prescription.normalize(raw))
+    path = tmp_path / "aperture.zmx"
+    path.write_text(doc["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    rays = backend.trace_batch(doc["rays"], backend.surface_count() - 1)
+    np.testing.assert_array_equal(rays.error, doc["error"])
+    np.testing.assert_array_equal(rays.vignette, doc["vignette"])
+    for name, settings, grids, series in doc["analyses"]:
+        result = backend.analysis(name, settings, path.with_suffix(".txt"))
+        for actual, expected in zip(result["grids"], grids, strict=True):
+            for key in ("nx", "ny", "dx", "dy", "min_x", "min_y", "values"):
+                np.testing.assert_allclose(actual[key], expected[key], rtol=1e-6, atol=1e-9)
+        for actual, expected in zip(result["series"], series, strict=True):
+            np.testing.assert_allclose(actual["x"], expected["x"], rtol=1e-6, atol=1e-9)
+            for axis in expected["y"]:
+                np.testing.assert_allclose(actual["y"][axis], expected["y"][axis], rtol=1e-6, atol=1e-9)

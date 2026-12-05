@@ -30,13 +30,14 @@ def _pupil(system, hx, hy, n, radii, primary, aberrated, experimental, check_sam
     amplitude = np.where(valid, np.sqrt(system.pupil_weight(x, y)), np.nan)
     yy, xx = np.ogrid[1:n-1, 1:n-1]
     checker = (xx+yy) % 2 == 0
-    # 实、虚振幅的逆变换显示交错格点取四邻点均值，中心相位单独实追，中心振幅仍取均值。
+    # 四邻点有值时交错点直接插值，即使实追该点会被挡；中心相位仍用实追。
     for values in (amplitude, phase):
         mean = (values[:-2, 1:-1] + values[2:, 1:-1] + values[1:-1, :-2] + values[1:-1, 2:]) / 4
-        use = checker & np.isfinite(mean) & valid[1:-1, 1:-1]
+        use = checker & np.isfinite(mean)
         if values is phase:
             use[n//2-1, n//2-1] = False
         values[1:-1, 1:-1][use] = mean[use]
+    valid = np.isfinite(phase) & np.isfinite(amplitude)
     if not aberrated:
         phase[valid] = 0.
     pupil = np.zeros(x.shape, dtype=complex)
