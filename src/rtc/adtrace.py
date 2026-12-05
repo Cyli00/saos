@@ -175,8 +175,8 @@ class _GradientTangents(geometry.Gradient):
         from .grin import interface_index
 
         coords = (x, y, z)
-        value = super().paraxial_index(*(getattr(v, "v", v) for v in coords))
-        deriv = [interface_index(row, *(self._seed(v, j) for v in coords)).imag*1e24
+        value = super().paraxial_index(*(float(getattr(v, "v", v)) for v in coords))
+        deriv = [interface_index(row, *(complex(self._seed(v, j)) for v in coords)).imag*1e24
                  for j, row in enumerate(self.paraxial_seeds)]
         return D.Dual(value, np.asarray(deriv))
 
