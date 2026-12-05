@@ -87,7 +87,7 @@ def test_operand_statuses_follow_the_rule_computed_by_uses(table):
         backend.operand("MTFT", 0, 1, [])
     assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTFT" not in operands["reconciled"] + operands["unreconciled"]
     merit = table["rtc"]["merit_operands"]
-    assert {"TRAC", "OPDX", "MNEG"} <= set(merit["unreconciled"]) and "BLNK" not in merit["unreconciled"]
+    assert {"TRAC", "OPDX"} <= set(merit["unreconciled"]) and "MNEG" in merit["reconciled"] and "BLNK" not in merit["unreconciled"]
 
 
 def test_afocal_is_refused_not_dropped():

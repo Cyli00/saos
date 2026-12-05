@@ -160,6 +160,20 @@ class _Source:
     def system(self, wave: int):
         return self.backend._system(wave)
 
+    def thickness_span(self, first: int, last: int) -> float:
+        b = self.backend
+        if not 1 <= first <= last < len(b.lens.surfaces):
+            raise ValueError(f"ZTHI: invalid surface range {first}..{last}")
+        initial = b.current_configuration()
+        lengths = []
+        try:
+            for c in range(1, b.configuration_count() + 1):
+                b.select_configuration(c)
+                lengths.append(sum(b.lens.thickness(i, c) for i in range(first, last + 1)))
+        finally:
+            b.select_configuration(initial)
+        return max(lengths) - min(lengths)
+
 
 class RtcBackend(Backend):
     """一份镜头在 rtc 里的内存模型。model 是同一镜头的 ZosBackend.describe_model(None)；给出时逐项核对。
@@ -1875,7 +1889,7 @@ class RtcBackend(Backend):
         start_at = settings.get("start_at", 1)
         if isinstance(start_at, bool) or not isinstance(start_at, int) or not 1 <= start_at <= len(self.merit) + 1:
             raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard start_at must be 1–{len(self.merit) + 1}, got {start_at!r}")
-        rows = self.merit[:start_at - 1] + rtc_merit.wizard_rows(lens, settings)
+        rows = self.merit[:start_at - 1] + rtc_merit.wizard_rows(lens, settings, glasses=self.glasses)
         rtc_merit.Evaluator.check(rows)
         self.merit, self._dirty = rows, True
         return len(self.merit)

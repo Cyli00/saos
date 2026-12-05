@@ -110,8 +110,7 @@ def test_seidel_paraxial_and_distortion_operands_match_opticstudio(zos):
 
 def test_wizard_reference_writes_the_operand_opticstudio_does(zos):
     """向导的 reference 标签与 OpticStudio 24.1 写出的操作数一致：Centroid→OPDX、Chief Ray→OPDM、
-    Unreferenced→OPDC；rtc 不再接受 OpticStudio 没有的 Mean。只比操作数种类，不比行数：原生向导对轴上视场
-    只写 3 个光瞳点，rtc 写 9 个，这个结构差异另记 TODO。"""
+    Unreferenced→OPDC，操作数种类与原生向导相同。"""
     from saos.backend.rtc import RtcBackend
     from saos.protocol import ErrorCode, SaosError
 
@@ -136,8 +135,7 @@ def test_wizard_reference_writes_the_operand_opticstudio_does(zos):
 
 
 @pytest.mark.parametrize("data, reference", [
-    # OPDX 的参考（piston 与倾斜）怎么取还没对上：2026-11-14 实测差 0.0236 个波，见 TODO.md
-    pytest.param("Wavefront", "Centroid", marks=pytest.mark.xfail(strict=True, reason="OPDX reference not reconciled (TODO.md)")),
+    ("Wavefront", "Centroid"),
     ("Wavefront", "Chief Ray"), ("Wavefront", "Unreferenced"),
                                              ("Spot Radius", "Centroid"), ("Spot Radius", "Chief Ray")])
 def test_opticstudio_wizard_rows_have_the_same_values_on_rtc(zos, tmp_path, data, reference):

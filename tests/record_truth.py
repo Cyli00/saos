@@ -2,6 +2,7 @@
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
+    uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
 不写变体名时录全部；变体名见 tests/case_variants.py、tests/thermal_variants.py。会启动一个 standalone OpticStudio。
@@ -247,16 +248,33 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "doublet"])
+    parser.add_argument("what", choices=["cases", "thermal", "doublet", "optim"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     args = parser.parse_args(argv)
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
+    recorders = []
+    if args.what == "optim":
+        import optim_constraint_truth
+        import optim_solve_angles
+        import optim_truth
+        import optim_wizard_truth
+
+        groups = {"solves": (optim_truth.record, optim_truth.record_dependencies, optim_truth.record_config_pickups,
+                             optim_truth.record_cross_numeric, optim_truth.record_geometry, optim_solve_angles.record),
+                  "wizard": (optim_wizard_truth.record,), "constraints": (optim_constraint_truth.record, optim_constraint_truth.record_extra),
+                  "diagnostics": (optim_truth.record_diagnostics,)}
+        for name in dict.fromkeys(args.variants or groups):
+            if name not in groups:
+                parser.error(f"unknown optim group {name}; choose from {list(groups)}")
+            recorders.extend(groups[name])
     from saos.backend.zos import ZosBackend
 
     zos = ZosBackend()
     zos.start()
     try:
+        for record in recorders:
+            record(zos)
         if args.what == "doublet":
             record_doublet(zos)
             print(f"wrote {FIXTURES / 'doublet.json'}")

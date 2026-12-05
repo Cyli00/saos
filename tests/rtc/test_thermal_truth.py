@@ -356,7 +356,7 @@ def test_wizard_groups_each_configuration_and_optimiser_lowers_every_group():
     backend = thermal_instance()
     backend.merit_wizard({"data": "Spot Radius", "reference": "Centroid", "rings": 2, "arms": 6})
     confs = [r.int1 for r in backend.merit if r.type == "CONF"]
-    assert confs == [1, 1, 2, 3]
+    assert confs == [1, 2, 3]
     first = backend.merit_value()
     backend.vary(3, "thickness", True)
     backend.vary(2, "radius", True)

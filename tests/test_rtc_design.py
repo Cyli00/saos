@@ -139,8 +139,8 @@ def test_merit_rows_rtc_cannot_compute_are_refused_as_a_batch():
     backend = _designed()
     before = len(backend.merit)
     with pytest.raises(SaosError) as err:
-        backend.merit_add([{"type": "CTGT", "int1": 1, "target": 3.0}, {"type": "ETGT", "int1": 1, "target": 1.0}])
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "ETGT" in err.value.message
+        backend.merit_add([{"type": "CTGT", "int1": 1, "target": 3.0}, {"type": "DCRV", "int1": 1, "target": 1.0}])
+    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "DCRV" in err.value.message
     assert len(backend.merit) == before
 
 
@@ -148,7 +148,7 @@ def test_merit_rows_rtc_cannot_compute_are_refused_as_a_batch():
 def test_wizard_rows_sample_the_pupil_by_gaussian_quadrature():
     backend = _loaded()
     rows = rtc_merit.wizard_rows(backend.lens, {"rings": 4, "arms": 8})
-    first = [r for r in rows if r.type == "OPDX"][:16]
+    first = [r for r in rows if r.type == "OPDX" and r.int2 == 1 and r.data[1] > 0][:16]
     radii = sorted({round(math.hypot(r.data[2], r.data[3]), 12) for r in first})
     import numpy as np
 
