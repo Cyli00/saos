@@ -88,8 +88,11 @@ def paraxial_ray(system, surface, hx, hy, px, py):
     else:
         slopes = np.asarray(system.field_slopes(hx, hy))
         heights = target-z*slopes
-    (x, _, ux), (y, _, uy) = (paraxial_rays(system.items[:k+1], h, du, system.n_before(0), ax)[-1]
-                                for h, du, ax in zip(heights, slopes, ("x", "y")))
+    if any(getattr(item.shape, "real_paraxial_operand", False) for item in system.items[:k+1]):
+        x, y, ux, uy = system.paraxial_path(heights, slopes, k, real_surfaces=True)[-1]
+    else:
+        (x, _, ux), (y, _, uy) = (paraxial_rays(system.items[:k+1], h, du, system.n_before(0), ax)[-1]
+                                    for h, du, ax in zip(heights, slopes, ("x", "y")))
     l, m, n = np.array([ux, uy, 1.])/np.sqrt(1+ux*ux+uy*uy)
     nx, ny = it.shape.vertex_curvature("x")*x, it.shape.vertex_curvature("y")*y
     return {"PARX": x, "PARY": y, "PARZ": 0., "PARR": np.hypot(x, y), "PARA": l, "PARB": m, "PARC": n,
@@ -135,7 +138,7 @@ def _efla(request):
         return 0.
     element = [replace(front, n_after=abs(front.n_after)), replace(back, n_after=-1. if back.surface.mirror else 1.)]
     slope = paraxial_rays(element, 1., 0.)[-1][2]
-    return -1 / slope if slope else 1e8
+    return -back.sign / slope if slope else 1e8
 
 
 @register("BSER", summary="轴上主光线像高与主波长焦距之比；Int2 光线波长", reconciled=True)

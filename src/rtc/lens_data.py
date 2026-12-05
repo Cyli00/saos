@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from functools import partial
 
 import numpy as np
@@ -22,6 +23,8 @@ RANGES = set(EDGE_RANGE) | set(CENTER_RANGE) | set(GLASS_RANGE) | {"MNCV", "MXCV
 SINGLE = {"DMGT": "DMVA", "DMLT": "DMVA", "ETGT": "ETVA", "ETLT": "ETVA", "TTGT": "TTVA", "TTLT": "TTVA"}
 BOUNDARIES = {op: "<" if op.startswith(("MX", "XX")) or op.endswith("LT") else ">" for op in RANGES | set(SINGLE) | {"FTGT", "FTLT"}}
 BOUNDARIES["ZTHI"] = BOUNDARIES["RGLA"] = "<"
+MECHANICAL_LIMITS = {"OMMI": ">", "OMMX": "<"}
+BOUNDARIES.update(MECHANICAL_LIMITS)
 SUMS = {"TGTH", "CVOL", "TMAS", "VOLU"}
 AXES = ((0, 1), (1, 0), (0, -1), (-1, 0))
 
@@ -50,8 +53,17 @@ def _sag(item, height, axis):
     return values
 
 
+def _circular_edge(item):
+    s = item.surface
+    if s.aperture_code == 1 and s.ap_min == s.ap_dx == s.ap_dy == 0 and 0 < s.ap_max < item.semi:
+        return replace(item, semi=s.ap_max)
+    return item
+
+
 def _edge(a, b, axis, zone, mode):
     scale = min(abs(zone), 1.0) if zone else 1.0
+    if not mode:
+        a, b = _circular_edge(a), _circular_edge(b)
     heights = [min(_radius(it, mode), it.semi) * scale for it in (a, b)]
     return a.thickness + _sag(b, heights[1], axis) - _sag(a, heights[0], axis)
 
@@ -138,6 +150,10 @@ def _radial_volume(a, b, mode):
 
 
 def _volume(a, b, mode):
+    if not mode:
+        if {a.surface.aperture_code, b.surface.aperture_code} in ({0, 4}, {0, 6}):
+            return 0.0
+        a, b = _circular_edge(a), _circular_edge(b)
     for item, other in ((a, b), (b, a)):
         s = item.surface
         if (s.aperture_code == 2 and s.ap_min == s.ap_dx == s.ap_dy == 0 and s.ap_max >= _radius(other, mode)
@@ -233,9 +249,29 @@ def _range_value(system, name, i, data):
     return _edge(a, b, AXES[0], data[0], _mode(data[1]))
 
 
+def mechanical_components(lens, name, first, last):
+    """机械半口径。原生区间约束把像面号钳到像前面；单面 OMSD 可读取像面。"""
+    image = lens.surfaces[-1].index
+    if not 0 <= first <= image or (name != "OMSD" and not first <= last <= image):
+        raise ValueError(f"{name}: invalid surface range")
+    if name == "OMSD":
+        indices = (first,)
+    else:
+        indices = range(min(first, image - 1), min(last, image - 1) + 1)
+    nsc = lens.raw.get("MODE", "MODE SEQ").split()[-1] == "NSC"
+    values = []
+    for i in indices:
+        surface = lens.surface(i)
+        radius = surface.semi_diameter if surface.type == "NONSEQCO" else surface.mech_semi_diameter
+        values.append((i, 0. if nsc else radius))
+    return values
+
+
 def components(system, name, first, last, data):
     """逐面约束实际值，范围内没有符合介质类型的面时返回空表。"""
     bound = len(system.items) - 1
+    if name in MECHANICAL_LIMITS:
+        return mechanical_components(system.lens, name, first, last)
     if name in RANGES:
         limit = len(system.items) if name in ("MNCV", "MXCV", "MNSD", "MXSD") else bound
         if not (0 <= first <= limit and 0 <= last <= limit):
@@ -271,6 +307,12 @@ def _sum(system, name, first, last, data):
 
 
 def _compute(name, request):
+    if name == "OMSD" or name in MECHANICAL_LIMITS:
+        values = mechanical_components(request.lens, name, request.int1, request.int2)
+        if name == "OMSD":
+            return values[0][1]
+        clip = min if name == "OMMI" else max
+        return sum(clip(0., v) for _, v in values)
     if name == "ZTHI":
         return request.source.thickness_span(request.int1, request.int2)
     system = request.system()
@@ -284,6 +326,8 @@ def _compute(name, request):
 
 
 def _summary(name):
+    if name in MECHANICAL_LIMITS or name == "OMSD":
+        return "Mechanical semi-diameter of Surf (OMSD), or range limit over Surf1..Surf2"
     if name in EDGE_RANGE:
         return f"{EDGE_RANGE[name]} edge thickness, Surf1..Surf2, Data1=zone, Data2=mode"
     if name in CENTER_RANGE:
@@ -316,5 +360,5 @@ def _summary(name):
     return summary[SINGLE.get(name, name)]
 
 
-for _name in BOUNDARIES.keys() | set(SINGLE.values()) | SUMS | {"BLTH", "STHI", "GCOS", "GTCE"}:
+for _name in BOUNDARIES.keys() | set(SINGLE.values()) | SUMS | {"BLTH", "STHI", "GCOS", "GTCE", "OMSD"}:
     register(_name, summary=_summary(_name), reconciled=True)(partial(_compute, _name))

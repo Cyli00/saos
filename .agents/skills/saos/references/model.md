@@ -21,7 +21,7 @@ These are part of the approved structure, so settle them with the form. Formats:
 - **A coaxial reflective or catadioptric form:** Standard mirrors, negative thicknesses after a reflection, and decentred circular obscurations or rectangular apertures for holes and supports.
 - **A beam that clips off axis by design:** `fields.vignetting` describes it at launch.
 
-All of these compute on rtc, ray aiming off or real; real aiming with a stop-defined aperture or a mirror is listed in `computed_by`. What `uv run saos backends` marks `refused` (a mirror on another surface type, other aperture shapes, tilts and folds among them) keeps the lens on OpticStudio for stages 1 to 3 (`backend_switch.stayed`), which holds a licence throughout: choose it when the optics needs it and tell the user why. rtc's wavefront operands refuse mirrors, and the wizard defaults to wavefront: for a reflective form on rtc, set its `data` to `SpotRadius`.
+Check the aperture, aiming and mirror combination against `uv run saos backends`. Inspect the lens-specific `computed_by` for unreconciled paths. When the model requires a refused setting, use OpticStudio for stages 1 to 3 (`backend_switch.stayed`) and tell the user why it holds a licence. rtc's wavefront operands refuse mirrors, and the wizard defaults to wavefront: for a reflective form on rtc, set its `data` to `SpotRadius`.
 
 ## Choose a starting form
 

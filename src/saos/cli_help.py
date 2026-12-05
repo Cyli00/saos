@@ -778,8 +778,8 @@ The rtc instance
     read through ctx.memo counts the operands of the call that computed it. A script's
     dependencies are unknown, so every path counts against it, even where lens operand
     grades the same operand by unverified_affecting.
-  EXPP and EXPD are paraxial on rtc while OpticStudio uses small-field real rays; on the
-    lenses measured they differ by up to 0.83 %, largest with strong surfaces. PETZ is a
+  Coaxial EXPP and EXPD use small-field real rays and the primary wavelength. An aimed
+    lens may need a new automatic pupil shift after edits. Skew exit rays remain unreconciled. PETZ is a
     radius and reads 0 when every field is on axis.
 
 The rtc copy (ctx.fast, while the daemon computes on OpticStudio)

@@ -6,6 +6,10 @@
 - :mod:`rtc.surface_series` / :mod:`rtc.forbes` / :mod:`rtc.implicit` / :mod:`rtc.zernike_sag`：按面的实际项数计算矢高、空间导数和系数偏导
 - :mod:`rtc.chebyshev` / :mod:`rtc.freeform` / :mod:`rtc.polynomial`：Chebyshev、离轴二次曲面、二维 Forbes 曲面及二维齐次多项式
 - :mod:`rtc.grating` / :mod:`rtc.ruled_grating`：光栅的刻线相位、切向偏折及其导数
+- :mod:`rtc.grid_data` / :mod:`rtc.grid_surface`：DAT 交换和网格插值
+- :mod:`rtc.sampled` / :mod:`rtc.ray_matrix`：径向样条、周期面和 ABCD 矩阵
+- :mod:`rtc.facets`：Fresnel 基底与刻面法线
+- :mod:`rtc.zoned`：二元分区面的连续相位和波带片的分段厚度
 - :mod:`rtc.alternate`：Alternate 面后的反向球面分支
 - :mod:`rtc.surface_layout`：基础行与可变长系数区布局
 - :mod:`rtc.geometry`：把面参数排成内核的参数行，近轴曲率
@@ -34,6 +38,10 @@
 - :mod:`rtc.analysis.ghost` / :mod:`rtc.analysis.ghost_energy`：折返镜头、近轴鬼像、实光线及有无镀膜的辐照度估计
 - :mod:`rtc.lens_data`：镜头数据与材料约束操作数
 - :mod:`rtc.surface_data`：孔径内的矢高、斜率、曲率和相位统计
+- :mod:`rtc.tools` / :mod:`rtc.coordinates`：顺序处方的反转、缩放、折镜、双程、孔径、坐标与支点变换
+- :mod:`rtc.quick`：快速调焦、调节半径或厚度，返回 RMS 和原生终点对账状态
+- :mod:`rtc.analysis.report` / :mod:`rtc.analysis.scan`：数值处方报告与一、二维操作数扫描
+- :mod:`rtc.analysis.aberrations`：CODE V 逐面五阶像差与七阶球差交叉核对
 - :mod:`rtc.solves`：LDE 求解与拾取的原生记录和重算
 - :mod:`rtc.registry`：按 OpticStudio 评价函数参数约定登记的操作数，saos 的 rtc 后端按名字求值
 - :mod:`rtc.adtrace`：优化雅可比，给内核的单步播设计变量的切向种子

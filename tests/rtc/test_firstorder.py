@@ -67,11 +67,9 @@ def test_wfno_on_axis_is_one_over_twice_the_image_space_na():
     assert firstorder.wfno(system) == pytest.approx(1 / (2 * sin), rel=1e-12)
 
 
-def test_finite_object_launch_needs_the_unverified_switch():
+def test_finite_object_launch_points_at_the_entrance_pupil():
     lens = _lens(object_thickness=100.0, aperture=("EPD", 10.0))
-    with pytest.raises(NotImplementedError):
-        trace(OpticalSystem(lens), [0.0], [1.0])
-    system = OpticalSystem(lens, allow_unverified=True)
+    system = OpticalSystem(lens)
     block = trace(system, [0.0], [1.0])
     # 瞄准关：轴上边缘光线从物点 (0, 0, −100) 射向近轴入瞳边缘 (0, 5, 0)（光阑在第 1 面，入瞳半径 = EPD/2），
     # 所以它与第 1 面的交点在这条直线上

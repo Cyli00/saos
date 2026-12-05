@@ -7,7 +7,6 @@ from numba import njit, prange
 
 from ..operands import Operands
 from ..trace import launched, trace
-from .diffraction import pupil_amplitude
 from .fiber import FiberCoupling
 from .fiber_fast import finite_source_amplitude, finite_source_efficiency, incident_path, transmission_amplitude
 from .fiber_plate import require_plate_hits
@@ -52,7 +51,7 @@ def evaluate(system, settings):
         efficiency = finite_source_efficiency(system, settings)
         source = finite_source_amplitude(start[3], chief_index, settings)
     else:
-        source = pupil_amplitude(system, px, py)
+        source = np.sqrt(system.pupil_weight(px, py))
         launched_power = np.sum(source**2)
     if settings.polarization:
         source[valid] *= transmission_amplitude(system, block, start)[valid]

@@ -9,7 +9,6 @@ from ..operands import Operands
 from ..registry import register
 from ..psf import _incoming_path
 from ..trace import trace
-from .diffraction import pupil_amplitude
 
 
 def _disk(radius):
@@ -28,6 +27,8 @@ def planar_image(system, hx, hy, *, pupil, pixels, delta, cell_width=None, refer
 
 
 def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
+    if system.lens.afocal_unit:
+        raise NotImplementedError("afocal Huygens image sampling")
     if system.has_pose:
         raise NotImplementedError("Huygens diffraction cell integration for tilted or decentred systems is not reconciled")
     if not isinstance(pupil, int) or not 4 <= pupil <= 256 or pupil % 2 or not isinstance(pixels, int) or not 2 <= pixels <= 512:
@@ -61,7 +62,7 @@ def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
             continue
         path = rays.opl[ok, -1] + rays.phase[ok, -1] + _incoming_path(system, rays, hx, hy)[ok] - reference
         path += np.sum((center-position)*direction, axis=1)
-        amplitudes = pupil_amplitude(system, u[ok], v[ok])
+        amplitudes = np.sqrt(system.pupil_weight(u[ok], v[ok]))
         weights = amplitudes*np.exp(-2j*np.pi*path/lam)
         x = np.exp(-2j*np.pi*np.outer(direction[:, 0], coordinate))
         y = np.exp(-2j*np.pi*np.outer(coordinate, direction[:, 1]))
@@ -114,7 +115,7 @@ def image(systems, hx, hy, *, pupil, pixels, delta, polychromatic=False, normali
                 x, y = px[k:k+8192], py[k:k+8192]
                 rays = trace(s, x, y, hx, hy)
                 ok = (rays.vig == 0) & (rays.error == 0)
-                weights = weight*pupil_amplitude(s, x[ok], y[ok])**2
+                weights = weight*s.pupil_weight(x[ok], y[ok])
                 points = np.column_stack((rays.x[ok, -1], rays.y[ok, -1], rays.z[ok, -1]))
                 mass += weights.sum()
                 moment += weights @ points

@@ -7,7 +7,6 @@ import numpy as np
 
 from ..polarization import propagate
 from ..trace import launched, trace
-from .diffraction import pupil_amplitude
 from .fiber import FiberCoupling
 from .fiber_plate import require_plate_hits
 from .sampling import field_xy
@@ -56,9 +55,9 @@ def finite_source_amplitude(direction, chief_index, settings):
 def transmission_amplitude(system, rays, start):
     """已发射光线通过界面的振幅透过率；入瞳切趾由入射场计入。"""
     optical = system
-    if system.lens.pupil_apodization[1]:
+    if system.lens.apodization != "Uniform":
         optical = copy(system)
-        optical.lens = replace(system.lens, raw={**system.lens.raw, "GFAC": "GFAC 0 0"})
+        optical.lens = replace(system.lens, apodization="Uniform", apodization_factor=0.)
     result = propagate(optical, rays, start)
     return np.sqrt(result.intensity(unpolarized=system.lens.polarization.unpolarized))
 
@@ -87,7 +86,7 @@ def _source(system, settings):
     rays = trace(system, x, y, hx, hy, start=start)
     require_plate_hits(system, rays)
     if not use_fiber:
-        amplitude = pupil_amplitude(system, x, y)
+        amplitude = np.sqrt(system.pupil_weight(x, y))
         source_power = np.sum(weights * amplitude**2)
     else:
         na = np.asarray(settings.source_na)

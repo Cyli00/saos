@@ -82,10 +82,20 @@ def _surface_type(name: str) -> Callable[[dict[str, Any]], None]:
             params = {
                 "toroidal": {1: 72, 13: 4, 14: 6, 18: 0.002},
                 "biconiczernike": {1: 75, 3: 4, 4: 6, 48: 0.002},
-                "qtypefreeform": {3: 4, 4: 6, 20: 0.0004},
+                "abcd": {1: 1., 3: -.004, 4: 1., 5: .98, 7: -.003, 8: 1.},
+                "periodic": {1: .01, 2: .1, 3: .05},
+                "cubicspline": {2: .001}, "extendedcubicspline": {13: 6, 14: 1., 16: .001},
+                "oddcosine": {14: .0001}, "qtypefreeform": {3: 8, 4: 6, 20: 0.0004},
+                "polynomial": {1: 0.008, 6: -0.00002},
                 "extendedpolynomial": {13: 230, 14: 6, 244: 0.0002},
                 "zernikestandardsag": {13: 231, 14: 6, 245: 0.001},
                 "chebyshv": {1: 3, 2: 3, 3: 6, 4: 6, 20: 0.001},
+                "extendedfresnel": {1: .0001, 13: 2, 14: .001, 17: .00002},
+                "cylinderfresnel": {13: 1, 14: .02, 16: .001},
+                "generalizedfresnel": {13: 3, 14: 4., 17: .01},
+                "binary3": {3: 3., 4: 5., 13: 1, 15: .05},
+                "binary4": {1: 2, 2: 2, 3: 2, 13: 2., 19: .03, 21: 5., 27: -.02},
+                "zoneplate": {1: 1, 2: 1., 3: .545, 13: 2, 14: .02, 15: .04},
                 "binary2": {13: 2, 14: 6, 15: -2},
                 "diffractiongrating": {1: 0.025, 2: -1},
             }.get(name.lower())
@@ -157,6 +167,10 @@ def _probes() -> dict[str, dict[str, Callable[[dict[str, Any]], None]]]:
             "configurations_thickness": _zoom,
             "thermal": _thermal,
             "telecentric_object": _telecentric,
+            "robust_ray_aiming": lambda p: p.update(ray_aiming="real", ray_aiming_options={"robust": True}),
+            "enhanced_ray_aiming": lambda p: p.update(ray_aiming="real", ray_aiming_options={"enhanced": True}),
+            "pupil_shift_and_compression": lambda p: p.update(ray_aiming="real", ray_aiming_options={"pupil_shift": [.15, -.22, .8],
+                                                                                                   "pupil_compress": [.05, .13]}),
             "afocal": lambda p: p.update(afocal=True),
             "apodization": lambda p: p.update(apodization={"type": "gaussian", "factor": 1}),
             "polarization": lambda p: p.update(polarization={"unpolarized": False, "jx": 1, "jy": 0}),
@@ -258,8 +272,7 @@ def table() -> dict[str, Any]:
             "configuration_operands: multi-configuration rows rtc reads from a .zmx; any other row is refused.",
             "settings_carried_unread: saved back unchanged and never applied by rtc; they are checked when the round is "
             "re-measured on OpticStudio.",
-            "An item's why lists every path its probe lens takes, so object_na and object_height also show the finite object "
-            "they require.",
+            "An item's why lists every unreconciled path its probe lens takes.",
             "A path makes every number of the lens unreconciled, except automatic semi-diameters for a number from operands "
             "in rtc.SEMI_INDEPENDENT alone (lens operand, operand checks) when the semi-diameters do not set the aperture; "
             "results show it in unverified_affecting.",

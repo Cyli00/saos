@@ -29,17 +29,20 @@ from rtc import solves as lde_solves
 
 from saos.backend import rtc_lens
 from saos.backend.base import DEFAULT_SUBSTITUTE_CATALOG, MATERIAL_MODES, Backend, check_field, check_size, parse_numeric
-from saos.prescription import APODIZATIONS, POLARIZATION_METHODS
+from saos.prescription import POLARIZATION_METHODS
 from saos.protocol import ErrorCode, SaosError
 
 PLAIN_SOLVES = ("Fixed", "Variable")
 SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "RectangularAperture": 4, "FloatingAperture": 10}
 # 系统孔径类型：OpticStudio 的名字 ↔ .zmx 的写法。float_by_stop 的孔径值由光阑半口径定，文件里没有数值。
-APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA"}
+APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA",
+                  "ObjectConeAngle": "CONE", "ParaxialWorkingFNum": "WFNO"}
 APERTURE_NAMES = {v: k for k, v in APERTURE_TYPES.items()}
+FIELD_NAMES = {"ANGLE": "Angle", "OP1": "ObjectHeight", "OP2": "ParaxialImageHeight", "OP4": "TheodoliteAngle", "OP3": "RealImageHeight"}
 # 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）
 RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "PARAXIAL", "COORDBRK",
                     *rtc_lens.SURFACE_TYPES)
+MIRROR_TYPES = {"STANDARD", "RETROREF"}
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
@@ -75,17 +78,20 @@ WAVEFRONT_GRID = 64
 THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN", "GLSS", "TEMP", "PRES", "MOFF"})
 # .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
-              "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
+              "ABCDSURF": "ABCD", "RETROREF": "Retro Reflect",
+              "GRID_SAG": "Grid Sag", "GRID_PHA": "Grid Phase", "CUSPLINE": "Cubic Spline", "XCUSPLIN": "Extended Cubic Spline",
+              "PERIODIC": "Periodic", "ODDCOSIN": "Odd Cosine", "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
               "ALTERNAT": "Alternate Even", "ALTERNAO": "Alternate Odd", "ODDASPHE": "Odd Asphere", "XASPHERE": "Extended Asphere", "XOSPHERE": "Extended Odd Asphere",
-              "XPOLYNOM": "Extended Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere",
+              "XPOLYNOM": "Extended Polynomial", "POLYNOMI": "Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere",
               "SUPERCON": "Superconic", "IRREGULA": "Irregular", "CONJUGAT": "Conjugate",
               "FZERNSAG": "Zernike Fringe Sag", "SZERNSAG": "Zernike Standard Sag", "AZERNSAG": "Zernike Annular Standard Sag",
               "OFFAXISCF": "Off-Axis Conic Freeform", "QFREEFORM": "Q-Type Freeform",
-              "CHEBYSHV": "Chebyshev Polynomial", "PARAX_XY": "Paraxial XY", "BINARY_1": "Binary 1", "BINARY_2": "Binary 2", "DGRATING": "Diffraction Grating",
+              "CHEBYSHV": "Chebyshev Polynomial", "PARAX_XY": "Paraxial XY", "BINARY_1": "Binary 1", "BINARY_2": "Binary 2", "BINARY_3": "Binary 3", "BINARY_4": "Binary 4", "ZONEPLAT": "Zone Plate", "DGRATING": "Diffraction Grating",
               "RGRATING": "Radial Grating", "TOROGRAT": "Toroidal Grating", "ELLIGRAT": "Elliptical Grating 1",
               "ELLIGRA2": "Elliptical Grating 2", "VARLSGRT": "Variable Line Space Grating",
               "FZERNPHA": "Zernike Fringe Phase", "SZERNPHA": "Zernike Standard Phase", "AZERNPHA": "Zernike Annular Phase",
-              "HOLOGRM1": "Hologram 1", "HOLOGRM2": "Hologram 2", "FRESNELS": "Fresnel"}
+              "HOLOGRM1": "Hologram 1", "HOLOGRM2": "Hologram 2", "FRESNELS": "Fresnel", "XFRESNEL": "Extended Fresnel",
+              "CFRESNEL": "Cylinder Fresnel", "GEN_FRES": "Generalized Fresnel"}
 UNREAD_SETTINGS: tuple[str, ...] = ()
 # 局部优化 cycles 与迭代次数；auto 也有上限
 CYCLES = {"auto": 200, "1": 1, "5": 5, "10": 10, "50": 50}
@@ -310,26 +316,33 @@ class RtcBackend(Backend):
 
             # rtc 实例要写回 .zmx：不认识的面块行（例如未实现的拾取求解）照算或丢掉都会让存盘的镜头与算的不同
             out += [f"{line} (a .zmx line rtc neither models nor carries over)" for line in rtc_lens.unknown_surface_lines(lens)]
-            if lens.aperture_type not in ("EPD", "FNO", "OBNA", "FLOA"):
-                out.append(f"system aperture {lens.aperture_type} (rtc has entrance pupil diameter, image space F/#, object space NA and "
-                           "float by stop size)")
-            if lens.field_type not in ("ANGLE", "OP1") or (lens.field_type == "OP1" and not finite):
-                out.append(f"field type {lens.field_type} (rtc has angles, and object heights with a finite object)")
-            if lens.aperture_type == "OBNA" and not finite:
-                out.append("object space NA with the object at infinity")
-            if lens.aperture_type == "FNO" and finite:
-                out.append("image space F/# with a finite object distance")
-        else:
-            if lens.aperture_type not in ("EPD", "FNO", "FLOA"):
-                # 2026-10-26 实测：piB（物方 NA + 实际瞄准）10 条光线 9 条瞄准不收敛，位置差 0.096 mm
-                out.append("system aperture other than entrance pupil diameter, image space F/# or float by stop size (rtc's object space NA launch and aiming do not "
-                           "match OpticStudio)")
-            if lens.field_type != "ANGLE":
-                out.append(f"field type {lens.field_type} (rtc traces angle fields only)")
-            if lens.ray_aiming == 1 and not (lens.aperture_type == "FLOA" and any(s.has_pose for s in lens.surfaces)):
+        if lens.aperture_type not in APERTURE_NAMES:
+            out.append(f"unsupported system aperture {lens.aperture_type}")
+        elif lens.aperture_type in ("OBNA", "CONE", "WFNO") and not 0 < lens.aperture_value < {"CONE": 90, "OBNA": 1, "WFNO": math.inf}[lens.aperture_type]:
+            out.append(f"unsupported {lens.aperture_type} aperture value {lens.aperture_value}")
+        if lens.field_type not in FIELD_NAMES or (lens.field_type == "OP1" and not finite):
+            out.append(f"unsupported field type {lens.field_type} for this object conjugate")
+        if lens.aperture_type in ("OBNA", "CONE") and not finite:
+            out.append("object space NA or object cone angle with the object at infinity")
+        if lens.afocal_unit and (lens.aperture_type in ("FNO", "WFNO") or lens.field_type in ("OP2", "OP3")):
+            out.append("image height and image F-number require a focal image space")
+        if lens.telecentric_object and (not finite or lens.field_type in ("ANGLE", "OP4") or lens.ray_aiming
+                or lens.aperture_type not in ("OBNA", "CONE", "WFNO")):
+            out.append("incompatible telecentric object-space settings")
+        if lens.aperture_type in ("CONE", "WFNO") or lens.field_type in ("OP2", "OP3", "OP4") or lens.telecentric_object:
+            if any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim):
+                out.append("these field and aperture settings require a centred system with aiming off or a supported uncached plane stop")
+        if lens.field_type == "OP3" and np.any(lens.vignetting):
+            out.append("real image height with vignetting factors")
+        if lens.field_type == "OP4" and any(abs(x) >= 90 or abs(y) >= 90 for x, y, _ in lens.fields):
+            out.append("backward theodolite fields")
+        if lens.aperture_type == "FNO" and finite:
+            out.append("image space F/# with a finite object distance")
+        if not self.standalone and not lens.direct_stop_aim and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)):
+            if finite or lens.aperture_type == "OBNA":
+                out.append("finite object with ray aiming or coordinate transforms on an rtc copy")
+            elif lens.ray_aiming == 1 and not (lens.aperture_type == "FLOA" and any(s.has_pose for s in lens.surfaces)):
                 out.append("paraxial ray aiming on an rtc copy requires a tilted/decentred float-by-stop lens")
-            if lens.aperture_type in ("EPD", "FNO", "FLOA") and finite:
-                out.append("finite object distance with an entrance pupil aperture")
         if "ENVD" not in lens.raw:
             out.append("missing ENVD (the environment cannot be checked)")
         if not lens.active_wavelengths:
@@ -359,8 +372,8 @@ class RtcBackend(Backend):
         for s in lens.surfaces[1:]:
             if s.aperture_code not in SURFACE_APERTURES.values():
                 out.append(f"surface {s.index} aperture code {s.aperture_code} (not reconciled with OpticStudio)")
-            if s.mirror and s.type.upper() != "STANDARD":
-                out.append(f"surface {s.index} is a {s.type} mirror (only standard surfaces are reconciled as mirrors)")
+            if s.mirror and s.type.upper() not in MIRROR_TYPES:
+                out.append(f"surface {s.index} is a {s.type} mirror (only Standard and Retro Reflect are reconciled as mirrors)")
             if s.type.upper() == "PARAXIAL" and mirrors and mirrors[0] < s.index:
                 out.append(f"surface {s.index} is a paraxial surface after a mirror (not reconciled with OpticStudio)")
             if s.type.upper() not in RECONCILED_TYPES:
@@ -382,7 +395,9 @@ class RtcBackend(Backend):
                     return [f"configuration {config}: {exc}"]
         for wave in range(1, len(self.lens.active_wavelengths) + 1):
             try:
-                self._system(wave)
+                system = self._system(wave)
+                if self.lens.aperture_type == "CONE" and system.object_thickness + system.entrance_pupil()[0] <= 0:
+                    return ["object cone angle requires a real entrance pupil as seen from the object"]
             except SaosError as exc:
                 return [f"wavelength {wave}: {exc.message}"]
             except (NotImplementedError, KeyError, ValueError) as exc:
@@ -394,14 +409,12 @@ class RtcBackend(Backend):
         if model.get("mode") == "non_sequential":
             return ["non-sequential system"]
         ap = model.get("aperture", {})
-        if ap.get("type") not in ("EntrancePupilDiameter", "ImageSpaceFNum", "FloatByStopSize"):
+        if ap.get("type") not in APERTURE_TYPES:
             out.append(f"system aperture {ap.get('type')}")
-        if ap.get("telecentric_object"):
-            out.append("telecentric object space")
         if model.get("ray_aiming") not in ("Off", "Paraxial", "Real"):
             out.append(f"ray aiming {model.get('ray_aiming')}")
         fields = model.get("fields", {})
-        if fields.get("type") != "Angle":
+        if fields.get("type") not in FIELD_NAMES.values():
             out.append(f"field type {fields.get('type')}")
         operands = {op.get("type") for op in model.get("configurations", {}).get("operands", [])}
         if operands - THERMAL_OPS:
@@ -450,16 +463,26 @@ class RtcBackend(Backend):
             if environment.get("adjust_index") is not actual.adjust:
                 out.append(f"environment adjust_index: OpticStudio {environment.get('adjust_index')}, file {actual.adjust}")
         ap = model.get("aperture", {})
+        if bool(ap.get("telecentric_object")) != lens.telecentric_object:
+            out.append("object telecentricity differs from file")
+        apod = model.get("apodization")
+        if apod and (apod.get("type") != lens.apodization or
+                     (lens.apodization == "Gaussian" and not _same(float(apod.get("factor", 0)), lens.apodization_factor))):
+            out.append("pupil apodization differs from file")
+        if bool(ap.get("afocal_image")) != bool(lens.afocal_unit) or (ap.get("afocal_units") and ap["afocal_units"].lower() != lens.afocal_unit):
+            out.append("afocal image space or angular units differ from file")
         want_ap = APERTURE_TYPES.get(ap.get("type"))
         if want_ap != lens.aperture_type or not _same(float(ap.get("value", 0.0)), _aperture_value(lens)):
             out.append(f"aperture {ap.get('type')} {ap.get('value')} vs file {lens.aperture_type} {_aperture_value(lens)}")
         if {"Off": 0, "Paraxial": 1, "Real": 2}.get(model.get("ray_aiming")) != lens.ray_aiming:
             out.append(f"ray aiming {model.get('ray_aiming')} vs file {lens.ray_aiming}")
         fields = model.get("fields", {})
+        if fields.get("type") != FIELD_NAMES.get(lens.field_type):
+            out.append(f"field type {fields.get('type')} vs file {lens.field_type}")
         if str(fields.get("normalization", "")).lower() != lens.field_normalization:
             out.append(f"field normalization {fields.get('normalization')} vs file {lens.field_normalization}")
         items = fields.get("items", [])
-        if len(items) != len(lens.fields) or not all(_same(f["x"], x) and _same(f["y"], y) for f, (x, y, _) in zip(items, lens.fields)):
+        if len(items) != len(lens.fields) or not all(_same(f["x"], x) and _same(f["y"], y) for f, (x, y, _) in zip(items, (rtc_lens.field_row(lens.field_type, *row) for row in lens.fields))):
             out.append("field points differ from the file")
         for k, (f, mine) in enumerate(zip(items, lens.vignetting or [])):
             theirs = f.get("vignetting") or {}
@@ -644,6 +667,10 @@ class RtcBackend(Backend):
     def _changed(self, edit: bool = True, *, new_chief: int | None = None) -> None:
         self._systems.clear()
         self._view = None
+        if self.lens and self.lens.ray_aiming and self.lens.raw.get("RAIM", "").split()[-1:] == ["1"]:
+            self.lens.pupil_shift_calibrated = False
+            options = self.lens.pupil_shift[3:]
+            self.lens.pupil_shift = (0., 0., 0., *options) if any(options) else ()
         if getattr(self, "_batch", False):
             # apply_values 里逐项改值时不重算，全部改完再算一次
             if edit:
@@ -739,7 +766,7 @@ class RtcBackend(Backend):
             except NotImplementedError as exc:
                 raise _unsupported(f"rtc: {exc}") from exc
 
-        return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, self.config, len(lens.active_wavelengths), rays)
+        return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, len(lens.active_wavelengths), rays)
 
     def carried_unread(self) -> list[str]:
         """读入的 .zmx 里原样带回的未知设置；处方建的镜头为空。
@@ -756,31 +783,41 @@ class RtcBackend(Backend):
         lens = self.lens
         if lens is None:
             return []
-        out = [f"surface {s.index} Fresnel: geometric trace reconciled, phase path unsupported"
-               for s in lens.surfaces if s.type == "FRESNELS"]
+        out = [f"surface {s.index} {TYPE_NAMES[s.type]}: geometric trace reconciled, phase path unsupported"
+               for s in lens.surfaces if s.type in ("FRESNELS", "XFRESNEL", "CFRESNEL", "GEN_FRES", "ABCDSURF")]
         if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
+        if lens.afocal_unit:
+            out.append("afocal polychromatic FFT MTF and diffraction image sampling require reconciliation")
+        if lens.apodization != "Uniform":
+            out.append("apodized pupil: relative illumination requires reconciliation")
+        if lens.field_type == "OP3" and math.isfinite(lens.surface(0).thickness):
+            out.append("finite real image height: chief ray stopping residual")
+        if lens.ray_aiming and any(lens.pupil_shift[1:]):
+            out.append("field-scaled or transverse pupil shift or pupil compression with ray aiming")
+        if lens.ray_aiming and (lens.aiming_robust or lens.aiming_enhanced):
+            out.append("robust or enhanced ray aiming: recovery on difficult rays requires reconciliation")
+        iterative = lens.ray_aiming and not lens.direct_stop_aim
+        if iterative and lens.ray_aiming == 2 and lens.aperture_type == "FLOA":
+            out.append("iterative real ray aiming on a stop-defined aperture: ray intercept stopping residual")
         if not self.standalone:
             return out
-        if math.isfinite(lens.surface(0).thickness):
-            out.append("finite object distance: launch from the object and aiming per manual 2.1.1.7")
-        if lens.aperture_type == "OBNA":
-            out.append("object space NA aperture")
-        if lens.field_type == "OP1":
-            out.append("object height fields")
+        if math.isfinite(lens.surface(0).thickness) and (iterative or any(s.has_pose for s in lens.surfaces)):
+            out.append("finite object with ray aiming or coordinate transforms")
         if any(s.semi_variable for s in lens.surfaces):
             out.append("光阑半口径内存变量：AD 与优化终点待对账，导出只保留固定数值")
-        if lens.ray_aiming == 1:
+        if iterative and lens.ray_aiming == 1:
             out.append("paraxial ray aiming")
-        if lens.ray_aiming == 2 and lens.aperture_type == "FLOA":
-            out.append("float by stop size with real ray aiming (EXPP and EXPD differ from OpticStudio by about 4e-6)")
-        if lens.ray_aiming == 2 and any(s.mirror for s in lens.surfaces[1:]):
+        if iterative and not lens.pupil_shift_calibrated and lens.raw.get("RAIM", "").split()[-1:] != ["0"]:
+            out.append("automatic pupil shift after lens edits requires recalibration")
+        if iterative and lens.ray_aiming == 2 and any(s.mirror for s in lens.surfaces[1:]):
             out.append("mirrors with real ray aiming (rays match OpticStudio on the truth cases only)")
         for surface in lens.surfaces[1:]:
             shape = geometry.make(surface)
             if not shape.verified and surface.type != "FRESNELS":
                 out.append(f"surface {surface.index} type {surface.type}")
-        if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces):
+        if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces) and (
+                iterative or self._semi_sets_aperture() or any(s.has_pose for s in lens.surfaces)):
             out.append(AUTO_SEMI)
         if any(any(v.kind == "MarginalRayHeight" and v.zone == 0 for v in s.solves.values()) for s in lens.surfaces):
             out.append("paraxial marginal ray height solves")
@@ -796,7 +833,11 @@ class RtcBackend(Backend):
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         known = RECONCILED_OPERANDS
-        if self.lens and any(s.has_pose for s in self.lens.surfaces):
+        lens = self.lens
+        if lens and math.isfinite(lens.surface(0).thickness):
+            known = known - {"GENC", "GENF"}
+        if lens and (any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim
+                and (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust))):
             known = known - {"EXPP", "EXPD"}
         return sorted(set(used) - known)
 
@@ -961,17 +1002,13 @@ class RtcBackend(Backend):
             })
         fields = info["fields"]
         pol = lens.polarization
-        factor, kind = lens.pupil_apodization
-        apodizations = {0: "uniform", 1: "gaussian", 2: "cosine_cubed"}
-        if kind not in apodizations:
-            raise _unsupported(f"unsupported native GFAC apodization type {kind}")
         return {
             "backend": "rtc", "file": info["file"], "title": info["title"], "lens_units": "Millimeters", "aperture": info["aperture"],
+            "apodization": {"type": lens.apodization, **({"factor": lens.apodization_factor} if lens.apodization == "Gaussian" else {})},
             "ray_aiming": {0: "Off", 1: "Paraxial", 2: "Real"}[lens.ray_aiming],
             "fields": {"type": fields["type"], "normalization": fields["normalization"],
                        "items": fields["items"]},
             "wavelengths": info["wavelengths"], "material_catalogs": list(lens.catalogs), "stop_surface": lens.stop_index,
-            "apodization": {"type": APODIZATIONS[apodizations[kind]], **({"factor": factor} if kind == 1 else {})},
             "polarization": {"unpolarized": pol.unpolarized, "jx": pol.jx, "jy": pol.jy, "x_phase": pol.x_phase, "y_phase": pol.y_phase,
                              "method": POLARIZATION_METHODS[f"{pol.axis}_axis"], "convert_thin_film_phase": pol.convert_phase},
             "coating_file": lens.coating_file,
@@ -1227,7 +1264,7 @@ class RtcBackend(Backend):
         lens = self.lens
         system = self._system(lens.primary_wave)
         sx, sy = system._field_scale()
-        unit = "deg" if lens.field_type == "ANGLE" else "mm"
+        unit = "deg" if lens.field_type in ("ANGLE", "OP4") else "mm"
         chosen = waves or list(range(1, len(lens.active_wavelengths) + 1))
         systems = [(self._system(w), 1.0 if waves else lens.active_wavelengths[w - 1][1]) for w in chosen]
         freq = np.linspace(0.0, top, 41) if top > 0 else None
@@ -1237,7 +1274,8 @@ class RtcBackend(Backend):
             nonlocal freq
             result = mtf_fft(systems, hx, hy, frequencies=freq, n=n, aberrated=aberrated)
             freq = result["frequency"]
-            return {"description": label, "x_label": "Spatial Frequency in cycles per mm", "x": [float(v) for v in freq],
+            frequency_label = f"Angular Frequency in cycles per {lens.afocal_unit}" if lens.afocal_unit else "Spatial Frequency in cycles per mm"
+            return {"description": label, "x_label": frequency_label, "x": [float(v) for v in freq],
                     "y": {"Tangential": [float(v) for v in result["tangential"]], "Sagittal": [float(v) for v in result["sagittal"]]}}
 
         if diffraction:
@@ -1255,17 +1293,19 @@ class RtcBackend(Backend):
 
     def system_info(self) -> dict[str, Any]:
         lens = self._need_lens()
-        ap = (self.model or {}).get("aperture", {})
+        from saos.prescription import AFOCAL_UNITS
+
         return {
             **self.identity(), "file": str(self.path) if self.path else None, "lens_units": "Millimeters", "title": lens.name,
             "mode": "sequential", "object_thickness": lens.surface(0).thickness,
             "aperture": {"type": APERTURE_NAMES[lens.aperture_type], "value": _aperture_value(lens),
-                         "telecentric_object": False, "afocal_image": bool(ap.get("afocal_image"))},
-            "fields": {"type": {"ANGLE": "Angle", "OP1": "ObjectHeight"}.get(lens.field_type, lens.field_type),
+                         "telecentric_object": lens.telecentric_object, "afocal_image": bool(lens.afocal_unit),
+                         **({"afocal_units": AFOCAL_UNITS[lens.afocal_unit]} if lens.afocal_unit else {})},
+            "fields": {"type": FIELD_NAMES.get(lens.field_type, lens.field_type),
                        "normalization": lens.field_normalization.capitalize(),
                        "items": [{"x": x, "y": y, "weight": w,
                                   "vignetting": dict(zip(("VDX", "VDY", "VCX", "VCY", "VAN"), vig))}
-                                 for (x, y, w), vig in zip(lens.fields, lens.vignetting or [(0.0,) * 5] * len(lens.fields))]},
+                                 for (x, y, w), vig in zip((rtc_lens.field_row(lens.field_type, *row) for row in lens.fields), lens.vignetting or [(0.0,) * 5] * len(lens.fields))]},
             "wavelengths": [{"um": um, "weight": w, "primary": k == lens.primary_wave} for k, (um, w) in enumerate(lens.active_wavelengths, 1)],
             "num_surfaces": len(lens.surfaces), "stop_surface": lens.stop_index,
             "environment": {"temperature": lens.environment.temperature, "pressure": lens.environment.pressure,
@@ -1448,6 +1488,10 @@ class RtcBackend(Backend):
         k = next((k for k, it in enumerate(system.items) if it.index == index), None)
         if k is None:
             raise SaosError(ErrorCode.BAD_ARGS, f"{op}: paraxial rays start at surface 1, got {surf}")
+        if any(getattr(it.shape, "real_paraxial_operand", False) for it in system.items[:k+1]):
+            from rtc.analysis.cardinal import paraxial_ray
+
+            return float(paraxial_ray(system, index, hx, hy, px, py)[op])
         mixed = not system.has_pose and any(it.type in ("CONJUGAT", "ELLIGRAT", "VARLSGRT") for it in system.items[:k + 1])
         if system.consider_breaks or mixed:
             from rtc.seidel import launch, max_field
@@ -1804,8 +1848,8 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"only surfaces 1–{len(lens.surfaces) - 2} can change type, got {index!r}")
         kind = rtc_lens.TYPES.get(rtc_lens._type_key(str(surface_type)))
         s = lens.surface(index)
-        if s.mirror:
-            raise _unsupported(f"surface {index} is a mirror; only standard surfaces are reconciled as mirrors")
+        if s.mirror and kind not in MIRROR_TYPES:
+            raise _unsupported(f"surface {index} is a mirror; only Standard and Retro Reflect are reconciled as mirrors")
         if kind not in self.SURFACE_TYPES or s.type.upper() not in self.SURFACE_TYPES:
             raise _unsupported(f"rtc switches among {sorted(self.SURFACE_TYPES.values())}; surface {index} is {s.type}, "
                                f"asked for {surface_type}")
@@ -1818,7 +1862,10 @@ class RtcBackend(Backend):
                 raise _unsupported(f"surface {index}: thermal rows for {kind} have not been reconciled")
             from rtc import geometry
 
-            candidate = replace(s, type=kind, params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})), extra={}, variable_params=set())
+            candidate = replace(s, type=kind, grid=None, grid_records=[], params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})),
+                                extra={}, variable_params=set(), raw={k: v for k, v in s.raw.items() if k not in ("FIMP", "XDAT")})
+            if kind == "ZONEPLAT":
+                candidate.params[3] = lens.wavelengths[lens.primary_wave-1][0]
             if kind == "BICONICZ":
                 candidate.params[1] = 1. / s.curvature if s.curvature else 0.
             if kind in rtc_lens.PLANE_TYPES:
@@ -2350,10 +2397,12 @@ class RtcBackend(Backend):
         from rtc.trace import trace
 
         lens = self.lens
+        if lens.afocal_unit:
+            raise NotImplementedError("the layout spot plot uses length axes; angular results are available from standard_spot")
         grid = np.array([2 * k / (pupil_grid - 1) - 1 for k in range(pupil_grid)])
         px, py = np.meshgrid(grid, grid)
         inside = px * px + py * py <= 1.0
-        px, py = px[inside], py[inside]
+        pupil = np.column_stack((px[inside], py[inside]))
         waves = lens.active_wavelengths
         fields, rms, geo = [], [], []
         for f, (hx, hy) in enumerate(norm):
@@ -2362,7 +2411,8 @@ class RtcBackend(Backend):
             cx, cy = (float(chief.x[0, -1]), float(chief.y[0, -1])) if ok_chief else (0.0, 0.0)
             per_wave, r2, wt, far = [], 0.0, 0.0, 0.0
             for w, (_, weight) in enumerate(waves, 1):
-                block = trace(self._system(w), px, py, hx, hy)
+                system = self._system(w)
+                block = trace(system, *system.equal_flux_pupil(pupil).T, hx, hy)
                 ok = (block.error == 0) & (block.vig == 0)
                 dx, dy = block.x[ok, -1] - cx, block.y[ok, -1] - cy
                 per_wave.append([[round(float(a), 7), round(float(b), 7)] for a, b in zip(dx, dy)])
@@ -2383,6 +2433,8 @@ class RtcBackend(Backend):
         from rtc.trace import trace
 
         lens = self.lens
+        if lens.afocal_unit:
+            raise NotImplementedError("the layout fan plot uses length axes; angular results are available from ray_fans")
         pupil = [2 * k / (points - 1) - 1 for k in range(points)]
         zero = np.zeros(points)
         p = np.array(pupil)
@@ -2444,7 +2496,8 @@ class RtcBackend(Backend):
             if ref == "wave":
                 return lens.active_wavelengths[self._slot(param, len(lens.active_wavelengths), "wave")][0]
             if ref in ("field_x", "field_y"):
-                return lens.fields[self._slot(param, len(lens.fields), "field")][0 if ref == "field_x" else 1]
+                row = lens.fields[self._slot(param, len(lens.fields), "field")]
+                return rtc_lens.field_row(lens.field_type, *row)[0 if ref == "field_x" else 1]
             if ref == "config":
                 cell = self._config_cell(param)
                 if cell.op == "THIC":
@@ -2504,6 +2557,8 @@ class RtcBackend(Backend):
             if ref == "aperture":
                 if lens.aperture_type == "FLOA":
                     raise _unsupported("float by stop size has no aperture value; the stop surface's semi_diameter sets the aperture")
+                if not 0 < number < {"CONE": 90, "OBNA": 1}.get(lens.aperture_type, math.inf):
+                    raise _unsupported("invalid value for this system aperture")
                 lens.aperture_value = number
             elif ref == "wave":
                 k = self._slot(param, len(lens.active_wavelengths), "wave")
@@ -2511,8 +2566,8 @@ class RtcBackend(Backend):
                 lens.wavelengths[k] = (number, lens.wavelengths[k][1])
             elif ref in ("field_x", "field_y"):
                 k = self._slot(param, len(lens.fields), "field")
-                x, y, w = lens.fields[k]
-                lens.fields[k] = (number, y, w) if ref == "field_x" else (x, number, w)
+                x, y, w = rtc_lens.field_row(lens.field_type, *lens.fields[k])
+                lens.fields[k] = rtc_lens.field_row(lens.field_type, number if ref == "field_x" else x, number if ref == "field_y" else y, w, native=True)
             elif ref == "config":
                 cell = self._config_cell(param)
                 if cell.solve_code not in (0, 1):
@@ -2554,11 +2609,21 @@ class RtcBackend(Backend):
             self._set_material(s, _material_call(replace, spec, **{param: float(value)}))
         elif param in ("radius", "curvature"):
             number = parse_numeric(param, value)
-            s.curvature = (0.0 if math.isinf(number) or number == 0 else 1.0 / number) if param == "radius" else number
+            curvature = (0.0 if math.isinf(number) or number == 0 else 1.0 / number) if param == "radius" else number
+            if index == 1 and curvature and lens.direct_stop_aim:
+                new_mode = lens.field_type in ("OP2", "OP4") or lens.aperture_type == "WFNO"
+                copy_requires_plane = not self.standalone and (math.isfinite(lens.surface(0).thickness) or lens.ray_aiming == 1)
+                if new_mode or copy_requires_plane:
+                    raise _unsupported("this aiming combination requires the first stop to remain planar")
+            s.curvature = curvature
         elif param == "thickness":
             number = parse_numeric(param, value)
-            if index == 0 and math.isfinite(number) and lens.aperture_type in ("EPD", "FNO", "FLOA") and not self.standalone:
-                raise _unsupported("rtc traces an entrance pupil aperture with the object at infinity only")
+            if index == 0:
+                if not math.isfinite(number) and (lens.aperture_type in ("OBNA", "CONE") or lens.field_type == "OP1"):
+                    raise _unsupported("object heights and object NA require a finite object distance")
+                if math.isfinite(number) and (lens.aperture_type == "FNO" or
+                        (not self.standalone and not lens.direct_stop_aim and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)))):
+                    raise _unsupported("finite distance is not supported with these system settings")
             s.thickness = number
         elif param == "conic" and s.type.upper() in rtc_lens.NO_CONIC_TYPES:
             # 读出的 inf 原样写回（kept 恢复时）不改任何东西；其他值无处可写
@@ -2701,7 +2766,7 @@ class RtcBackend(Backend):
                         reported_intercept |= outside
             samples = np.arange(len(error))
             columns = [getattr(block, col)[samples, target] for col in ("x", "y", "z", "l", "m", "n")]
-            rows = np.column_stack([error, vig, *columns, np.where(error == 0, 1.0, 0.0)])
+            rows = np.column_stack([error, vig, *columns, np.where(error == 0, system.pupil_weight(arr[sel, 3], arr[sel, 4]), 0.)])
             rows[(error != 0) & ~reported_intercept, 2:8] = np.nan
             out[sel] = rows
         return Rays.from_rows(arr, out, to)

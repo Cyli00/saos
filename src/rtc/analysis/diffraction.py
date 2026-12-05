@@ -14,22 +14,6 @@ class Undersampled(ValueError):
     """光瞳采样不足以区分完整的相位周期。"""
 
 
-def pupil_amplitude(system, x, y):
-    """归一化入瞳坐标处的场振幅。GFAC 依次给出切趾因子和切趾类型，强度权重为振幅平方。"""
-    factor, kind = system.lens.pupil_apodization
-    radius2 = x*x + y*y
-    if kind == 0:
-        return np.ones_like(radius2)
-    if kind == 1 and np.isfinite(factor):
-        return np.exp(-factor*radius2)
-    if kind == 2 and system.lens.aperture_type != "OBNA":
-        if not system.finite_object:
-            return np.ones_like(radius2)
-        distance = system.object_thickness + system.entrance_pupil()[0]
-        return (1 + (system.pupil_radius()/distance)**2 * radius2)**(-.75)
-    raise NotImplementedError("unsupported pupil apodization")
-
-
 def _pupil(system, hx, hy, n, radii, primary, aberrated, experimental, check_sampling=False):
     axis = np.arange(n) - n//2
     x, y = np.meshgrid(axis/radii[0], axis/radii[1])
@@ -43,7 +27,7 @@ def _pupil(system, hx, hy, n, radii, primary, aberrated, experimental, check_sam
         for axis_number in (0, 1):
             if np.any(np.abs(np.diff(phase, axis=axis_number)) >= 1.):
                 raise Undersampled("pupil phase changes by a full wave between adjacent rays")
-    amplitude = np.where(valid, pupil_amplitude(system, x, y), np.nan)
+    amplitude = np.where(valid, np.sqrt(system.pupil_weight(x, y)), np.nan)
     yy, xx = np.ogrid[1:n-1, 1:n-1]
     checker = (xx+yy) % 2 == 0
     # 实、虚振幅的逆变换显示交错格点取四邻点均值，中心相位单独实追，中心振幅仍取均值。
@@ -76,6 +60,8 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
     if kind not in ("Linear", "Real", "Imaginary"):
         raise NotImplementedError(f"unsupported FFT PSF type {kind}")
     for system, _ in systems:
+        if system.lens.afocal_unit:
+            raise NotImplementedError("afocal FFT PSF image sampling")
         _check_opd(system, experimental)
     ref = systems[0][0].primary_system() if polychromatic else systems[0][0]
     if polychromatic and kind != "Linear":
@@ -112,16 +98,22 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
     return result, pitch
 
 
+def _frequency_cutoff(system, hx, hy):
+    if system.lens.afocal_unit:
+        return np.full(2, system.angular_frequency_cutoff())
+    chief = trace(system, [0.], [0.], hx, hy)
+    cosines = np.array([chief.l[0, -1], chief.m[0, -1]])
+    return 2*marginal_na(system, hx, hy)*(abs(chief.n[0, -1]) / np.hypot(cosines, chief.n[0, -1]))/(.001*system.wavelength)
+
+
 def otf_axes(system, hx, hy, n, aberrated, *, primary=False, check_sampling=False):
-    """每个像面轴的复 OTF 与频率间距（cycles/mm）。"""
+    """每个像面轴的复 OTF 与频率间距（有焦 cycles/mm，无焦为每角度单位的周期数）。"""
     if not 8 <= n <= 1024 or n % 2:
         raise ValueError("FFT pupil sampling requires an even size between 8 and 1024")
     pupil = _pupil(system, hx, hy, n, (n//2-1, n//2-1), primary, aberrated, True, check_sampling)
     spectrum = np.fft.fft2(pupil, s=(2*n, 2*n), axes=(0, 1))
     auto = np.fft.ifft2(np.abs(spectrum)**2) / np.sum(np.abs(pupil)**2)
-    chief = trace(system, [0.], [0.], hx, hy)
-    cosines = np.array([chief.l[0, -1], chief.m[0, -1]])
-    cutoff = 2*marginal_na(system, hx, hy)*(abs(chief.n[0, -1]) / np.hypot(cosines, chief.n[0, -1]))/(.001*system.wavelength)
+    cutoff = _frequency_cutoff(system, hx, hy)
     return ((auto[0, :n], cutoff[0]/(n-1)), (auto[:n, 0], cutoff[1]/(n-1)))
 
 
@@ -226,7 +218,7 @@ def _overlap_integral(system, hx, hy, dim, half_shift, nodes, weights, primary, 
         u, v = np.broadcast_arrays(along[:, None]+shift, across)
         x, y = (v, u) if dim else (u, v)
         waves = wavefront_rays(system, x, y, hx, hy, primary=primary, experimental=True)
-        amplitude = pupil_amplitude(system, x, y)
+        amplitude = np.sqrt(system.pupil_weight(x, y))
         return np.where(np.isfinite(waves), amplitude*np.exp(2j*np.pi*waves) if aberrated else amplitude, 0.)
 
     if half_shift == 0.:
@@ -248,9 +240,7 @@ def autocorrelation(systems, hx, hy, frequencies, n=64, aberrated=True):
     curves = np.zeros((2, len(freq)), dtype=complex)
     cutoff = 0.
     for system, wt in systems:
-        chief = trace(system, [0.], [0.], hx, hy)
-        axis_cosines = np.array([chief.l[0, -1], chief.m[0, -1]])
-        axis_cutoff = 2*marginal_na(system, hx, hy)*abs(chief.n[0, -1])/np.hypot(axis_cosines, chief.n[0, -1])/(.001*system.wavelength)
+        axis_cutoff = _frequency_cutoff(system, hx, hy)
         cutoff = max(cutoff, *axis_cutoff)
         for dim in (0, 1):
             power = _overlap_integral(system, hx, hy, dim, 0., nodes, weights, len(systems)>1, aberrated)

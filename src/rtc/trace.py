@@ -38,10 +38,14 @@ class RayBlock:
     m: np.ndarray
     n: np.ndarray
     opl: np.ndarray    # 几何光程（与 OpticStudio 批量追迹的 OPL 列同口径，不含理想透镜相位）
-    phase: np.ndarray  # 累计的理想透镜相位（mm）；波前/OPD 用 opl + phase
+    phase: np.ndarray  # 累计的波前光程修正（mm）；波前/OPD 用 opl + phase
     error: np.ndarray  # int，0 = 正常
     vig: np.ndarray    # int，0 = 未渐晕·未遮挡
     surface_index: list[int]
+
+    def image_angles(self):
+        """出射方向在 xz、yz 平面内的投影角（弧度）。"""
+        return np.arctan2(np.column_stack((self.l[:, -1], self.m[:, -1])), self.n[:, -1, None])
 
     def part(self, rays: slice) -> "RayBlock":
         """一段连续光线的视图，不复制。"""
@@ -133,6 +137,19 @@ def _normalize(v):
     return v / np.sqrt(np.sum(v * v, axis=-1, keepdims=True))
 
 
+def cone_direction(tx, ty, px, py, half_angle, solid_angle):
+    """物方锥角按瞳半径线性分配角度，局部 y 轴在主光线与全局 x 轴的公垂方向。"""
+    tx, ty, px, py = np.broadcast_arrays(tx, ty, px, py)
+    chief = _normalize(np.stack((tx, ty, np.ones_like(tx)), axis=-1))
+    ey = _normalize(np.cross(chief, [1, 0, 0]))
+    ex = np.cross(ey, chief)
+    angle = np.deg2rad(half_angle)
+    rho = np.hypot(px, py)
+    theta = 2 * np.arcsin(rho * np.sin(angle / 2)) if solid_angle else angle * rho
+    radial = np.divide(np.sin(theta), rho, out=np.zeros_like(rho, dtype=float), where=rho != 0)
+    return chief * np.cos(theta)[..., None] + (px[..., None]*ex + py[..., None]*ey) * radial[..., None]
+
+
 def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
     """把归一化光瞳/视场坐标变成物理光线（起点 + 方向）。
 
@@ -141,18 +158,20 @@ def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
     """
     z_ep, r = system.pupil_reference()
     px, py, hx, hy = np.broadcast_arrays(*(np.asarray(v, dtype=float) for v in (px, py, hx, hy)))
-    pupil_aperture = system.lens.aperture_type in ("EPD", "FLOA", "FNO")
+    pupil_aperture = system.lens.aperture_type in ("EPD", "FLOA", "FNO", "WFNO")
     if system.finite_object:
-        # 手册 §2.1.1.7：瞄准关时从物面射向主波长轴上的近轴入瞳；实际瞄准从这里起步迭代。
-        # 物在第 1 面、角度视场的 OBNA（piB）已与 OpticStudio 对账（2026-11-05），其余有限物距路径未对账
-        if not (system.lens.aperture_type == "OBNA" and system.object_thickness == 0.0 and system.lens.field_type == "ANGLE"):
-            system.require_verified("有限物距的发射")
         if not np.isfinite(z_ep):
             raise NotImplementedError("入瞳在无穷远（物方远心）的有限物距发射未实现")
         xo, yo = system.object_point(hx, hy)
         xo, yo = np.broadcast_arrays(xo, yo)
         z0 = np.full(xo.shape, -system.object_thickness)
-        d = _normalize(np.stack([px * r - xo, py * r - yo, np.full(xo.shape, z_ep) - z0], axis=-1))
+        span = z_ep + system.object_thickness
+        if span == 0:
+            raise NotImplementedError("object coincides with the entrance pupil")
+        if system.lens.aperture_type == "CONE":
+            d = cone_direction(-xo / span, -yo / span, px, py, system.lens.aperture_value, system.lens.apodization == "CosineCubed")
+        else:
+            d = _normalize(np.stack([(px * r - xo) / span, (py * r - yo) / span, np.ones_like(xo)], axis=-1))
         return xo.astype(float).copy(), yo.astype(float).copy(), z0, d
     fx, fy = system.field_slopes(hx, hy)
     if pupil_aperture:
@@ -179,7 +198,7 @@ def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
 
 def aim_by_position(system: OpticalSystem) -> bool:
     """物在无穷远的 EPD / Float By Stop Size / Image Space F/# 调发射位置，其余（OBNA、有限物距）调发射斜率。依据 oracle 实测。"""
-    return system.lens.aperture_type in ("EPD", "FLOA", "FNO") and not system.finite_object
+    return system.lens.aperture_type in ("EPD", "FLOA", "FNO", "WFNO") and not system.finite_object
 
 
 def aim(system: OpticalSystem, x0, y0, z0, d, px, py):
@@ -191,7 +210,7 @@ def aim(system: OpticalSystem, x0, y0, z0, d, px, py):
     packed = system.packed()
     tx, ty = system.aim_target(px, py)
     if aim_by_position(system):
-        scale = 2.0 * system.pupil_radius() if system.lens.aperture_type in ("FLOA", "FNO") else (system.lens.aperture_value or 2.0 * system.pupil_radius())
+        scale = 2.0 * system.pupil_radius() if system.lens.aperture_type in ("FLOA", "FNO", "WFNO") else (system.lens.aperture_value or 2.0 * system.pupil_radius())
         x0, y0 = kernel.aim_positions(packed, x0, y0, z0, d, tx, ty, scale)
         return x0, y0, z0, d
     # 延拓起点：轴上物点用轴向光线（斜率 0），不能用近轴估计：估计一旦偏到另一支，延拓就跟踪错的分支
@@ -234,13 +253,14 @@ def trace(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None, start
     """
     block = _trace_block(system, px, py, hx, hy, aim, start)
     _, _, hx, hy = np.broadcast_arrays(*(np.atleast_1d(np.asarray(v, dtype=float)) for v in (px, py, hx, hy)))
-    block.phase = _paraxial_phase(system, block, hx.ravel(), hy.ravel(), aim)
+    block.phase += _paraxial_phase(system, block, hx.ravel(), hy.ravel(), aim)
     return block
 
 
 def aiming(system: OpticalSystem) -> bool:
-    """文件里的瞄准方式是否要迭代：实际瞄准（RAIM 2）总要；近轴瞄准（RAIM 1）只在 allow_unverified 时按手册做
-    或非同轴浮动光阑时逐条瞄到光阑上。"""
+    """文件的瞄准方式是否需要逐条迭代。已命中首面平面光阑时直接发射。"""
+    if system.lens.direct_stop_aim:
+        return False
     mode = system.lens.ray_aiming
     local_stop = system.has_pose and system.lens.aperture_type == "FLOA"
     return (mode == 2 or (mode == 1 and (local_stop or system.allow_unverified))) and system.stop is not None
@@ -255,7 +275,7 @@ def launched(system: OpticalSystem, px, py, hx, hy, do_aim):
 
 
 def _trace_block(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None, start=None) -> RayBlock:
-    """``trace`` 的追迹部分，``phase`` 留零。"""
+    """``trace`` 的追迹部分，``phase`` 保留网格剪切的波前光程修正。"""
     px, py, hx, hy = np.broadcast_arrays(*(np.atleast_1d(np.asarray(v, dtype=float)) for v in (px, py, hx, hy)))
     px, py, hx, hy = (np.ascontiguousarray(v.ravel()) for v in (px, py, hx, hy))
     # 视场渐晕因子只改光瞳坐标：先换成本视场的偏心/压缩/旋转，再发射与瞄准（手册 Vignetting Factors）
@@ -266,6 +286,74 @@ def _trace_block(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None
         d = np.broadcast_to(np.asarray(d, dtype=float), px.shape + (3,))
     else:
         x0, y0, z0, d = launched(system, px, py, hx, hy, aim)
-    out, error, vig, _ = kernel.trace(system.packed(), x0, y0, z0, d)
+    packed = system.packed()
+    wavefront = isinstance(packed.P, tuple) and any(it.type == "GRID_PHA" for it in system.items)
+    out, error, vig, _ = kernel.trace(packed, x0, y0, z0, d, wavefront=wavefront)
     return RayBlock(x=out[..., 0], y=out[..., 1], z=out[..., 2], l=out[..., 3], m=out[..., 4], n=out[..., 5], opl=out[..., 6],
-                    phase=np.zeros(out.shape[:2]), error=error, vig=vig, surface_index=[it.index for it in system.items])
+                    phase=out[..., 7] if wavefront else np.zeros(out.shape[:2]), error=error, vig=vig, surface_index=[it.index for it in system.items])
+
+
+def aimed_exit_probe(system, field, py, maximum):
+    ep, radius = system.pupil_reference()
+    finite = system.finite_object
+    span = ep + system.object_thickness
+    if not np.isfinite(ep) or (finite and span == 0):
+        raise NotImplementedError("exit pupil probe requires a finite entrance pupil separate from the object")
+    zero = np.zeros(1)
+    if finite:
+        obj_y = field if system.lens.field_type == "OP1" else -span * np.tan(np.deg2rad(field))
+        z = np.array([-system.object_thickness])
+        coordinate = (py * radius - obj_y) / span
+        unit = radius / span
+    else:
+        z = np.array([ep])
+        slope = np.tan(np.deg2rad(field))
+        coordinate = py * radius
+        unit = radius
+
+    def start(value):
+        y = np.array([obj_y if finite else value])
+        u = value if finite else slope
+        direction = np.array([[0.0, u, 1.0]]) / np.hypot(1.0, u)
+        return zero, y, z, direction
+
+    target = float(system.aim_target(0., 1.)[1])
+    if target == 0 or unit == 0:
+        raise NotImplementedError("zero stop or pupil radius for the exit pupil probe")
+    shift = system.lens.pupil_shift
+    dz = shift[0] if shift else 0.
+    if abs(dz) > 0:
+        if finite:
+            if span + dz == 0:
+                raise NotImplementedError("pupil shift puts the aiming plane on the object")
+            coordinate = (py * radius - obj_y) / (span + dz)
+        elif maximum > 0:
+            coordinate -= slope * dz * abs(field / maximum)
+    if py and system.lens.aiming_cache:
+        samples = np.array([0., .5, 1.])
+        _, height, _, direction = launched(system, samples * 0, samples, samples * 0, samples * 0, True)
+        values = direction[:, 1] / direction[:, 2] if finite else height
+        diffs = np.diff(values)
+        coordinate = values[0] + py * (2 * diffs[0] + (2 * py - 1) * (diffs[1] - diffs[0]))
+    previous = None
+    old_coordinate = coordinate
+    for _ in range(40):
+        residual = stop_hits(system, *start(coordinate))[1][0] / target - py
+        if not np.isfinite(residual):
+            raise NotImplementedError("exit pupil probe cannot reach the stop")
+        if abs(residual) < 1e-8:
+            break
+        if previous is None:
+            delta = -unit * .5 * residual
+        elif abs(residual - previous) >= 1e-7:
+            delta = -.9999 * residual * (coordinate - old_coordinate) / (residual - previous)
+        else:
+            delta = -unit * (.5 if finite else .25) * residual
+        old_coordinate, previous = coordinate, residual
+        coordinate += delta
+    else:
+        raise NotImplementedError("meridional exit pupil probe did not converge")
+    b = _trace_block(system, zero, zero, start=start(coordinate))
+    if b.error[0]:
+        raise NotImplementedError("meridional exit pupil probe did not reach the image")
+    return b

@@ -120,7 +120,7 @@ def ghost_path(system, first, second=None, *, physical_media=False):
         used_stop |= s.is_stop
         lens.surfaces.append(s)
     return GhostPath(OpticalSystem(lens, system.wavelength, glasses=system.glasses,
-                                   allow_unverified=system.allow_unverified), tuple(i for i, _ in visits), tuple(turns))
+                                   allow_unverified=system.allow_unverified, sag_normals=system.sag_normals), tuple(i for i, _ in visits), tuple(turns))
 
 
 def spot_radius(block, surface=None):

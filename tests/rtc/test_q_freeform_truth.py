@@ -29,7 +29,8 @@ def test_unreconciled_freeform_power_is_refused():
     record = json.loads((FIXTURES / "QFREEFORM_high.json").read_text(encoding="utf-8"))
     lens = zmx.parse_text(record["zmx"])
     surface = lens.surface(1)
-    with pytest.raises(NotImplementedError, match="radial power"):
+    surface.params[3] = 21
+    with pytest.raises(ValueError, match="maximum term"):
         geometry.make(surface).sag(1.3, -2.4)
-    with pytest.raises(NotImplementedError, match="radial power"):
+    with pytest.raises(ValueError, match="maximum term"):
         firstorder.effl(OpticalSystem(lens))

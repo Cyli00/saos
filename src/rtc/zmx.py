@@ -1,11 +1,8 @@
-"""OpticStudio ``.zmx`` 读取：只解析复现范围内用到的字段。
+"""读取 OpticStudio 顺序 .zmx。未识别的记录保存在 Surface.raw 或 Lens.raw 中。
 
-设计原则：
-- 只读。绝不写回 ``.zmx``（权威文件由 OpticStudio 保存）。
-- 未识别的关键字一律保留在 ``Surface.raw`` / ``Lens.raw`` 里，不静默丢弃，
-  这样扫描脚本能如实报告"文件里存在但我没处理"的东西。
-- XDAT 表按 ``XDAT_i == 参数(12+i)`` 处理（见 rtc.geometry 模块说明），
-  这是从三件镜头里 BICONICZ / TOROIDAL 的取值反推出来的，仍需 SSAG 实测确认。
+Lens.import_surface_dat 与 Lens.export_surface_dat 处理网格和扩展样条的外部文件。
+.zmx 的写出入口是 saos.backend.rtc_lens.write。XDAT 第 i 项对应面参数 12+i，
+网格数据由 GDAT 和 GARR 记录保存。字段约定和真值来源见 rtc.geometry。
 """
 
 from __future__ import annotations
@@ -13,10 +10,11 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import dataclass, field
-from math import isfinite
+from math import isfinite, pi
 from pathlib import Path
 from typing import Any, Callable
 
+from .grid_data import GridData, dat_output, dat_path
 from .solves import Solve, read_record
 from .textio import decode_text
 from .material.types import Catalog, Environment, MaterialSpec, MaterialUnsupported, Mirror, Model
@@ -32,6 +30,9 @@ def decode_zmx_bytes(data: bytes) -> str:
 
 # ---------------------------------------------------------------- 数据模型
 
+
+AFOCAL_CODES = {"RR": "radians", "MR": "milliradians", "UR": "microradians", "DG": "degrees", "AM": "arcminutes", "AS": "arcseconds"}
+RADIANS_PER_UNIT = {"radians": 1., "milliradians": .001, "microradians": 1e-6, "degrees": pi/180, "arcminutes": pi/10800, "arcseconds": pi/648000}
 
 TILT_FIELDS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z")
 
@@ -110,6 +111,9 @@ class Surface:
     coating: str = ""
     coating_layers: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     coating_pickups: bool = False
+    grid: GridData | None = None
+    component_records: list[str] = field(default_factory=list)
+    grid_records: list[str] = field(default_factory=list)
 
     @property
     def has_pose(self) -> bool:
@@ -234,8 +238,14 @@ class Lens:
     primary_wave: int = 1
     ray_aiming: int = 0          # 0 关 / 1 近轴 / 2 实际（RAIM 第 2 列）
     aiming_cache: bool = True
-    aiming_cache: bool = True
+    aiming_robust: bool = False
+    aiming_enhanced: bool = False
+    afocal_unit: str | None = None
+    apodization: str = "Uniform"
+    apodization_factor: float = 0.
+    telecentric_object: bool = False
     pupil_shift: tuple[float, ...] = ()
+    pupil_shift_calibrated: bool = False
     surfaces: list[Surface] = field(default_factory=list)
     num_configs: int = 1
     #: 保存文件时选中的结构（``MNUM`` 第 2 个数）。实测：piA 1 / piB 1 / codex 5，
@@ -263,10 +273,20 @@ class Lens:
         return clone
 
     @property
-    def pupil_apodization(self) -> tuple[float, int]:
-        """GFAC 给出的入瞳切趾因子与类型。缺省为均匀照明。"""
-        _, factor, kind, *_ = self.raw.get("GFAC", "GFAC 0 0").split()
-        return float(factor), int(kind)
+    def direct_stop_aim(self) -> bool:
+        """关闭缓存、首个光学面为居中平面光阑时，近轴发射已命中瞄准点。"""
+        if not self.ray_aiming or self.aiming_cache or self.num_configs != 1 or any(self.pupil_shift):
+            return False
+        if self.aiming_robust or self.aiming_enhanced or self.telecentric_object or self.field_type == "OP3" or self.aperture_type == "CONE":
+            return False
+        if self.field_type in ("OP2", "OP4") and self.aperture_type != "EPD":
+            return False
+        if self.aperture_type == "WFNO" and self.field_type != "ANGLE":
+            return False
+        if len(self.surfaces) < 2 or any(s.has_pose for s in self.surfaces):
+            return False
+        first = self.surfaces[1]
+        return first.is_stop and first.type == "STANDARD" and first.curvature == 0 and not first.solves
 
     @property
     def global_reference(self) -> int:
@@ -333,6 +353,45 @@ class Lens:
         """有效波长 (µm, 权重)：``FTYP`` 给出个数时只取前 N 个槽位。"""
         return self.wavelengths[: self.num_waves] if self.num_waves else self.wavelengths
 
+    def import_surface_dat(self, index, path, *, directory=None):
+        """导入网格或扩展样条，存盘时数值嵌入 .zmx。directory 可指定用户选择的数据目录。"""
+        s = self.surface(index)
+        if s.type in ("GRID_SAG", "GRID_PHA"):
+            s.grid = GridData.read_dat(path, lens_units=self.units, phase=s.type == "GRID_PHA", grid_directory=directory)
+            return
+        if s.type != "XCUSPLIN":
+            raise ValueError(f"{s.type} does not use a surface DAT file")
+        values = []
+        with dat_path(path, directory, "Data").open(encoding="ascii") as source:
+            for line in source:
+                fields = line.split()
+                if fields and not fields[0].startswith("!"):
+                    if len(values) >= 242:
+                        raise ValueError("too many Extended Cubic Spline DAT entries")
+                    values.append(float(fields[0]))
+        if not values or not all(map(isfinite, values)) or not 4 <= values[0] <= 240 or values[0] != int(values[0]):
+            raise ValueError("invalid Extended Cubic Spline point count or sag data")
+        if len(values) == 1:
+            values.append(1.)
+        if values[1] <= 0.:
+            raise ValueError("Extended Cubic Spline spacing must be positive")
+        s.params = {**{k: v for k,v in s.params.items() if k < 13}, **dict(enumerate(values, 13))}
+        s.extra = dict(enumerate(values, 1))
+
+    def export_surface_dat(self, index, path, *, unitflag=0):
+        """以 DAT 导出原生网格或扩展样条的参数。网格单位由 unitflag 指定，样条沿用镜头单位。"""
+        s = self.surface(index)
+        if s.type in ("GRID_SAG", "GRID_PHA") and s.grid is not None:
+            s.grid.write_dat(path, lens_units=self.units, unitflag=unitflag, phase=s.type == "GRID_PHA")
+            return
+        if s.type != "XCUSPLIN" or unitflag != 0:
+            raise ValueError(f"{s.type} has no exportable DAT in these units")
+        with dat_output(path) as out:
+            end = max(14+int(s.params.get(13, 4)), max(s.params, default=0))
+            for k in range(13, end+1):
+                default = 4. if k == 13 else 1. if k == 14 else 0.
+                print(f"{s.params.get(k, default):.17g}", file=out)
+
     def surface(self, index: int) -> Surface:
         for s in self.surfaces:
             if s.index == index:
@@ -383,7 +442,7 @@ class Lens:
 # LDE 之前出现的顶层关键字；第一个 SURF 之后出现的非缩进行一律视为 MFE 行。
 HEADER_KEYS = {
     "VERS", "MODE", "NAME", "AUTH", "IWDP", "PFIL", "LANG", "UNIT", "ENPD", "ENVD",
-    "GFAC", "GCAT", "RAIM", "PUSH", "SDMA", "OMMA", "FTYP", "ROPD", "HYPR", "PICB",
+    "GFAC", "GCAT", "RAIM", "EERA", "PUSH", "SDMA", "OMMA", "FTYP", "ROPD", "HYPR", "PICB",
     "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV",
     "POLS", "GLRS", "GSTD", "NSCD", "COFN", "LUID", "OBNA", "FNUM", "XFLD", "YFLD", "MNUM",
     "MOFF", "MCFG", "TOL", "BLNK", "MKV", "PROT", "JUPN", "USTN", "MCON",
@@ -465,8 +524,8 @@ def parse_text(text: str, path: str = "") -> Lens:
                 elif parts[1].upper() == "___BLANK":
                     if len(parts) < 6:
                         raise MaterialUnsupported(f"面 {cur.index}: GLAS 模型缺少 nd/Vd")
-                    if "material" in cur.solves and float(parts[4]) == 1 and float(parts[5]) == 0:
-                        cur.material = None
+                    if "material" in cur.solves:
+                        cur.material = lens.surface(cur.solves["material"].reference).material
                     else:
                         cur.material = Model(float(parts[4]), float(parts[5]), float(parts[6]) if len(parts) > 6 else 0.0)
                 else:
@@ -482,6 +541,9 @@ def parse_text(text: str, path: str = "") -> Lens:
             elif key == "PARM":
                 cur.params[int(parts[1])] = float(parts[2])
             elif key == "SCBD":
+                if len(parts) == 4 and parts[1:3] == ["3", "3"] and 0 <= int(parts[3]) < cur.index:
+                    cur.raw[key] = raw_line.strip()
+                    continue
                 if len(parts) != 9:
                     raise ValueError(f"surface {cur.index}: invalid SCBD record")
                 side, order, mode = map(int, parts[1:4])
@@ -499,10 +561,13 @@ def parse_text(text: str, path: str = "") -> Lens:
                 # 同时写进 params，面型代码只认 params，extra 留作原始记录。
                 n = int(parts[1])
                 v = float(parts[2])
+                cur.raw["XDAT"] = "\n".join(filter(None, (cur.raw.get("XDAT"), raw_line.strip())))
                 cur.extra[n] = v
                 cur.params.setdefault(12 + n, v)
                 if len(parts) > 3 and parts[3] == "1":
                     cur.variable_params.add(12 + n)
+            elif key in ("GDAT", "GARR"):
+                cur.grid_records.append(raw_line.strip())
             elif key == "VPAR":
                 cur.variable_params.add(int(parts[1]))
             elif key == "STOP":
@@ -529,6 +594,8 @@ def parse_text(text: str, path: str = "") -> Lens:
                 cur.ap_dy = nums[1] if len(nums) > 1 else 0.0
                 cur.raw[key] = raw_line.strip()
             else:
+                if cur.type == "NONSEQCO" and (key.startswith("NS") or key == "NOID"):
+                    cur.component_records.append(raw_line.strip())
                 cur.raw[key] = raw_line.strip()
             continue
 
@@ -561,13 +628,17 @@ def parse_text(text: str, path: str = "") -> Lens:
             lens.name = raw_line.strip()[len("NAME"):].strip()
         elif key == "UNIT":
             lens.units = parts[1]
+            lens.raw[key] = raw_line.strip()
         elif key == "ENPD":
             lens.aperture_type, lens.aperture_value = "EPD", float(parts[1])
         elif key == "FLOA":
             # Float By Stop Size：行内没有数值，孔径由光阑面的半口径定（手册 §2.1.1.1）
             lens.aperture_type, lens.aperture_value = "FLOA", 0.0
         elif key == "OBNA":
-            lens.aperture_type, lens.aperture_value = "OBNA", float(parts[1])
+            if len(parts) > 2 and parts[2] not in ("0", "1"):
+                raise ValueError(f"unknown OBNA aperture mode {parts[2]}")
+            lens.aperture_type = "CONE" if len(parts) > 2 and parts[2] == "1" else "OBNA"
+            lens.aperture_value = float(parts[1])
         elif key == "FNUM":
             # FNUM <值> <0 像方 F/# | 1 近轴工作 F/#>（OpticStudio 24.1 存盘实测，2026-11-06）
             lens.aperture_type, lens.aperture_value = ("WFNO" if len(parts) > 2 and int(float(parts[2])) != 0 else "FNO"), float(parts[1])
@@ -588,11 +659,17 @@ def parse_text(text: str, path: str = "") -> Lens:
         elif key == "RAIM":
             lens.ray_aiming = int(parts[2])
             lens.aiming_cache = len(parts) < 5 or parts[4] != "0"
+            lens.aiming_robust = len(parts) > 6 and parts[6] != "0"
             lens.raw[key] = raw_line.strip()
-            lens.aiming_cache = len(parts) < 5 or parts[4] != "0"
+        elif key == "EERA":
+            lens.aiming_enhanced = len(parts) > 1 and parts[1] != "0"
             lens.raw[key] = raw_line.strip()
         elif key == "PUSH":
-            lens.pupil_shift = tuple(float(v) for v in parts[1:])
+            shift = tuple(float(v) for v in parts[1:])
+            if len(shift) != 6 or not all(isfinite(v) for v in shift):
+                raise ValueError("PUSH requires six finite pupil shift and compression values")
+            lens.pupil_shift = shift
+            lens.pupil_shift_calibrated = True
         elif key == "MNUM":
             # MNUM <结构数> <当前结构>：第二个数就是保存文件时选中的结构（实测 piA 1 / codex 5，
             # 与 golden info.csv 的 current_config 一致），不是行数。
@@ -616,11 +693,55 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    for s in lens.surfaces:
+        if s.type == "GRID_PHA":
+            s.curvature = s.conic = 0.
+        if s.type in ("GRID_SAG", "GRID_PHA") and s.grid_records:
+            s.grid = GridData.from_native(s.grid_records)
+            s.grid_records = []
+    _system_settings_from_raw(lens)
     _coatings_from_raw(lens)
     _polarization_from_raw(lens)
     _fields_from_raw(lens)
     _environment_from_raw(lens)
     return lens
+
+
+def extra_data_records(surface: Surface):
+    """生成 XDAT 值并保留每项原有的求解字段。"""
+    tails = {}
+    for record in surface.raw.get("XDAT", "").splitlines():
+        parts = record.split(maxsplit=3)
+        tails[int(parts[1])] = parts[3] if len(parts) > 3 else ""
+    columns = surface.params.keys() | surface.variable_params | {12 + n for n in surface.extra}
+    for col in sorted(n for n in columns if n > 12):
+        number = col - 12
+        value = surface.params.get(col, surface.extra.get(number, 0.))
+        fields = tails.get(number, '0 0 1 0 0 ""').split(maxsplit=1)
+        if fields and fields[0] in ("0", "1"):
+            fields[0] = str(int(col in surface.variable_params))
+        elif not fields and col in surface.variable_params:
+            fields = ['1 0 1 0 0 ""']
+        yield f"XDAT {number} {value:.17g} {' '.join(fields)}".rstrip()
+
+
+def _system_settings_from_raw(lens):
+    ft = lens.raw.get("FTYP", "").split()
+    if len(ft) > 7 and int(ft[7]):
+        units = lens.raw.get("UNIT", "").split()
+        code = units[6] if len(units) > 6 else "MR"
+        if code not in AFOCAL_CODES:
+            raise ValueError(f"unknown afocal unit {code}")
+        lens.afocal_unit = AFOCAL_CODES[code]
+    lens.telecentric_object = len(ft) > 2 and int(ft[2]) == 1
+    parts = lens.raw.get("GFAC", "GFAC 0 0").split()
+    if len(parts) != 3 or parts[2] not in ("0", "1", "2"):
+        raise ValueError("invalid GFAC apodization record")
+    factor = float(parts[1])
+    if not isfinite(factor) or factor < 0:
+        raise ValueError("apodization factor must be finite and nonnegative")
+    lens.apodization = ("Uniform", "Gaussian", "CosineCubed")[int(parts[2])]
+    lens.apodization_factor = factor
 
 
 def _read_coating_layer(surface, parts, line):
