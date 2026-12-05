@@ -36,7 +36,7 @@ SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2,
 APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA"}
 APERTURE_NAMES = {v: k for k, v in APERTURE_TYPES.items()}
 # 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）；rtc 另有的 BINARY_2、FRESNELS 只在几个小样本上对过，没有真值回归，一律拒绝
-RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "PARAXIAL")
+RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "PARAXIAL", "COORDBRK")
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
@@ -68,11 +68,10 @@ SEMI_INDEPENDENT = frozenset({"REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "E
 
 # wavefront_rms 的光瞳取样（每边点数）
 WAVEFRONT_GRID = 64
-IDENTITY = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
 # rtc 实例能解析的多重结构操作数（rtc.thermal.SUPPORTED_OPS）；CHZN 只有 0
 THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN", "GLSS", "TEMP", "PRES", "MOFF"})
 # .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）；BICONICZ 的名字没有实测过
-TYPE_NAMES = {"STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
+TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
               "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike"}
 # rtc 读不出、也改不了的系统设置：存盘时原样带过去，结构指纹不比较，交付前在 OpticStudio 上复测时才核对
 UNREAD_SETTINGS = ("apodization", "polarization", "coating_file")
@@ -140,11 +139,6 @@ def _same(a: float, b: float, tol: float = GEOMETRY_TOL) -> bool:
     if math.isinf(a) or math.isinf(b):
         return a == b
     return abs(a - b) <= tol * max(1.0, abs(a), abs(b))
-
-
-def unreconciled(used) -> list[str]:
-    """用到的名字里未与 OpticStudio 对账的那些，排好序。/ The names used that are not reconciled with OpticStudio, sorted."""
-    return sorted(op for op in used if op not in RECONCILED_OPERANDS)
 
 
 class _Source:
@@ -215,6 +209,8 @@ class RtcBackend(Backend):
         except (MaterialInvalid, MaterialUnsupported) as exc:
             # 文件内容不是脚本参数：材料或环境行读不了一律算 rtc 复现不了
             raise _unsupported(f"rtc cannot read the materials or environment of {self.path}: {exc}") from exc
+        except (ValueError, NotImplementedError) as exc:
+            raise _unsupported(f"rtc cannot read the lens data of {self.path}: {exc}") from exc
         self._adopt(lens)
 
     def _adopt(self, lens) -> None:
@@ -296,8 +292,8 @@ class RtcBackend(Backend):
                            "match OpticStudio)")
             if lens.field_type != "ANGLE":
                 out.append(f"field type {lens.field_type} (rtc traces angle fields only)")
-            if lens.ray_aiming == 1:
-                out.append("paraxial ray aiming (rtc has off and real)")
+            if lens.ray_aiming == 1 and not (lens.aperture_type == "FLOA" and any(s.has_pose for s in lens.surfaces)):
+                out.append("paraxial ray aiming on an rtc copy requires a tilted/decentred float-by-stop lens")
             if lens.aperture_type in ("EPD", "FNO", "FLOA") and finite:
                 out.append("finite object distance with an entrance pupil aperture")
         if "ENVD" not in lens.raw:
@@ -364,7 +360,7 @@ class RtcBackend(Backend):
             out.append(f"system aperture {ap.get('type')}")
         if ap.get("telecentric_object"):
             out.append("telecentric object space")
-        if model.get("ray_aiming") not in ("Off", "Real"):
+        if model.get("ray_aiming") not in ("Off", "Paraxial", "Real"):
             out.append(f"ray aiming {model.get('ray_aiming')}")
         fields = model.get("fields", {})
         if fields.get("type") != "Angle":
@@ -374,8 +370,9 @@ class RtcBackend(Backend):
             out.append(f"multi-configuration operands {sorted(operands - {'THIC'})}")
         for s in model.get("surfaces", []):
             i = int(s["index"])
-            if s.get("tilt_decenter"):
-                out.append(f"surface {i} tilt/decenter")
+            td = s.get("tilt_decenter") or {}
+            if td.get("coordinate_return") or td.get("after_mode") not in (None, "ReverseSurface"):
+                out.append(f"surface {i} unsupported coordinate return or tilt/decenter mode: {td}")
             kind = (s.get("aperture") or {}).get("type", "None")
             if kind not in SURFACE_APERTURES:
                 out.append(f"surface {i} aperture {kind}")
@@ -412,7 +409,7 @@ class RtcBackend(Backend):
         want_ap = APERTURE_TYPES.get(ap.get("type"))
         if want_ap != lens.aperture_type or not _same(float(ap.get("value", 0.0)), _aperture_value(lens)):
             out.append(f"aperture {ap.get('type')} {ap.get('value')} vs file {lens.aperture_type} {_aperture_value(lens)}")
-        if {"Off": 0, "Real": 2}.get(model.get("ray_aiming")) != lens.ray_aiming:
+        if {"Off": 0, "Paraxial": 1, "Real": 2}.get(model.get("ray_aiming")) != lens.ray_aiming:
             out.append(f"ray aiming {model.get('ray_aiming')} vs file {lens.ray_aiming}")
         fields = model.get("fields", {})
         if str(fields.get("normalization", "")).lower() != lens.field_normalization:
@@ -440,10 +437,22 @@ class RtcBackend(Backend):
         for s in surfaces:
             i = int(s["index"])
             mine = lens.surface(i)
+            theirs = s.get("tilt_decenter") or {}
+            geometry = self._tilt_decenter(mine)
+            for key in set(theirs) | set(geometry):
+                if key.endswith("_order") and key not in theirs:
+                    continue
+                expected, actual = theirs.get(key, 0), geometry.get(key, 0)
+                if isinstance(expected, str) or isinstance(actual, str):
+                    agrees = expected == actual
+                else:
+                    agrees = _same(expected, actual)
+                if not agrees:
+                    out.append(f"surface {i} tilt/decenter {key}: {expected} vs {actual}")
             # 像面之后没有介质，存盘时写 INFINITY、OpticStudio 读作 0，不参与追迹
             names = ("radius", "conic") if i == len(surfaces) - 1 else ("radius", "thickness", "conic")
-            if mine.type == "PARAXIAL":
-                # 近轴面没有圆锥系数：ZOS-API 读作 inf、存盘为 0，追迹也不用它
+            if mine.type in ("PARAXIAL", "COORDBRK"):
+                # 这两种平面没有圆锥系数，ZOS-API 可能读为 inf。
                 names = tuple(n for n in names if n != "conic")
             for name in names:
                 got, want = float(self.get_param(f"{i}.{name}")), float(s[name])
@@ -509,7 +518,7 @@ class RtcBackend(Backend):
 
     def _incident_surface(self, s):
         """INDX 读的那一面：反射面报入射侧介质（reflective 实测，玻璃内的反射面报玻璃折射率），其余面报面后介质。"""
-        while s.mirror:
+        while s.mirror or s.type == "COORDBRK":
             s = self.lens.surfaces[s.index - 1]
         return s
 
@@ -658,14 +667,18 @@ class RtcBackend(Backend):
         return rtc_lens.unread_settings(self._carried)
 
     def unverified(self) -> list[str]:
-        """本镜头用到的、只按手册定义实现而未与 OpticStudio 对账的计算路径（standalone 才有）。
-        Calculation paths of this lens implemented from the manual but not reconciled with OpticStudio (standalone only)."""
+        """本镜头上与 OpticStudio 未完全对账的计算路径。
+        Calculation paths on this lens that have not been fully reconciled with OpticStudio."""
         from rtc import geometry
 
         lens = self.lens
-        if lens is None or not self.standalone:
+        if lens is None:
             return []
         out = []
+        if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
+            out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
+        if not self.standalone:
+            return out
         if math.isfinite(lens.surface(0).thickness):
             out.append("finite object distance: launch from the object and aiming per manual 2.1.1.7")
         if lens.aperture_type == "OBNA":
@@ -697,6 +710,13 @@ class RtcBackend(Backend):
                 out.append(f"traces differently from OpticStudio at handover: {self.handover['rays']}")
         return out
 
+    def unreconciled(self, used) -> list[str]:
+        """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
+        known = RECONCILED_OPERANDS
+        if self.lens and any(s.has_pose for s in self.lens.surfaces):
+            known = known - {"EXPP", "EXPD"}
+        return sorted(set(used) - known)
+
     def provenance(self, single: bool = False) -> dict[str, Any]:
         """脚本结果的来源记录：后端身份、未对账的计算路径、用到的未对账操作数；取走后清空操作数记录。single 为真时
         （结果只来自用到的这些操作数，例如 lens operand）另给 unverified_affecting：其中这个数实际依赖的路径。
@@ -704,7 +724,7 @@ class RtcBackend(Backend):
         With single (the result comes from the operands used alone, as in lens operand) also unverified_affecting: the
         paths among them this number depends on."""
         used = self.take_used()
-        out = {**self.identity(), "unverified": self.unverified(), "operands_unverified": unreconciled(used)}
+        out = {**self.identity(), "unverified": self.unverified(), "operands_unverified": self.unreconciled(used)}
         if single:
             out["unverified_affecting"] = self.affected_by(used)
         return out
@@ -719,6 +739,8 @@ class RtcBackend(Backend):
         dependencies are unknown, do not use it."""
         paths = self.unverified()
         names = {str(n).upper() for n in used}
+        if self.lens and any(s.has_pose for s in self.lens.surfaces) and names & {"EXPP", "EXPD"}:
+            paths.append("tilted/decentred exit pupil: the parabasal construction is not reconciled")
         if AUTO_SEMI in paths and names and names <= SEMI_INDEPENDENT and not self._semi_sets_aperture():
             paths = [p for p in paths if p != AUTO_SEMI]
         return paths
@@ -777,6 +799,8 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.FILE_NOT_FOUND, f"cannot read {path}: {exc}") from exc
         except (MaterialInvalid, MaterialUnsupported) as exc:
             raise _unsupported(f"rtc cannot read the materials or environment of {path}: {exc}") from exc
+        except (ValueError, NotImplementedError) as exc:
+            raise _unsupported(f"rtc cannot read the lens data of {path}: {exc}") from exc
         self._adopt(lens)
         self.path, self._dirty, self._carried = Path(path), False, rtc_lens.carried_lines(text)
 
@@ -840,7 +864,6 @@ class RtcBackend(Backend):
             raise _unsupported("rtc writes no layout pictures; call describe_model(None) and draw the section with model_report.section_layout")
         lens = self._need_lens()
         info = self.system_info()
-        vertex = self._vertex_z()
         surfaces = []
         for s in lens.surfaces:
             i = s.index
@@ -851,7 +874,8 @@ class RtcBackend(Backend):
                 "material_source": self._material_source(s), "n": self._indices(i), "aperture": self._aperture_spec(s),
                 "params": [{"par": n, "name": f"Par {n}", "value": v, "solve": "Variable" if n in s.variable_params else "Fixed"}
                            for n, v in sorted(s.params.items()) if v],
-                "tilt_decenter": {}, "coating": "", "global_vertex": [0.0, 0.0, vertex[i]] if i in vertex else None,
+                "tilt_decenter": self._tilt_decenter(s), "coating": "",
+                "global_vertex": self.global_matrix(i)[1].tolist() if i or math.isfinite(s.thickness) else None,
             })
         fields = info["fields"]
         return {
@@ -879,10 +903,26 @@ class RtcBackend(Backend):
                 "mech_semi_diameter": "Fixed" if s.mech_fixed else "Automatic",
                 "conic": "Variable" if "VCON" in s.raw else "Fixed"}
 
+    @staticmethod
+    def _tilt_decenter(s):
+        out = {}
+        after = s.before.reverse() if s.before and s.reverse_after else s.after
+        for side, spec in (("before", s.before), ("after", after)):
+            if spec:
+                for key, value in zip(("DecenterX", "DecenterY", "TiltX", "TiltY", "TiltZ"), spec.values()):
+                    if value:
+                        out[f"{side}_{key}"] = value
+                out[f"{side}_order"] = "Tilt_Decenter" if spec.order else "Decenter_Tilt"
+        if s.reverse_after:
+            out["after_mode"] = "ReverseSurface"
+        return out
+
     def _material_source(self, s) -> dict[str, Any]:
         from rtc.material import Model
 
         spec = s.material
+        if s.type == "COORDBRK":
+            return {"kind": "inherit"}
         if s.mirror:
             return {"kind": "mirror"}
         if spec is None:
@@ -1324,7 +1364,21 @@ class RtcBackend(Backend):
         from rtc.seidel import paraxial
 
         system = self._system(wave)
-        _, hy, _, py = (list(data) + [0.0] * 4)[:4]
+        hx, hy, px, py = (list(data) + [0.0] * 4)[:4]
+        if system.consider_breaks:
+            from rtc.seidel import launch, max_field
+
+            top = max_field(system)
+            scales = system._field_scale()
+            xy, slopes = [], []
+            for field, scale, pupil in zip((hx, hy), scales, (px, py)):
+                (h, u), (hbar, ubar) = launch(system, field * scale / top if top else 0.0)
+                xy.append(pupil * h + hbar)
+                slopes.append(pupil * u + ubar)
+            index = self._index(surf)
+            if index < 1:
+                raise SaosError(ErrorCode.BAD_ARGS, f"{op}: paraxial rays start at surface 1")
+            return float(system.paraxial_path(xy, slopes)[index - 1][1 if op == "PARY" else 3])
         marginal, chief = paraxial(system, self._field_fraction(system, hy))
         index = int(self._index(surf))
         k = next((k for k, it in enumerate(system.items) if it.index == index), None)
@@ -1379,9 +1433,12 @@ class RtcBackend(Backend):
         k = block.surface_index.index(index)
         x, y, z = (float(v[ray, k]) for v in (block.x, block.y, block.z))
         l, m, n = (float(v[ray, k]) for v in (block.l, block.m, block.n))
-        vertex = system.items[k].vertex_z
+        if op.startswith("RAG"):
+            rotation, origin = system.global_matrix(index)
+            if op[-1] in "XYZ":
+                return float((rotation @ [x, y, z] + origin)["XYZ".index(op[-1])])
+            return float((rotation @ [l, m, n])["ABC".index(op[-1])])
         values = {"REAX": x, "REAY": y, "REAZ": z, "REAR": math.hypot(x, y), "REAA": l, "REAB": m, "REAC": n,
-                  "RAGX": x, "RAGY": y, "RAGZ": z + vertex, "RAGA": l, "RAGB": m, "RAGC": n,
                   # 手册：RANG 是相对该面局部 z 轴的光线角（弧度）
                   "RANG": math.atan2(math.hypot(l, m), n)}
         if op != "RAID":
@@ -1395,6 +1452,8 @@ class RtcBackend(Backend):
                 raise _unsupported(f"rtc: {exc}") from exc
         else:
             raise _unsupported("RAID at surface 1 with ray aiming needs the aimed launch direction, which rtc does not expose")
+        if system.has_pose:
+            d = system.items[k].relative_pose[:3, :3].T @ d
         _, zx, zy = system.items[k].shape.sag(np.array([x]), np.array([y]))
         normal = np.array([-float(np.asarray(zx).ravel()[0]), -float(np.asarray(zy).ravel()[0]), 1.0])
         cos = abs(float(np.dot(d, normal))) / (float(np.linalg.norm(d)) * float(np.linalg.norm(normal)))
@@ -1423,10 +1482,10 @@ class RtcBackend(Backend):
     def wavefront_rms(self, wave: int, fields: list[int | tuple[float, float]]) -> list[float | None]:
         """各视场的 RMS 波前（波长，扣除平移与倾斜）：WAVEFRONT_GRID 方格光瞳上逐条光线的 OPD，只算到达像面的光线。
         OPD 与 OpticStudio OPDC 逐条一致；RMS 与它的 Zernike 分析取样不同，真值案例上差 0.2 % 以内，所以记为未对账
-        （WAVEFRONT_RMS 进 operands_unverified）。主光线被挡或到达的光线不足 3 条时为 None；反射面拒绝。
+        （WAVEFRONT_RMS 进 operands_unverified）。主光线被挡或到达的光线不足 3 条时为 None；反射系统已对账的情形为折叠平面镜。
         RMS wavefront per field (waves, piston and tilt removed) from ray OPDs on a WAVEFRONT_GRID square pupil grid. The OPDs
         match OpticStudio's OPDC ray by ray; the RMS samples differently from its Zernike analysis (within 0.2 % on the truth
-        cases), so it is listed as unreconciled. None when the chief ray is blocked or fewer than 3 rays arrive; mirrors refuse."""
+        cases), so it is listed as unreconciled. None when the chief ray is blocked or fewer than 3 rays arrive. Folded plane mirrors are supported."""
         from rtc.psf import opd_map
 
         lens = self._need_lens()
@@ -1458,12 +1517,12 @@ class RtcBackend(Backend):
             out.append(float(np.sqrt(np.mean((waves - waves.mean()) ** 2))) if waves.size >= 3 else None)
         return out
 
-    def _vertex_z(self) -> dict[int, float]:
-        return {it.index: it.vertex_z for it in self._system(self._need_lens().primary_wave).items}
-
     def global_matrix(self, index: int):
-        """rtc 的面都沿光轴排列（不支持倾斜偏心）：旋转是单位阵，平移只有顶点 z。"""
-        return np.eye(3), np.array([0.0, 0.0, self._vertex_z()[int(index)]])
+        """局部面坐标到全局参考面的旋转和平移。"""
+        try:
+            return self._system(self._need_lens().primary_wave).global_matrix(int(index))
+        except ValueError as exc:
+            raise SaosError(ErrorCode.BAD_ARGS, str(exc)) from exc
 
     def quick_focus(self) -> dict[str, Any]:
         """按 RMS 光斑半径调整像面前一面的厚度（全部视场与波长按权重，各视场以自身质心为参考），与 ZOS 后端调的是同一个厚度。
@@ -1974,15 +2033,15 @@ class RtcBackend(Backend):
         from saos import geometry
 
         lens = self._need_lens()
-        vertex = self._vertex_z()
         items = []
         for surface in lens.surfaces[1:-1]:
-            item = {"index": surface.index, "type": surface.type, "comment": surface.comment,
+            item = {"index": surface.index, "type": TYPE_NAMES.get(surface.type, surface.type), "comment": surface.comment,
                     "material": self._material_text(surface), "sd": surface.semi_diameter}
-            if surface.semi_diameter > 0:
+            if surface.type != "COORDBRK" and surface.semi_diameter > 0:
                 ap = geometry.aperture(self._aperture_spec(surface), surface.semi_diameter)
+                rotation, origin = self.global_matrix(surface.index)
                 item.update(clear=geometry.extent(ap), edge=max(surface.semi_diameter, surface.mech_semi_diameter), ap=ap,
-                            rot=IDENTITY, off=[0.0, 0.0, vertex[surface.index]])
+                            rot=rotation.ravel().tolist(), off=origin.tolist())
             items.append(item)
         radii = geometry.part_radii(items)
         for item in items:
@@ -2028,7 +2087,7 @@ class RtcBackend(Backend):
         system = self._system(primary)
         sx, sy = system._field_scale()
         norm = [((x / sx) if sx else 0.0, (y / sy) if sy else 0.0) for x, y, _ in lens.fields]
-        vertex = self._vertex_z()
+        poses = {s.index: system.global_matrix(s.index) for s in lens.surfaces[1:]}
         timings: dict[str, float] = {}
         errors: dict[str, str] = {}
         started = time.monotonic()
@@ -2037,9 +2096,9 @@ class RtcBackend(Backend):
             i, sd = surface.index, surface.semi_diameter
             item = {"index": i, "type": surface.type, "comment": surface.comment, "material": self._material_text(surface),
                     "semi_diameter": sd, "is_stop": surface.is_stop}
-            if sd > 0:
-                off = [0.0, 0.0, vertex[i]]
-                item["vertex"] = off
+            if surface.type != "COORDBRK" and sd > 0:
+                rotation, off = poses[i]
+                item["vertex"] = off.tolist()
                 ap = geometry.aperture(self._aperture_spec(surface), sd)
                 if ap["explicit"]:
                     item["aperture"] = {k: ap[k] for k in ("shape", "hx", "hy", "dx", "dy")}
@@ -2052,10 +2111,10 @@ class RtcBackend(Backend):
                     sags = [self.sag(i, x, y) for x, y in points]
                     if any(v is None for v in sags):
                         errors.setdefault("sag", f"no sag on surface {i}; drawn flat")
-                    item[key] = [[x, y, (v or 0.0) + off[2]] for (x, y), v in zip(points, sags)]
+                    item[key] = [(rotation @ [x, y, v or 0.0] + off).tolist() for (x, y), v in zip(points, sags)]
                 masks = geometry.obscuration_paths(self._aperture_spec(surface), sd)
                 if any(masks.values()):
-                    item["obscuration"] = {key: [[[x, y, (self.sag(i, x, y) or 0.0) + off[2]] for x, y in line]
+                    item["obscuration"] = {key: [[(rotation @ [x, y, self.sag(i, x, y) or 0.0] + off).tolist() for x, y in line]
                                                    for line in paths] for key, paths in masks.items()}
             surfaces.append(item)
         timings["geometry"] = round(time.monotonic() - started, 3)
@@ -2079,9 +2138,10 @@ class RtcBackend(Backend):
                     error, vig = int(block.error[r]), int(block.vig[r])
                     if error and abs(error) <= index:
                         break
-                    points.append([float(block.x[r, k]), float(block.y[r, k]), float(block.z[r, k]) + vertex[index]])
+                    rotation, off = poses[index]
+                    points.append((rotation @ [block.x[r, k], block.y[r, k], block.z[r, k]] + off).tolist())
                     if first is None:
-                        first = [float(block.l[r, k]), float(block.m[r, k]), float(block.n[r, k])]
+                        first = (rotation @ [block.l[r, k], block.m[r, k], block.n[r, k]]).tolist()
                     if vig and vig <= index:
                         break
                 if points:
@@ -2093,7 +2153,7 @@ class RtcBackend(Backend):
             "system": {**{k: info[k] for k in ("title", "lens_units", "aperture", "fields", "wavelengths", "stop_surface")},
                        "primary_wave": primary, "normalization": lens.field_normalization.capitalize(), "normalized_fields": norm,
                        "stop_semi_diameter": stop["semi_diameter"] if stop else None, "image_surface": image,
-                       "non_axial": any(s.type in ("BICONICX", "BICONIC", "BICONICZ", "TOROIDAL") for s in lens.surfaces),
+                       "non_axial": system.has_pose or any(s.type in ("BICONICX", "BICONIC", "BICONICZ", "TOROIDAL") for s in lens.surfaces),
                        "backend": "rtc"},
             "surfaces": surfaces,
             "layout": {"wave": primary, "rays": paths, **({} if rays else {"rays_paused": True})},

@@ -198,16 +198,15 @@ def test_a_pin_holds_within_its_stage_and_is_released_when_the_stage_changes(sao
 
 
 def test_a_prescription_rtc_cannot_build_is_built_on_opticstudio(saos_home):
-    # 建模归 rtc 后，带倾斜等项的处方不能卡在 rtc 上
     daemon, _, started = _daemon()
-    job = jobs.create_job("tilted")
+    job = jobs.create_job("coated")
     raw = json.loads((CASES / "sequential.json").read_text(encoding="utf-8"))
-    raw["surfaces"][0]["decenter_tilt"] = {"before": {"tilt_x": 5.0}}
+    raw["surfaces"][0]["coating"] = "AR"
     reply = call(daemon, "lens.build", job=job.id, prescription=prescription.normalize(raw), file="t.zmx")
     # 离线的 OpticStudio 替身也是 rtc，建不了；要看的是路由
     switch = (reply.get("result") or reply["error"]["details"])["backend_switch"]
     assert started == [1] and daemon.active == "zos"
-    assert switch["to"] == "zos" and "decenter_tilt" in switch["reason"]
+    assert switch["to"] == "zos" and "coating" in switch["reason"]
 
 
 def test_thermal_conditions_run_through_the_daemon_and_hand_over(saos_home):
