@@ -228,3 +228,42 @@ def test_huygens_psf_mtf_and_strehl(name, tmp_path):
     for op, n, w, args, expected in truth(name+"-energy-sampling")["operands"]:
         if op == "STRH":
             assert backend.operand(op, n, w, args) == pytest.approx(expected, abs=2e-9, rel=1e-6)
+
+
+@pytest.mark.parametrize("name", ["folded", "sequential_reverse"])
+def test_posed_analysis_replay(name, tmp_path):
+    from saos.protocol import ErrorCode, SaosError
+
+    data = truth(name+"-posed")
+    path = tmp_path / "posed.zmx"
+    path.write_text(data["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    for analysis, options, recorded in data["analyses"]:
+        if analysis.startswith("Huygens") or (analysis == "FftPsf" and
+                                               (not options["Wavelength"] or not recorded["grids"][0]["nx"])):
+            with pytest.raises(SaosError, match="tilted or decentred") as exc:
+                backend.analysis(analysis, options, path.with_suffix(".txt"))
+            assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
+            continue
+        result = backend.analysis(analysis, options, path.with_suffix(".txt"))
+        if analysis in KINDS:
+            coefficients = [float(v) for v in re.findall(r"(?m)^Z\s+\d+\s+(\S+)", recorded["text"])]
+            np.testing.assert_allclose(result["coefficients"], coefficients, rtol=1e-6, atol=1e-8)
+            stats = result["rays"]
+            for line in recorded["text"].splitlines():
+                if line.startswith("From integration of the fitted"):
+                    stats = result.get("fitted", {})
+                label, _, value = line.partition(":")
+                if label.strip() in stats:
+                    assert stats[label.strip()] == pytest.approx(float(value.split()[0]), abs=1e-7, rel=1e-6)
+        elif analysis == "FftMtf":
+            curve, expected = result["series"][0], recorded["series"][0]
+            np.testing.assert_allclose(curve["x"], expected["x"], atol=1e-12, rtol=1e-12)
+            for axis, values in expected["y"].items():
+                np.testing.assert_allclose(curve["y"][axis], values, rtol=1e-6, atol=1e-10)
+        else:
+            grid, expected = result["grids"][0], recorded["grids"][0]
+            assert grid["dx"] == pytest.approx(expected["dx"], rel=1e-9)
+            assert grid["dy"] == pytest.approx(expected["dy"], rel=1e-9)
+            np.testing.assert_allclose(np.asarray(grid["values"], float), np.asarray(expected["values"], float),
+                                       rtol=1e-6, atol=1e-9 if analysis == "WavefrontMap" else 0)

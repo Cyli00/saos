@@ -369,7 +369,7 @@ def huygens(ctx, wave: int | None = None, pupil: int = 64, image: int = 128) -> 
     returns kit.Psf (values[y][x] unnormalised, dx and dy in um) or None; field is a field number or (x, y) in field
     units, added for the session only and removed when it ends. Calling psf() again after changing the field, pixel
     pitch or the lens (ctx.set, ctx.kept) recomputes. Keep focus scans and field sweeps in one session: each session
-    opens an analysis window on OpticStudio, and a few hundred crashed it. rtc supports a planar reference at a flat image surface; requests requiring a spherical reference are unsupported."""
+    opens an analysis window on OpticStudio, and a few hundred crashed it. rtc supports a planar reference at a flat image surface in a coaxial system."""
     session = ctx.backend.huygens(primary_wave(ctx) if wave is None else int(wave), int(pupil), int(image))
     try:
         yield _PsfSession(session)

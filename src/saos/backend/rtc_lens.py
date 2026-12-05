@@ -1,10 +1,10 @@
 """rtc 实例（SAOS_BACKEND=rtc）的镜头：处方 → rtc 镜头，rtc 镜头 → .zmx，以及 OpticStudio 会替用户重算的量
-（边缘光线高度求解、自动半口径）。
+（LDE 求解、自动半口径）。
 Lenses of the rtc instance: prescription → rtc lens, rtc lens → .zmx, and what OpticStudio recomputes for the user
-(marginal-ray-height solves, automatic semi-diameters).
+(LDE solves, automatic semi-diameters).
 
 .zmx 只写 OpticStudio 24.1 存盘样本里的格式（含 tests/fixtures/cases/truth.json 的 zmx 字段）。
-拾取、F 数求解、膜层、倾斜偏心等未建模的处方项报 BACKEND_UNSUPPORTED。
+膜层等未建模的处方项报 BACKEND_UNSUPPORTED。
 蜘蛛、椭圆和矩形遮挡仅供 experimental=True 的底层候选入口，后端准入另行检查。
 """
 
@@ -15,11 +15,12 @@ from typing import Any
 
 import numpy as np
 
+from rtc import solves
 from saos.protocol import ErrorCode, SaosError
 
 # 处方面型（小写去分隔符）→ .zmx 的 TYPE
 TYPES = {"standard": "STANDARD", "paraxial": "PARAXIAL", "evenaspheric": "EVENASPH", "evenasphere": "EVENASPH",
-         "biconic": "BICONICX", "toroidal": "TOROIDAL"}
+         "biconic": "BICONICX", "toroidal": "TOROIDAL", "coordinatebreak": "COORDBRK"}
 APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA"}
 FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1)}
 AIMING = {"off": 0, "paraxial": 1, "real": 2}
@@ -78,7 +79,10 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     field = FIELD_TYPES.get(p["fields"]["type"])
     if field is None:
         problems.append(f"fields.type {p['fields']['type']} (rtc has angle and object_height)")
-    for key in ("afocal", "apodization", "polarization", "coating_file", "ray_aiming_options"):
+    options = p.get("ray_aiming_options") or {}
+    if set(options) - {"cache"}:
+        problems.append("ray_aiming_options (only the cache setting is supported)")
+    for key in ("afocal", "apodization", "polarization", "coating_file"):
         # 写了就算：afocal: true 归一化成 {}，按真值判断会漏过去
         if p.get(key) is not None:
             problems.append(f"{key} (not reproduced or written by rtc)")
@@ -114,6 +118,7 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     lens.num_waves = len(lens.wavelengths)
     lens.primary_wave = int(w["primary"])
     lens.ray_aiming = AIMING[p["ray_aiming"]]
+    lens.aiming_cache = options.get("cache", True)
 
     obj = zmx.Surface(index=0, thickness=float(p["object"]["thickness"]), comment=p["object"]["comment"])
     lens.surfaces.append(obj)
@@ -126,6 +131,7 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
             lens.surfaces.append(_surface(k, s))
         except SaosError as exc:
             problems.append(exc.message)
+    lens.raw["GLRS"] = f"GLRS {len(p['surfaces'])} 0"
     if lens.aperture_type == "FLOA":
         # Float By Stop Size 仅定义系统入瞳；显式 FLAP 才挡光，半口径自身不裁剪。
         stop = next((s for s in lens.surfaces if s.is_stop), None)
@@ -157,10 +163,17 @@ def _surface(k: int, s: dict[str, Any]):
     kind = TYPES.get(_type_key(s["type"]))
     if kind is None:
         raise unsupported(f"{where} type {s['type']} (rtc builds {sorted(set(TYPES.values()))})")
-    for key in ("decenter_tilt", "coating", "objects"):
+    for key in ("coating", "objects"):
         if s.get(key):
             raise unsupported(f"{where} {key}")
     out = zmx.Surface(index=k, type=kind, comment=s.get("comment", ""))
+    transform = s.get("decenter_tilt") or {}
+    for side, spec in transform.items():
+        if spec == "reverse":
+            out.reverse_after = True
+        elif spec:
+            setattr(out, side, zmx.TiltDecenter(*(spec[key] for key in zmx.TILT_FIELDS),
+                                                order=int(spec["order"] == "tilt_decenter")))
     radius = s.get("radius", math.inf)
     out.curvature = 0.0 if math.isinf(radius) or radius == 0 else 1.0 / float(radius)
     out.conic = float(s.get("conic", 0.0))
@@ -203,50 +216,21 @@ def _surface(k: int, s: dict[str, Any]):
             out.raw["VDSZ"] = "VDSZ 0 0"
         elif solve["type"] == "variable" and column.startswith("par"):
             out.variable_params.add(int(column[3:]))
-        elif solve["type"] == "marginal_ray_height" and float(solve.get("zone", 0.0)) == 0.0:
-            out.raw["MAZH"] = f"MAZH {float(solve['height']):.17g} 0"
         else:
-            raise unsupported(f"{where} {column} solve {solve['type']} (rtc recomputes paraxial marginal ray height solves only)")
+            try:
+                out.solves[column] = solves.from_spec(column, solve)
+            except (NotImplementedError, ValueError) as exc:
+                raise unsupported(f"{where} {column}: {exc}") from exc
     return out
 
 
 # ---- OpticStudio 会重算的量
 
-def marginal_height_solves(lens) -> list[tuple[int, float]]:
-    """镜头里的边缘光线高度求解：[(面号, 目标高度)]，只认瞳带 0（近轴边缘光线）。"""
-    out = []
-    for s in lens.surfaces:
-        raw = s.raw.get("MAZH")
-        if raw:
-            parts = raw.split()
-            if len(parts) > 2 and float(parts[2]) != 0.0:
-                raise unsupported(f"surface {s.index} marginal ray height solve at pupil zone {parts[2]} (rtc solves zone 0 only)")
-            out.append((s.index, float(parts[1])))
-    return out
-
-
-def paraxial_marginal(system) -> list[tuple[float, float, float]]:
-    """主波长的近轴边缘光线逐面 (y, u_前, u_后)；物在无穷远时从入瞳边缘平行入射，有限物距时从物面中心射向入瞳边缘。
-    The primary-wavelength paraxial marginal ray per surface: parallel at the pupil edge, or from the object centre."""
-    r = float(system.pupil_radius())
-    if not system.finite_object:
-        return system._paraxial(r, 0.0)
-    z_ep, _ = system.entrance_pupil()
-    u = r / (z_ep + system.object_thickness)
-    return system._paraxial(u * system.object_thickness, u)
-
-
-def solve_thickness(rows, k: int, height: float) -> float | None:
-    """第 k 项（items 下标）之后的厚度，使近轴边缘光线在下一面的高度为 height；光线与轴平行时无解。"""
-    y, _, u = rows[k]
-    return None if u == 0.0 else (height - y) / u
-
-
 def auto_semi_diameters(system, lens, config: int, waves: int, trace, *, experimental: bool = False) -> dict[int, float]:
     """自动半口径：各视场、各波长沿光瞳边缘的光线在每面的最大径向高度（OpticStudio 自动半口径的口径定义，未与它对账）。
     trace(wave, hx, hy, px, py) → rtc RayBlock。
     Automatic semi-diameters: the largest radial height of the pupil-rim rays of every field and wavelength."""
-    if experimental:
+    if experimental or system.has_pose:
         return _adaptive_semi_diameters(system, lens, waves, trace)
     sx, sy = system._field_scale()
     angles = np.linspace(0.0, 2.0 * np.pi, RIM_RAYS, endpoint=False)
@@ -286,7 +270,8 @@ def _widen_to_rim(local, trace, wave: int, hx: float, hy: float, px, py) -> None
 
 
 def _adaptive_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
-    """R5 候选路径（SDMA 余量），不进入优化每步的默认重算。
+    """按 SDMA 的采样与余量求半口径；非同轴镜头默认使用。
+    倾斜或偏心时从视场子午方向开始，嵌套采样至 128 个方向，比较各视场和波长累计的最大局部径向高度。
 
     旋转对称系统只沿 ±视场方向取边缘光线（轴上视场取 ±y）：truth.json 的 34 个旋转对称变体逐面相差不超过 3.4e-10 mm，
     带渐晕因子时也成立。非旋转对称面型没有对上（reflective_biconic、reflective_toroidal 的面 5），
@@ -301,13 +286,22 @@ def _adaptive_semi_diameters(system, lens, waves: int, trace) -> dict[int, float
     if not all(math.isfinite(x) for x in (percent, fast, margin)) or fast not in (0.0, 1.0):
         raise ValueError("SDMA 余量必须有限，快速模式开关须为 0 或 1")
     sx, sy = system._field_scale()
-    rotational = not any(s.type.upper() in NON_ROTATIONAL_TYPES for s in lens.surfaces)
+    rotational = not system.has_pose and not any(s.type.upper() in NON_ROTATIONAL_TYPES for s in lens.surfaces)
     best = np.zeros(len(system.items))
     for x, y, _ in lens.fields:
         hx, hy = x / sx if sx else 0.0, y / sy if sy else 0.0
         for wave in range(1, waves + 1):
             local = np.zeros_like(best)
-            if rotational:
+            if system.has_pose:
+                local = best
+                base = math.atan2(y, x) if x or y else np.pi / 2
+                for count in (1, 2, 4, 8, 16, 32, 64, 128):
+                    previous = local.copy()
+                    angles = np.array([base]) if count == 1 else base + np.arange(1, count, 2) * (2 * np.pi / count)
+                    _widen_to_rim(local, trace, wave, hx, hy, np.cos(angles), np.sin(angles))
+                    if fast and count >= 2 and np.all(local <= previous * 1.0001):
+                        break
+            elif rotational:
                 length = math.hypot(hx, hy)
                 ux, uy = (hx / length, hy / length) if length else (0.0, 1.0)
                 _widen_to_rim(local, trace, wave, hx, hy, np.array([ux, -ux]), np.array([uy, -uy]))
@@ -321,7 +315,9 @@ def _adaptive_semi_diameters(system, lens, waves: int, trace) -> dict[int, float
             best = np.maximum(best, local)
     out = {}
     for it, radius in zip(system.items, best):
-        if it.surface.semi_fixed:
+        if it.type == "COORDBRK":
+            out[it.index] = 0.0
+        elif it.surface.semi_fixed:
             out[it.index] = it.semi
         elif not it.is_stop and not it.is_image:
             out[it.index] = float(radius) * (1.0 + 0.01 * abs(percent)) + abs(margin)
@@ -335,11 +331,11 @@ def _adaptive_semi_diameters(system, lens, waves: int, trace) -> dict[int, float
 # dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）rtc 不建模，从读入的文件原样带过去
 GENERATED_HEADER = frozenset({"VERS", "MODE", "NAME", "UNIT", "ENPD", "OBNA", "FLOA", "FNUM", "ENVD", "GCAT", "RAIM", "FTYP",
                               "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV", "XFLD",
-                              "YFLD"})
+                              "YFLD", "GLRS", "PICB"})
 # 面块里 rtc 不建模、但 OpticStudio 存盘总会写的显示类行：原样带过去
 SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID")
 # 面块里 rtc 建模并自己写出的行
-SURFACE_MODELLED = frozenset({"VDSZ", "VCON", "MAZH", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
+SURFACE_MODELLED = frozenset({"VDSZ", "VCON", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
 
 
 def carried_lines(text: str) -> dict[str, list[str]]:
@@ -395,8 +391,8 @@ def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
 
 
 def unknown_surface_lines(lens) -> list[str]:
-    """面块里 rtc 没见过、也不建模的行（拾取等求解、膜层…）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
-    Surface lines rtc has neither seen nor models (pickups and other solves, coatings, …); the caller refuses them."""
+    """面块里 rtc 没见过、也不建模的行（例如未建模的求解或膜层）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
+    Surface lines rtc has neither seen nor models (unsupported solves, coatings, …); the caller refuses them."""
     known = SURFACE_MODELLED | set(SURFACE_PASSTHROUGH)
     return [f"surface {s.index}: {s.raw[key]}" for s in lens.surfaces for key in s.raw if key not in known]
 
@@ -413,6 +409,7 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     An rtc lens → .zmx text in the line format OpticStudio 24.1 saves: what the rtc lens model holds plus the lines in
     carried (from carried_lines); OpticStudio takes defaults for the rest."""
     from rtc.material.types import Catalog, Mirror, Model
+    from rtc.zmx import TiltDecenter
 
     lines = ["VERS 231205 0 20120530 20120530", "MODE SEQ", f"NAME {title if title is not None else lens.name}", "UNIT MM X W X CM MR CPMM"]
     if lens.aperture_type == "OBNA":
@@ -425,8 +422,14 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         lines.append(f"ENPD {_num(lens.aperture_value)}")
     env = lens.environment
     lines.append(f"ENVD {env.temperature:.12g} {env.pressure:.12g} {1 if env.adjust else 0}")
+    lines.append(lens.raw.get("GLRS", "GLRS 1 0"))
+    lines.append(lens.raw.get("PICB", "PICB 1"))
     lines.append("GCAT " + " ".join(lens.catalogs) + " ")
-    lines.append(f"RAIM 0 {int(lens.ray_aiming)} 1 1 0 0 0 0 0 1")
+    aiming = lens.raw.get("RAIM", "RAIM 0 0 1 1 0 0 0 0 0 1").split()
+    if len(aiming) < 5:
+        aiming = ["RAIM", "0", "0", "1", "1", "0", "0", "0", "0", "0", "1"]
+    aiming[2], aiming[4] = str(lens.ray_aiming), str(int(lens.aiming_cache))
+    lines.append(" ".join(aiming))
     nf, nw = len(lens.fields), len(lens.active_wavelengths)
     ftype = 1 if lens.field_type == "OP1" else 0
     norm = 1 if lens.field_normalization == "rectangular" else 0
@@ -448,21 +451,34 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         lines.append(f"  TYPE {s.type}")
         if s.comment:
             lines.append(f"  COMM {s.comment}")
-        lines.append(f"  CURV {_num(s.curvature)} {1 if s.solve_radius == 1 else 0} 0 0 0 \"\"")
+        radius = s.solves.get("radius")
+        suffix = solves.record("radius", radius) if radius else f'{int(s.solve_radius == 1)} 0 0 0 ""'
+        lines.append(f"  CURV {_num(s.curvature)} {suffix}")
         for n in sorted(s.params):
             if n > 12 and n - 12 in s.extra:
                 continue
             lines.append(f"  PARM {n} {_num(s.params[n])}")
             if n in s.variable_params:
                 lines.append(f"  VPAR {n}")
-        lines.append(f"  DISZ {_num(s.thickness)}")
+        lines.append(f"  DISZ {_num(lens.thickness(s.index, lens.current_config))}")
+        after = (s.before or TiltDecenter()).reverse() if s.reverse_after else s.after
+        for side, transform in ((1, s.before), (2, after)):
+            if transform is not None:
+                mode = 2 if side == 2 and s.reverse_after else 0
+                values = " ".join(_num(v) for v in transform.values())
+                lines.append(f"  SCBD {side} {transform.order} {mode} {values}")
         if "VDSZ" in s.raw:
             # 厚度变量：OpticStudio 存盘写成单独的 VDSZ 行（rtc fixtures/rounds 里所见）
             lines.append("  VDSZ 0 0")
-        if "MAZH" in s.raw:
-            lines.append(f"  {s.raw['MAZH']}")
+        for col, solve in sorted(s.solves.items(), key=lambda item: solves.column_order(item[0])):
+            if col not in ("radius", "semi_diameter", "material"):
+                lines.append(f"  {solves.record(col, solve)}")
         spec = s.material
-        if isinstance(spec, Model):
+        if "material" in s.solves:
+            name = "MIRROR" if isinstance(spec, Mirror) else "___BLANK" if isinstance(spec, Model) else s.glass or "___BLANK"
+            model = f"{spec.nd:.17g} {spec.vd:.17g} {spec.dpgf:.17g}" if isinstance(spec, Model) else "1 0 0"
+            lines.append(f"  GLAS {name} 2 {s.solves['material'].reference} {model} 0 0 0 0 0")
+        elif isinstance(spec, Model):
             lines.append(f"  GLAS ___BLANK 1 0 {_num(spec.nd)} {_num(spec.vd)} {_num(spec.dpgf)} 0 0 0 0 0 ")
         elif isinstance(spec, Mirror):
             lines.append("  GLAS MIRROR 0 0 1.5 40 0 0 0 0 0 0 ")
@@ -472,7 +488,9 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
             lines.append(f"  CONI {_num(s.conic)}")
         if "VCON" in s.raw:
             lines.append("  VCON")
-        lines.append(f"  DIAM {_num(s.semi_diameter)} {1 if s.semi_fixed else 0} 0 0 1 \"\"")
+        semi = s.solves.get("semi_diameter")
+        suffix = solves.record("semi_diameter", semi) if semi else f'{int(s.semi_fixed)} 0 0 1 ""'
+        lines.append(f"  DIAM {_num(s.semi_diameter)} {suffix}")
         lines.append(f"  MEMA {_num(s.mech_semi_diameter)} {1 if s.mech_fixed else 0} 0 0 1 \"\"")
         if s.aperture_code:
             line = APERTURE_LINES_BY_CODE.get(s.aperture_code)
@@ -489,10 +507,9 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     lines.extend((carried or {}).get("tail", []))
     if lens.mce:
         lines.append(f"MNUM {lens.num_configs} {lens.current_config}")
-        if not lens.plain_configurations:
-            from rtc import thermal
+        from rtc import thermal
 
-            thermal.refresh(lens)
+        thermal.refresh(lens)
         for row in lens.mce:
             if row.raw and not row.edited:
                 # 没改过的行原样写回
@@ -518,4 +535,14 @@ def _config_line(row) -> str:
 
 def write(lens, path, title: str | None = None, carried: dict[str, list[str]] | None = None) -> None:
     """按 OpticStudio 的存盘编码（UTF-16LE + BOM）写出。"""
-    path.write_bytes(BOM + dump(lens, title, carried).encode("utf-16-le"))
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+
+    data = BOM + dump(lens, title, carried).encode("utf-16-le")
+    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        saved = Path(file.name)
+    try:
+        saved.write_bytes(data)
+        saved.replace(path)
+    finally:
+        saved.unlink(missing_ok=True)

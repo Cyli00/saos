@@ -36,6 +36,24 @@ def effl(system: OpticalSystem) -> float:
     EFL = f′/n′（f′ 是像方焦距）。用实光线而不是 y-nu 近轴追迹，偶次非球面的 r² 项、双锥面的 y 截面都自动计入。"""
     from .trace import _trace_block
 
+    if system.has_pose:
+        if system.consider_breaks:
+            aperture = system.lens.aperture_type
+            if aperture == "EPD":
+                h = system.lens.aperture_value * PARABASAL
+            elif aperture in ("FLOA", "FNO"):
+                h = 0.1
+            else:
+                raise NotImplementedError("Consider Coordinate Breaks: EFFL launch height for object NA")
+            for attempt in range(10):
+                _, _, ux, slope = system.paraxial_path((0, h), (0, 0), len(system.items) - 2)[-1]
+                if abs(slope) <= 0.2 * np.sqrt(1.0 + ux * ux + slope * slope) or attempt == 9:
+                    break
+                h *= 0.1
+        else:
+            h = 1.0
+            slope = system._paraxial(h, 0.0)[-2][2]
+        return -h * system.items[-2].sign / (slope * abs(_image_index(system))) if slope else float("inf")
     epd = entrance_pupil_diameter(system)
     h = PARABASAL * (epd if np.isfinite(epd) and epd > 0 else 1.0)
     start = (np.array([0.0]), np.array([h]), np.array([0.0]), np.array([[0.0, 0.0, 1.0]]))

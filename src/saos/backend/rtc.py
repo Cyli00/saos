@@ -25,18 +25,18 @@ from typing import Any
 import numpy as np
 
 from rtc import registry as rtc_registry
+from rtc import solves as lde_solves
 
 from saos.backend.base import DEFAULT_SUBSTITUTE_CATALOG, MATERIAL_MODES, Backend, check_field, check_size, parse_numeric
 from saos.protocol import ErrorCode, SaosError
 
-# 求解类型里 rtc 当作普通数值的两种；其余求解（拾取、边缘光线高度、F 数…）改别的参数后 OpticStudio 会重算，rtc 不会
 PLAIN_SOLVES = ("Fixed", "Variable")
 SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "RectangularAperture": 4, "FloatingAperture": 10}
 # 系统孔径类型：OpticStudio 的名字 ↔ .zmx 的写法。float_by_stop 的孔径值由光阑半口径定，文件里没有数值。
 APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA"}
 APERTURE_NAMES = {v: k for k, v in APERTURE_TYPES.items()}
 # 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）；rtc 另有的 BINARY_2、FRESNELS 只在几个小样本上对过，没有真值回归，一律拒绝
-RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "PARAXIAL")
+RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "PARAXIAL", "COORDBRK")
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
@@ -68,11 +68,10 @@ SEMI_INDEPENDENT = frozenset({"REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "E
 
 # wavefront_rms 的光瞳取样（每边点数）
 WAVEFRONT_GRID = 64
-IDENTITY = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
 # rtc 实例能解析的多重结构操作数（rtc.thermal.SUPPORTED_OPS）；CHZN 只有 0
 THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN", "GLSS", "TEMP", "PRES", "MOFF"})
 # .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）；BICONICZ 的名字没有实测过
-TYPE_NAMES = {"STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
+TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
               "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike"}
 # rtc 读不出、也改不了的系统设置：存盘时原样带过去，结构指纹不比较，交付前在 OpticStudio 上复测时才核对
 UNREAD_SETTINGS = ("apodization", "polarization", "coating_file")
@@ -141,11 +140,6 @@ def _same(a: float, b: float, tol: float = GEOMETRY_TOL) -> bool:
     return abs(a - b) <= tol * max(1.0, abs(a), abs(b))
 
 
-def unreconciled(used) -> list[str]:
-    """用到的名字里未与 OpticStudio 对账的那些，排好序。/ The names used that are not reconciled with OpticStudio, sorted."""
-    return sorted(op for op in used if op not in RECONCILED_OPERANDS)
-
-
 class _Source:
     """rtc.registry 求值用的镜头与系统来源：当前结构、材料已准入。"""
 
@@ -157,6 +151,24 @@ class _Source:
 
     def system(self, wave: int):
         return self.backend._system(wave)
+
+    def thickness_span(self, first: int, last: int) -> float:
+        b = self.backend
+        if not 1 <= first <= last < len(b.lens.surfaces):
+            raise ValueError(f"ZTHI: invalid surface range {first}..{last}")
+        if b.configuration_count() == 1:
+            return 0.0
+        if not any(surface.solves for surface in b.lens.surfaces):
+            lengths = [sum(b.lens.thickness(i, c) for i in range(first, last + 1)) for c in range(1, b.configuration_count() + 1)]
+        else:
+            probe = copy.copy(b)
+            probe.lens = copy.deepcopy(b.lens)
+            probe.held, probe.unverified_paths, probe._systems, probe._view = dict(b.held), set(b.unverified_paths), {}, None
+            lengths = []
+            for c in range(1, b.configuration_count() + 1):
+                probe.select_configuration(c)
+                lengths.append(sum(probe.lens.thickness(i, c) for i in range(first, last + 1)))
+        return max(lengths) - min(lengths)
 
 
 class RtcBackend(Backend):
@@ -214,6 +226,8 @@ class RtcBackend(Backend):
         except (MaterialInvalid, MaterialUnsupported) as exc:
             # 文件内容不是脚本参数：材料或环境行读不了一律算 rtc 复现不了
             raise _unsupported(f"rtc cannot read the materials or environment of {self.path}: {exc}") from exc
+        except (ValueError, NotImplementedError) as exc:
+            raise _unsupported(f"rtc cannot read the lens data of {self.path}: {exc}") from exc
         self._adopt(lens)
 
     def _adopt(self, lens) -> None:
@@ -235,8 +249,10 @@ class RtcBackend(Backend):
         self._systems.clear()
         try:
             self._check_lens()
+            for s in lens.surfaces:
+                self.held.update({f"{s.index}.{col}": solve.kind for col, solve in s.solves.items()})
             if self.standalone:
-                self._recompute()
+                self._recompute(from_file=bool(lens.path))
         except BaseException:
             self.lens, self.config, self.held, self.unverified_paths, self.confirmed, self.handover = previous
             self._systems.clear()
@@ -295,8 +311,8 @@ class RtcBackend(Backend):
                            "match OpticStudio)")
             if lens.field_type != "ANGLE":
                 out.append(f"field type {lens.field_type} (rtc traces angle fields only)")
-            if lens.ray_aiming == 1:
-                out.append("paraxial ray aiming (rtc has off and real)")
+            if lens.ray_aiming == 1 and not (lens.aperture_type == "FLOA" and any(s.has_pose for s in lens.surfaces)):
+                out.append("paraxial ray aiming on an rtc copy requires a tilted/decentred float-by-stop lens")
             if lens.aperture_type in ("EPD", "FNO", "FLOA") and finite:
                 out.append("finite object distance with an entrance pupil aperture")
         if "ENVD" not in lens.raw:
@@ -305,20 +321,20 @@ class RtcBackend(Backend):
             out.append("no active wavelengths")
         if lens.surface(0).material is not None:
             out.append("rtc assumes air in object space")
-        allowed = THERMAL_OPS if self.standalone else {"THIC", "MOFF"}
+        allowed = THERMAL_OPS
         others = sorted({row.op for row in lens.mce if row.op not in allowed})
         if others:
             out.append(f"multi-configuration operands {others} (rtc applies {sorted(allowed - {'MOFF'})})")
         if not lens.plain_configurations:
-            if not self.standalone:
-                out.append("thermal pickups (rtc copies apply fixed THIC rows only; open the lens on the rtc instance)")
+            if not self.standalone and any(r.solve_code == lens.thermal_code for r in lens.mce):
+                out.append("thermal pickups require the standalone rtc instance")
             for s in lens.surfaces[1:]:
                 if s.type.upper() not in ("STANDARD", "EVENASPH") and any(r.surface == s.index for r in lens.mce):
                     out.append(f"surface {s.index} type {s.type} in multi-configuration rows (only Standard and Even Asphere are reconciled)")
-            for row in lens.mce:
-                if row.solve_code not in (0, 1, 2, lens.thermal_code):
-                    out.append(f"multi-configuration row {row.op} {row.surface} solve code {row.solve_code} (rtc knows fixed, variable, pickup and thermal)")
-                    break
+        for row in lens.mce:
+            if row.solve_code not in (0, 1, 2, lens.thermal_code):
+                out.append(f"multi-configuration row {row.op} {row.surface} solve code {row.solve_code} (rtc knows fixed, variable, pickup and thermal)")
+                break
         # 下面几条路径没有 OpticStudio 真值，对账前拒绝
         mirrors = [s.index for s in lens.surfaces[1:] if s.mirror]
         for s in lens.surfaces[1:]:
@@ -363,18 +379,19 @@ class RtcBackend(Backend):
             out.append(f"system aperture {ap.get('type')}")
         if ap.get("telecentric_object"):
             out.append("telecentric object space")
-        if model.get("ray_aiming") not in ("Off", "Real"):
+        if model.get("ray_aiming") not in ("Off", "Paraxial", "Real"):
             out.append(f"ray aiming {model.get('ray_aiming')}")
         fields = model.get("fields", {})
         if fields.get("type") != "Angle":
             out.append(f"field type {fields.get('type')}")
         operands = {op.get("type") for op in model.get("configurations", {}).get("operands", [])}
-        if operands - {"THIC"}:
-            out.append(f"multi-configuration operands {sorted(operands - {'THIC'})}")
+        if operands - THERMAL_OPS:
+            out.append(f"multi-configuration operands {sorted(operands - THERMAL_OPS)}")
         for s in model.get("surfaces", []):
             i = int(s["index"])
-            if s.get("tilt_decenter"):
-                out.append(f"surface {i} tilt/decenter")
+            td = s.get("tilt_decenter") or {}
+            if td.get("coordinate_return") or td.get("after_mode") not in (None, "ReverseSurface"):
+                out.append(f"surface {i} unsupported coordinate return or tilt/decenter mode: {td}")
             kind = (s.get("aperture") or {}).get("type", "None")
             if kind not in SURFACE_APERTURES:
                 out.append(f"surface {i} aperture {kind}")
@@ -384,11 +401,17 @@ class RtcBackend(Backend):
             for name, solve in solves.items():
                 if name in ("material", "semi_diameter", "mech_semi_diameter"):
                     continue
+                if solve == "ConfigPickup" and self._surface_cell(i, name) is not None:
+                    continue
                 if solve not in PLAIN_SOLVES:
                     self.held[f"{i}.{name}"] = solve
             if kind == "FloatingAperture" and (s.get("solves") or {}).get("semi_diameter") not in PLAIN_SOLVES:
                 self.held[f"{i}.semi_diameter"] = str((s.get("solves") or {}).get("semi_diameter"))
-            if (s.get("solves") or {}).get("material") not in (None, "Fixed", "Variable", "MaterialModel", "MaterialSubstitute"):
+            if (s.get("solves") or {}).get("material") == "SurfacePickup" and "material" in self.lens.surface(i).solves:
+                self.held[f"{i}.material"] = "SurfacePickup"
+            elif (s.get("solves") or {}).get("material") == "ConfigPickup" and self._surface_cell(i, "material") is not None:
+                continue
+            elif (s.get("solves") or {}).get("material") not in (None, "Fixed", "Variable", "MaterialModel", "MaterialSubstitute"):
                 out.append(f"surface {i} material solve {s['solves']['material']}")
         return out
 
@@ -411,7 +434,7 @@ class RtcBackend(Backend):
         want_ap = APERTURE_TYPES.get(ap.get("type"))
         if want_ap != lens.aperture_type or not _same(float(ap.get("value", 0.0)), _aperture_value(lens)):
             out.append(f"aperture {ap.get('type')} {ap.get('value')} vs file {lens.aperture_type} {_aperture_value(lens)}")
-        if {"Off": 0, "Real": 2}.get(model.get("ray_aiming")) != lens.ray_aiming:
+        if {"Off": 0, "Paraxial": 1, "Real": 2}.get(model.get("ray_aiming")) != lens.ray_aiming:
             out.append(f"ray aiming {model.get('ray_aiming')} vs file {lens.ray_aiming}")
         fields = model.get("fields", {})
         if str(fields.get("normalization", "")).lower() != lens.field_normalization:
@@ -439,10 +462,22 @@ class RtcBackend(Backend):
         for s in surfaces:
             i = int(s["index"])
             mine = lens.surface(i)
+            theirs = s.get("tilt_decenter") or {}
+            geometry = self._tilt_decenter(mine)
+            for key in set(theirs) | set(geometry):
+                if key.endswith("_order") and key not in theirs:
+                    continue
+                expected, actual = theirs.get(key, 0), geometry.get(key, 0)
+                if isinstance(expected, str) or isinstance(actual, str):
+                    agrees = expected == actual
+                else:
+                    agrees = _same(expected, actual)
+                if not agrees:
+                    out.append(f"surface {i} tilt/decenter {key}: {expected} vs {actual}")
             # 像面之后没有介质，存盘时写 INFINITY、OpticStudio 读作 0，不参与追迹
             names = ("radius", "conic") if i == len(surfaces) - 1 else ("radius", "thickness", "conic")
-            if mine.type == "PARAXIAL":
-                # 近轴面没有圆锥系数：ZOS-API 读作 inf、存盘为 0，追迹也不用它
+            if mine.type in ("PARAXIAL", "COORDBRK"):
+                # 这两种平面没有圆锥系数，ZOS-API 可能读为 inf。
                 names = tuple(n for n in names if n != "conic")
             for name in names:
                 got, want = float(self.get_param(f"{i}.{name}")), float(s[name])
@@ -508,7 +543,7 @@ class RtcBackend(Backend):
 
     def _incident_surface(self, s):
         """INDX 读的那一面：反射面报入射侧介质（reflective 实测，玻璃内的反射面报玻璃折射率），其余面报面后介质。"""
-        while s.mirror:
+        while s.mirror or s.type == "COORDBRK":
             s = self.lens.surfaces[s.index - 1]
         return s
 
@@ -587,7 +622,7 @@ class RtcBackend(Backend):
                                                 allow_unverified=self.standalone)
         return self._systems[key]
 
-    def _changed(self, edit: bool = True) -> None:
+    def _changed(self, edit: bool = True, *, new_chief: int | None = None) -> None:
         self._systems.clear()
         self._view = None
         if getattr(self, "_batch", False):
@@ -595,10 +630,10 @@ class RtcBackend(Backend):
             if edit:
                 self._dirty = True
             return
-        if self.standalone and self.lens is not None:
-            if edit:
+        if self.lens is not None and (self.standalone or not self.lens.plain_configurations or any(s.solves for s in self.lens.surfaces)):
+            if edit and self.standalone:
                 self._dirty = True
-            self._recompute()
+            self._recompute(new_chief=new_chief)
 
     # ---- standalone：OpticStudio 会重算的量与来源记录
 
@@ -607,32 +642,77 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.NO_LENS_LOADED, "the rtc instance holds no lens; build or load one first")
         return self.lens
 
-    def _recompute(self) -> None:
-        """改参数后 OpticStudio 会替用户重算的量：近轴边缘光线高度求解（按面序，前一个改了后面的光线就变），
-        再按各视场、各波长的光瞳边缘光线定自动半口径（机械半口径未固定时跟随）。
-        What OpticStudio recomputes after a change: paraxial marginal-ray-height solves in surface order, then automatic
-        semi-diameters from the pupil-rim rays of every field and wavelength (and unfixed mechanical ones with them)."""
+    def _recompute(self, maxima: dict[int, float] | None = None, *, new_chief: int | None = None, from_file: bool = False) -> None:
+        """按面序、同面按 LDE 列序更新求解；下游求解和自动半口径使用更新后的光路。"""
+        lens = self.lens
+        max_surfaces = [s.index for s in lens.surfaces if "semi_diameter" in s.solves and s.solves["semi_diameter"].kind == "Maximum"]
+        if maxima is None and max_surfaces:
+            maxima = dict.fromkeys(max_surfaces, 0.0)
+            for config in range(1, lens.num_configs + 1):
+                trial = copy.copy(self)
+                trial.lens = copy.deepcopy(lens)
+                trial.config, trial._systems, trial._view, trial.held = config, {}, None, {}
+                trial._recompute({}, new_chief=new_chief, from_file=from_file and config == self.config)
+                for i in max_surfaces:
+                    maxima[i] = max(maxima[i], trial.lens.surface(i).semi_diameter)
+        self._sync()
+        if self.standalone:
+            self.held.clear()
+        cells = [(s, col) for s in lens.surfaces for col in sorted(s.solves, key=lde_solves.column_order)]
+        # 同面曲率求解看到的是本次编辑后的材料；材料拾取本身只依赖前面材料。
+        for surface, col in sorted(cells, key=lambda cell: cell[1] != "material"):
+            solve = surface.solves[col]
+            index = surface.index
+            op = {"thickness": "THIC", "radius": "CRVT", "material": "GLSS", "semi_diameter": "SDIA", "conic": "CONN"}.get(col, "PRAM")
+            par = int(col[3:]) if op == "PRAM" else 0
+            if lens.cell(op, index, self.config, par) is not None:
+                raise _unsupported(f"surface {index} has both a {solve.kind} solve and a multi-configuration {op} row")
+            self.held[f"{index}.{col}"] = solve.kind
+            issue = lde_solves.recompute_issue(lens, index, solve)
+            if issue:
+                if self.standalone:
+                    raise _unsupported(f"surface {index} {col} {solve.kind}: {issue}")
+                continue
+            if solve.kind == "Maximum":
+                if index in maxima:
+                    surface.semi_diameter = maxima[index]
+                    self._systems.clear()
+                    self._view = None
+                continue
+            try:
+                if solve.kind == "SurfacePickup" and (solve.source == 4 or (not solve.source and col == "semi_diameter")):
+                    source = lens.surface(solve.reference)
+                    if not source.semi_fixed and "semi_diameter" not in source.solves:
+                        source.semi_diameter = self._automatic_sizes().get(source.index, 0.0)
+                if solve.kind == "EdgeThickness" and not solve.zone and not surface.semi_fixed and "semi_diameter" not in surface.solves:
+                    surface.semi_diameter = self._automatic_sizes()[index]
+                steps = 0 if from_file else 20 if index == new_chief else 10
+                value = lde_solves.evaluate(lens, self.config, index, col, solve, lambda: self._system(lens.primary_wave), chief_steps=steps)
+                lde_solves.apply(surface, col, value)
+            except (KeyError, ValueError, ZeroDivisionError, NotImplementedError) as exc:
+                raise _unsupported(f"surface {index} {col} {solve.kind}: {exc}") from exc
+            self._systems.clear()
+            self._view = None
+        if not self.standalone and not max_surfaces:
+            return
+        auto = [s for s in lens.surfaces if s.index > 0 and not s.semi_fixed and
+                ("semi_diameter" not in s.solves or (s.solves["semi_diameter"].kind == "Maximum" and s.index not in maxima))]
+        if not auto:
+            return
+        best = self._automatic_sizes()
+        for surface in auto:
+            surface.semi_diameter = best.get(surface.index, 0.0)
+            if not surface.mech_fixed:
+                surface.mech_semi_diameter = surface.semi_diameter
+        self._systems.clear()
+        self._view = None
+
+    def _automatic_sizes(self):
         from rtc.trace import trace
 
         from saos.backend import rtc_lens
 
         lens = self.lens
-        self._sync()
-        for index, height in rtc_lens.marginal_height_solves(lens):
-            if any(r.op == "THIC" and r.surface == index for r in lens.mce):
-                raise _unsupported(f"surface {index} has both a marginal ray height solve and a multi-configuration THIC row")
-            self._systems.clear()
-            system = self._system(lens.primary_wave)
-            k = next(k for k, it in enumerate(system.items) if it.index == index)
-            value = rtc_lens.solve_thickness(rtc_lens.paraxial_marginal(system), k, height)
-            if value is None:
-                raise _unsupported(f"surface {index}: the paraxial marginal ray is parallel to the axis, so its height solve has no solution")
-            lens.surface(index).thickness = value
-            self.held[f"{index}.thickness"] = "MarginalRayHeight"
-        self._systems.clear()
-        auto = [s for s in lens.surfaces if s.index > 0 and not s.semi_fixed]
-        if not auto:
-            return
 
         def rays(wave, hx, hy, px, py):
             try:
@@ -640,13 +720,7 @@ class RtcBackend(Backend):
             except NotImplementedError as exc:
                 raise _unsupported(f"rtc: {exc}") from exc
 
-        best = rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, self.config, len(lens.active_wavelengths), rays)
-        for surface in auto:
-            surface.semi_diameter = best.get(surface.index, 0.0)
-            if not surface.mech_fixed:
-                surface.mech_semi_diameter = surface.semi_diameter
-        self._systems.clear()
-        self._view = None
+        return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, self.config, len(lens.active_wavelengths), rays)
 
     def carried_unread(self) -> list[str]:
         """读入的 .zmx 里偏离 OpticStudio 缺省、rtc 原样带回不应用的设置（rtc_lens.unread_settings）；处方建的镜头一项都不写，为空。
@@ -657,14 +731,18 @@ class RtcBackend(Backend):
         return rtc_lens.unread_settings(self._carried)
 
     def unverified(self) -> list[str]:
-        """本镜头用到的、只按手册定义实现而未与 OpticStudio 对账的计算路径（standalone 才有）。
-        Calculation paths of this lens implemented from the manual but not reconciled with OpticStudio (standalone only)."""
+        """本镜头上与 OpticStudio 未完全对账的计算路径。
+        Calculation paths on this lens that have not been fully reconciled with OpticStudio."""
         from rtc import geometry
 
         lens = self.lens
-        if lens is None or not self.standalone:
+        if lens is None:
             return []
         out = []
+        if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
+            out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
+        if not self.standalone:
+            return out
         if math.isfinite(lens.surface(0).thickness):
             out.append("finite object distance: launch from the object and aiming per manual 2.1.1.7")
         if lens.aperture_type == "OBNA":
@@ -685,16 +763,23 @@ class RtcBackend(Backend):
                 out.append(f"surface {surface.index} type {surface.type}")
         if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces):
             out.append(AUTO_SEMI)
-        if any("MAZH" in s.raw for s in lens.surfaces):
+        if any(any(v.kind == "MarginalRayHeight" and v.zone == 0 for v in s.solves.values()) for s in lens.surfaces):
             out.append("paraxial marginal ray height solves")
         out += [f"material path {path}" for path in sorted(self.unverified_paths)]
-        if not lens.plain_configurations:
+        if any(r.solve_code == lens.thermal_code for r in lens.mce):
             out.append("thermal pickups: rule fitted to OpticStudio 24.1 cells on Standard and Even Asphere surfaces (tests/fixtures/cases/thermal.json)")
         if self.handover is not None and not self.handover["agrees"]:
             out += [f"differs from OpticStudio at handover: {m}" for m in self.handover["mismatches"]]
             if not self.handover["rays_agree"]:
                 out.append(f"traces differently from OpticStudio at handover: {self.handover['rays']}")
         return out
+
+    def unreconciled(self, used) -> list[str]:
+        """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
+        known = RECONCILED_OPERANDS
+        if self.lens and any(s.has_pose for s in self.lens.surfaces):
+            known = known - {"EXPP", "EXPD"}
+        return sorted(set(used) - known)
 
     def provenance(self, single: bool = False) -> dict[str, Any]:
         """脚本结果的来源记录：后端身份、未对账的计算路径、用到的未对账操作数；取走后清空操作数记录。single 为真时
@@ -703,7 +788,7 @@ class RtcBackend(Backend):
         With single (the result comes from the operands used alone, as in lens operand) also unverified_affecting: the
         paths among them this number depends on."""
         used = self.take_used()
-        out = {**self.identity(), "unverified": self.unverified(), "operands_unverified": unreconciled(used)}
+        out = {**self.identity(), "unverified": self.unverified(), "operands_unverified": self.unreconciled(used)}
         if single:
             out["unverified_affecting"] = self.affected_by(used)
         return out
@@ -718,6 +803,8 @@ class RtcBackend(Backend):
         dependencies are unknown, do not use it."""
         paths = self.unverified()
         names = {str(n).upper() for n in used}
+        if self.lens and any(s.has_pose for s in self.lens.surfaces) and names & {"EXPP", "EXPD"}:
+            paths.append("tilted/decentred exit pupil: the parabasal construction is not reconciled")
         if AUTO_SEMI in paths and names and names <= SEMI_INDEPENDENT and not self._semi_sets_aperture():
             paths = [p for p in paths if p != AUTO_SEMI]
         return paths
@@ -776,6 +863,8 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.FILE_NOT_FOUND, f"cannot read {path}: {exc}") from exc
         except (MaterialInvalid, MaterialUnsupported) as exc:
             raise _unsupported(f"rtc cannot read the materials or environment of {path}: {exc}") from exc
+        except (ValueError, NotImplementedError) as exc:
+            raise _unsupported(f"rtc cannot read the lens data of {path}: {exc}") from exc
         self._adopt(lens)
         self.path, self._dirty, self._carried = Path(path), False, rtc_lens.carried_lines(text)
 
@@ -793,9 +882,8 @@ class RtcBackend(Backend):
 
         lens = self._need_lens()
         if not lens.plain_configurations:
-            # LDE 是当前结构的值（_sync），MNUM 要报同一个结构
             self._lens_view()
-            lens.current_config = self.config
+        lens.current_config = self.config
         lens.mfe = [MFERow(op=r.type, numbers=[] if r.type == "BLNK" else [*r.params[:6], r.target, r.weight, *r.params[6:8]], raw=line)
                     for r, line in zip(self.merit, rtc_merit.to_lines(self.merit))]
         rtc_lens.write(lens, path, carried=self._carried)
@@ -839,7 +927,6 @@ class RtcBackend(Backend):
             raise _unsupported("rtc writes no layout pictures; call describe_model(None) and draw the section with model_report.section_layout")
         lens = self._need_lens()
         info = self.system_info()
-        vertex = self._vertex_z()
         surfaces = []
         for s in lens.surfaces:
             i = s.index
@@ -848,9 +935,10 @@ class RtcBackend(Backend):
                 "thickness": lens.thickness(i, self.config), "material": self._material_text(s), "semi_diameter": s.semi_diameter,
                 "mech_semi_diameter": s.mech_semi_diameter, "conic": self._conic(s), "is_stop": s.is_stop, "solves": self._solves(s),
                 "material_source": self._material_source(s), "n": self._indices(i), "aperture": self._aperture_spec(s),
-                "params": [{"par": n, "name": f"Par {n}", "value": v, "solve": "Variable" if n in s.variable_params else "Fixed"}
+                "params": [{"par": n, "name": f"Par {n}", "value": v, "solve": s.solves[f"par{n}"].kind if f"par{n}" in s.solves else "Variable" if n in s.variable_params else "Fixed"}
                            for n, v in sorted(s.params.items()) if v],
-                "tilt_decenter": {}, "coating": "", "global_vertex": [0.0, 0.0, vertex[i]] if i in vertex else None,
+                "tilt_decenter": self._tilt_decenter(s), "coating": "",
+                "global_vertex": self.global_matrix(i)[1].tolist() if i or math.isfinite(s.thickness) else None,
             })
         fields = info["fields"]
         return {
@@ -876,12 +964,29 @@ class RtcBackend(Backend):
                 "material": material or ("MaterialModel" if isinstance(s.material, Model) else "Fixed"),
                 "semi_diameter": "Variable" if s.semi_variable else "Fixed" if s.semi_fixed else "Automatic",
                 "mech_semi_diameter": "Fixed" if s.mech_fixed else "Automatic",
-                "conic": "Variable" if "VCON" in s.raw else "Fixed"}
+                "conic": "Variable" if "VCON" in s.raw else "Fixed",
+                **{col: solve.kind for col, solve in s.solves.items() if col in lde_solves.COLUMNS}}
+
+    @staticmethod
+    def _tilt_decenter(s):
+        out = {}
+        after = s.before.reverse() if s.before and s.reverse_after else s.after
+        for side, spec in (("before", s.before), ("after", after)):
+            if spec:
+                for key, value in zip(("DecenterX", "DecenterY", "TiltX", "TiltY", "TiltZ"), spec.values()):
+                    if value:
+                        out[f"{side}_{key}"] = value
+                out[f"{side}_order"] = "Tilt_Decenter" if spec.order else "Decenter_Tilt"
+        if s.reverse_after:
+            out["after_mode"] = "ReverseSurface"
+        return out
 
     def _material_source(self, s) -> dict[str, Any]:
         from rtc.material import Model
 
         spec = s.material
+        if s.type == "COORDBRK":
+            return {"kind": "inherit"}
         if s.mirror:
             return {"kind": "mirror"}
         if spec is None:
@@ -966,17 +1071,17 @@ class RtcBackend(Backend):
         return surface, name
 
     def _surface_cell(self, surface: int, param: str):
-        """这个面参数在当前结构的单元格；没有这一行或旧式只有厚度行的镜头为 None。"""
+        """这个面参数在当前结构的单元格；没有这一行时为 None。"""
         from saos.lensdata import PAR_RE
 
         lens = self.lens
-        if lens.plain_configurations:
+        if not lens.mce:
             return None
         match = PAR_RE.match(param)
         if match:
             return lens.cell("PRAM", surface, self.config, int(match.group(1)))
         op = {"radius": "CRVT", "curvature": "CRVT", "thickness": "THIC", "conic": "CONN", "semi_diameter": "SDIA",
-              "mech_semi_diameter": "MCSD"}.get(param)
+              "mech_semi_diameter": "MCSD", "material": "GLSS"}.get(param)
         return lens.cell(op, surface, self.config) if op else None
 
     def vary_config(self, rows: list[int], configs: list[int] | None, on: bool) -> dict[str, str]:
@@ -1311,7 +1416,21 @@ class RtcBackend(Backend):
         from rtc.seidel import paraxial
 
         system = self._system(wave)
-        _, hy, _, py = (list(data) + [0.0] * 4)[:4]
+        hx, hy, px, py = (list(data) + [0.0] * 4)[:4]
+        if system.consider_breaks:
+            from rtc.seidel import launch, max_field
+
+            top = max_field(system)
+            scales = system._field_scale()
+            xy, slopes = [], []
+            for field, scale, pupil in zip((hx, hy), scales, (px, py)):
+                (h, u), (hbar, ubar) = launch(system, field * scale / top if top else 0.0)
+                xy.append(pupil * h + hbar)
+                slopes.append(pupil * u + ubar)
+            index = self._index(surf)
+            if index < 1:
+                raise SaosError(ErrorCode.BAD_ARGS, f"{op}: paraxial rays start at surface 1")
+            return float(system.paraxial_path(xy, slopes)[index - 1][1 if op == "PARY" else 3])
         marginal, chief = paraxial(system, self._field_fraction(system, hy))
         index = int(self._index(surf))
         k = next((k for k, it in enumerate(system.items) if it.index == index), None)
@@ -1366,9 +1485,12 @@ class RtcBackend(Backend):
         k = block.surface_index.index(index)
         x, y, z = (float(v[ray, k]) for v in (block.x, block.y, block.z))
         l, m, n = (float(v[ray, k]) for v in (block.l, block.m, block.n))
-        vertex = system.items[k].vertex_z
+        if op.startswith("RAG"):
+            rotation, origin = system.global_matrix(index)
+            if op[-1] in "XYZ":
+                return float((rotation @ [x, y, z] + origin)["XYZ".index(op[-1])])
+            return float((rotation @ [l, m, n])["ABC".index(op[-1])])
         values = {"REAX": x, "REAY": y, "REAZ": z, "REAR": math.hypot(x, y), "REAA": l, "REAB": m, "REAC": n,
-                  "RAGX": x, "RAGY": y, "RAGZ": z + vertex, "RAGA": l, "RAGB": m, "RAGC": n,
                   # 手册：RANG 是相对该面局部 z 轴的光线角（弧度）
                   "RANG": math.atan2(math.hypot(l, m), n)}
         if op != "RAID":
@@ -1382,6 +1504,8 @@ class RtcBackend(Backend):
                 raise _unsupported(f"rtc: {exc}") from exc
         else:
             raise _unsupported("RAID at surface 1 with ray aiming needs the aimed launch direction, which rtc does not expose")
+        if system.has_pose:
+            d = system.items[k].relative_pose[:3, :3].T @ d
         _, zx, zy = system.items[k].shape.sag(np.array([x]), np.array([y]))
         normal = np.array([-float(np.asarray(zx).ravel()[0]), -float(np.asarray(zy).ravel()[0]), 1.0])
         cos = abs(float(np.dot(d, normal))) / (float(np.linalg.norm(d)) * float(np.linalg.norm(normal)))
@@ -1469,12 +1593,12 @@ class RtcBackend(Backend):
             out.append(rms)
         return out
 
-    def _vertex_z(self) -> dict[int, float]:
-        return {it.index: it.vertex_z for it in self._system(self._need_lens().primary_wave).items}
-
     def global_matrix(self, index: int):
-        """rtc 的面都沿光轴排列（不支持倾斜偏心）：旋转是单位阵，平移只有顶点 z。"""
-        return np.eye(3), np.array([0.0, 0.0, self._vertex_z()[int(index)]])
+        """局部面坐标到全局参考面的旋转和平移。"""
+        try:
+            return self._system(self._need_lens().primary_wave).global_matrix(int(index))
+        except ValueError as exc:
+            raise SaosError(ErrorCode.BAD_ARGS, str(exc)) from exc
 
     def quick_focus(self) -> dict[str, Any]:
         """按 RMS 光斑半径调整像面前一面的厚度（全部视场与波长按权重，各视场以自身质心为参考），与 ZOS 后端调的是同一个厚度。
@@ -1572,7 +1696,7 @@ class RtcBackend(Backend):
         if on and f"{surface}.{name}" in self.held:
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {name} is held by a {self.held[f'{surface}.{name}']} solve")
         cell = self._surface_cell(surface, param)
-        if cell is not None:
+        if cell is not None and cell.op != "GLSS":
             # 多重结构行盖住了 LDE 的格：变量要设在单元格上
             if cell.solve_code not in (0, 1):
                 raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {name} follows configuration {cell.source_config} in configuration {self.config}; "
@@ -1582,6 +1706,8 @@ class RtcBackend(Backend):
             self._dirty = True
             return "Variable" if on else "Fixed"
         if param == "material":
+            if on and cell is not None and cell.solve_code not in (0, 1):
+                raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} material follows configuration {cell.source_config}")
             out = self._vary_material(s, on, mode, catalog)
         elif param == "semi_diameter":
             if on and (lens.aperture_type != "FLOA" or not s.is_stop or s.semi_diameter <= 0):
@@ -1590,8 +1716,6 @@ class RtcBackend(Backend):
         elif name == "radius":
             s.solve_radius = 1 if on else 0
         elif param == "thickness":
-            if on and any(r.op == "THIC" and r.surface == surface for r in lens.mce):
-                raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} thickness comes from multi-configuration rows; rtc varies plain cells only")
             if on and not math.isfinite(s.thickness):
                 raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} thickness is infinite and cannot be a variable")
             if on:
@@ -1685,15 +1809,50 @@ class RtcBackend(Backend):
             thermal.drop_asphere_rows(lens, index)
 
     def set_solve(self, index: int, param: str, solve: dict[str, Any]) -> dict[str, Any]:
-        """rtc 实例只有 fixed 与 variable 两种求解（同 saos opt vary）；材料只能 fixed。/ Fixed and variable solves only."""
-        kind = solve.get("type")
-        if kind not in ("fixed", "variable") or (param == "material" and kind != "fixed"):
-            raise _unsupported(f"rtc sets fixed and variable solves only (material: fixed), got {kind!r} on surface {index} {param}")
-        if param == "material":
-            self.vary(index, "material", False)
-            return {"type": self._solves(self.lens.surface(index))["material"]}
-        self.vary(index, param, kind == "variable")
-        return {"type": "Variable" if kind == "variable" else "Fixed"}
+        """设置、替换或解除一个 LDE 求解，并回读类型。/ Replace one LDE solve and return its applied type."""
+        lens = self._designing("set_solve")
+        if not isinstance(solve, dict) or not isinstance(solve.get("type"), str) or not isinstance(param, str):
+            raise SaosError(ErrorCode.BAD_ARGS, "set_solve requires a column and a solve with a type")
+        kind = solve["type"]
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(lens.surfaces) - 1 or (index == 0 and param != "thickness"):
+            raise SaosError(ErrorCode.BAD_ARGS, f"invalid solve surface {index}")
+        s = lens.surface(index)
+        if kind == "variable" and param == "material":
+            raise SaosError(ErrorCode.BAD_ARGS, "make a material variable using model or substitute mode")
+        if kind in ("fixed", "variable") and param not in s.solves:
+            return {"type": self.vary(index, param, kind == "variable")}
+        draft = copy.deepcopy(lens)
+        old_held, old_dirty, old_material_vars = dict(self.held), self._dirty, copy.deepcopy(self.material_vars)
+        self.lens = draft
+        try:
+            target = draft.surface(index)
+            self.held.pop(f"{index}.{param}", None)
+            target.solves.pop(param, None)
+            if param == "radius":
+                target.solve_radius = 0
+            if kind in ("fixed", "variable"):
+                actual = self.vary(index, param, kind == "variable")
+            else:
+                try:
+                    native = lde_solves.from_spec(param, solve)
+                except NotImplementedError as exc:
+                    raise _unsupported(str(exc)) from exc
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise SaosError(ErrorCode.BAD_ARGS, f"invalid {param} solve: {exc}") from exc
+                self.vary(index, param, False)
+                if param == "semi_diameter":
+                    target.semi_fixed = False
+                target.solves[param] = native
+                actual = native.kind
+            self._changed(new_chief=index if actual == "ChiefRayAngle" else None)
+        except BaseException:
+            self.lens, self.held, self._dirty, self.material_vars = lens, old_held, old_dirty, old_material_vars
+            self._systems.clear()
+            self._view = None
+            raise
+        if kind == "pickup":
+            return {"type": actual, "surface": native.reference, "scale": native.scale, "offset": native.offset}
+        return {"type": actual}
 
     def _glass_dir(self) -> Path:
         return Path(self._catalog().folder)
@@ -1810,7 +1969,7 @@ class RtcBackend(Backend):
         start_at = settings.get("start_at", 1)
         if isinstance(start_at, bool) or not isinstance(start_at, int) or not 1 <= start_at <= len(self.merit) + 1:
             raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard start_at must be 1–{len(self.merit) + 1}, got {start_at!r}")
-        rows = self.merit[:start_at - 1] + rtc_merit.wizard_rows(lens, settings)
+        rows = self.merit[:start_at - 1] + rtc_merit.wizard_rows(lens, settings, glasses=self.glasses)
         rtc_merit.Evaluator.check(rows)
         self.merit, self._dirty = rows, True
         return len(self.merit)
@@ -1859,7 +2018,9 @@ class RtcBackend(Backend):
         The Jacobian of the merit function at the current lens, the one each local-optimisation step uses (forward
         differences with the steps given). residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
         jacobian[i][j] = d residuals[i] / d variables[j]. Boundary rows are constraints (values >= 0 when met) with their
-        own Jacobian. The lens is back at its values afterwards."""
+        own Jacobian. variable_effects gives the change of every raw row value and the merit per unit variable.
+        Singular values use the unscaled residual Jacobian; condition_number is null for a deficient column rank.
+        The lens is back at its values afterwards."""
         from saos.backend import rtc_optim
 
         problem = self._problem()
@@ -1868,11 +2029,13 @@ class RtcBackend(Backend):
         if base is None:
             raise SaosError(ErrorCode.BAD_ARGS, "the merit function cannot be computed at the current lens (a row has no value, e.g. a ray "
                             "misses or is totally internally reflected)", {"rows_failed": rtc_optim._failed_rows(problem)})
+        effects = {}
         try:
-            jacobian, constraints = problem.jacobian(base)
+            jacobian, constraints = problem.jacobian(base, effects=effects)
         finally:
             self._dirty = dirty
         return {"variables": list(problem.keys), "steps": [float(v) for v in problem.steps], "rows": problem.targets(),
+                "variable_effects": effects, **rtc_optim.spectrum(jacobian),
                 "residuals": [float(v) for v in base.r], "jacobian": jacobian.tolist(), "merit": float(base.merit),
                 "constraints": {"labels": list(base.labels), "values": [float(v) for v in base.g], "jacobian": constraints.tolist()},
                 "evaluations": problem.evaluations, "backend": "rtc"}
@@ -1893,7 +2056,8 @@ class RtcBackend(Backend):
         """带精确约束的阻尼最小二乘（rtc_optim.local）；cycles 换成迭代次数（auto 到收敛，至多 CYCLES["auto"] 次）。
         结果字段同 ZosBackend.optimize，另有约束数、违背量和是否收敛。cores 不用（单线程）。
         Damped least squares with exact constraints; cycles become iterations. Result fields as ZosBackend.optimize plus
-        constraint counts, violation and convergence. cores is unused (single thread)."""
+        constraint counts, violation and convergence. constraint_diagnostics gives tight bounds and endpoint multipliers
+        for half the squared weighted residual norm, plus the norm of its stationarity residual. cores is unused (single thread)."""
         import time
 
         from saos.backend import rtc_optim
@@ -1905,7 +2069,7 @@ class RtcBackend(Backend):
             raise _unsupported(f"rtc optimises with damped least squares only (dls), got {algorithm!r}")
         problem = self._problem()
         deadline = time.monotonic() + float(max_seconds) if max_seconds is not None else None
-        run = rtc_optim.local(problem, iterations=CYCLES[cycles], deadline=deadline, should_cancel=should_cancel, on_progress=on_progress)
+        run = rtc_optim.local(problem, iterations=CYCLES[cycles], deadline=deadline, should_cancel=should_cancel, on_progress=on_progress, diagnostics=True)
         return {**rtc_optim.summary(run, problem), "backend": "rtc"}
 
     def optimize_search(self, kind: str, cores: int | None = None, *, max_seconds: float,
@@ -1985,15 +2149,15 @@ class RtcBackend(Backend):
         from saos import geometry
 
         lens = self._need_lens()
-        vertex = self._vertex_z()
         items = []
         for surface in lens.surfaces[1:-1]:
-            item = {"index": surface.index, "type": surface.type, "comment": surface.comment,
+            item = {"index": surface.index, "type": TYPE_NAMES.get(surface.type, surface.type), "comment": surface.comment,
                     "material": self._material_text(surface), "sd": surface.semi_diameter}
-            if surface.semi_diameter > 0:
+            if surface.type != "COORDBRK" and surface.semi_diameter > 0:
                 ap = geometry.aperture(self._aperture_spec(surface), surface.semi_diameter)
+                rotation, origin = self.global_matrix(surface.index)
                 item.update(clear=geometry.extent(ap), edge=max(surface.semi_diameter, surface.mech_semi_diameter), ap=ap,
-                            rot=IDENTITY, off=[0.0, 0.0, vertex[surface.index]])
+                            rot=rotation.ravel().tolist(), off=origin.tolist())
             items.append(item)
         radii = geometry.part_radii(items)
         for item in items:
@@ -2039,7 +2203,7 @@ class RtcBackend(Backend):
         system = self._system(primary)
         sx, sy = system._field_scale()
         norm = [((x / sx) if sx else 0.0, (y / sy) if sy else 0.0) for x, y, _ in lens.fields]
-        vertex = self._vertex_z()
+        poses = {s.index: system.global_matrix(s.index) for s in lens.surfaces[1:]}
         timings: dict[str, float] = {}
         errors: dict[str, str] = {}
         started = time.monotonic()
@@ -2048,9 +2212,9 @@ class RtcBackend(Backend):
             i, sd = surface.index, surface.semi_diameter
             item = {"index": i, "type": surface.type, "comment": surface.comment, "material": self._material_text(surface),
                     "semi_diameter": sd, "is_stop": surface.is_stop}
-            if sd > 0:
-                off = [0.0, 0.0, vertex[i]]
-                item["vertex"] = off
+            if surface.type != "COORDBRK" and sd > 0:
+                rotation, off = poses[i]
+                item["vertex"] = off.tolist()
                 ap = geometry.aperture(self._aperture_spec(surface), sd)
                 if ap["explicit"]:
                     item["aperture"] = {k: ap[k] for k in ("shape", "hx", "hy", "dx", "dy")}
@@ -2063,10 +2227,10 @@ class RtcBackend(Backend):
                     sags = [self.sag(i, x, y) for x, y in points]
                     if any(v is None for v in sags):
                         errors.setdefault("sag", f"no sag on surface {i}; drawn flat")
-                    item[key] = [[x, y, (v or 0.0) + off[2]] for (x, y), v in zip(points, sags)]
+                    item[key] = [(rotation @ [x, y, v or 0.0] + off).tolist() for (x, y), v in zip(points, sags)]
                 masks = geometry.obscuration_paths(self._aperture_spec(surface), sd)
                 if any(masks.values()):
-                    item["obscuration"] = {key: [[[x, y, (self.sag(i, x, y) or 0.0) + off[2]] for x, y in line]
+                    item["obscuration"] = {key: [[(rotation @ [x, y, self.sag(i, x, y) or 0.0] + off).tolist() for x, y in line]
                                                    for line in paths] for key, paths in masks.items()}
             surfaces.append(item)
         timings["geometry"] = round(time.monotonic() - started, 3)
@@ -2090,9 +2254,10 @@ class RtcBackend(Backend):
                     error, vig = int(block.error[r]), int(block.vig[r])
                     if error and abs(error) <= index:
                         break
-                    points.append([float(block.x[r, k]), float(block.y[r, k]), float(block.z[r, k]) + vertex[index]])
+                    rotation, off = poses[index]
+                    points.append((rotation @ [block.x[r, k], block.y[r, k], block.z[r, k]] + off).tolist())
                     if first is None:
-                        first = [float(block.l[r, k]), float(block.m[r, k]), float(block.n[r, k])]
+                        first = (rotation @ [block.l[r, k], block.m[r, k], block.n[r, k]]).tolist()
                     if vig and vig <= index:
                         break
                 if points:
@@ -2104,7 +2269,7 @@ class RtcBackend(Backend):
             "system": {**{k: info[k] for k in ("title", "lens_units", "aperture", "fields", "wavelengths", "stop_surface")},
                        "primary_wave": primary, "normalization": lens.field_normalization.capitalize(), "normalized_fields": norm,
                        "stop_semi_diameter": stop["semi_diameter"] if stop else None, "image_surface": image,
-                       "non_axial": any(s.type in ("BICONICX", "BICONIC", "BICONICZ", "TOROIDAL") for s in lens.surfaces),
+                       "non_axial": system.has_pose or any(s.type in ("BICONICX", "BICONIC", "BICONICZ", "TOROIDAL") for s in lens.surfaces),
                        "backend": "rtc"},
             "surfaces": surfaces,
             "layout": {"wave": primary, "rays": paths, **({} if rays else {"rays_paused": True})},
@@ -2228,15 +2393,13 @@ class RtcBackend(Backend):
                 return lens.fields[self._slot(param, len(lens.fields), "field")][0 if ref == "field_x" else 1]
             if ref == "config":
                 cell = self._config_cell(param)
-                if cell.op == "GLSS":
-                    return cell.text
                 if cell.op == "THIC":
                     return lens.thickness(cell.surface, cell.config)
                 if not lens.plain_configurations and cell.solve_code not in (0, 1):
                     from rtc import thermal
 
                     thermal.refresh(lens)
-                return cell.value
+                return cell.text if cell.op == "GLSS" else cell.value
             raise _unsupported(f"rtc cannot read {key}")
         if kind != "surface":
             raise _unsupported(f"rtc cannot read {key}")
@@ -2264,6 +2427,19 @@ class RtcBackend(Backend):
         raise _unsupported(f"rtc cannot read {param}")
 
     def set_param(self, key: str, value: Any) -> None:
+        if getattr(self, "_batch", False) or not self.lens or not any(s.solves for s in self.lens.surfaces):
+            self._set_param(key, value)
+            return
+        saved = copy.deepcopy(self.lens), dict(self.held), self._dirty, set(self.unverified_paths)
+        try:
+            self._set_param(key, value)
+        except BaseException:
+            self.lens, self.held, self._dirty, self.unverified_paths = saved
+            self._systems.clear()
+            self._view = None
+            raise
+
+    def _set_param(self, key: str, value: Any) -> None:
         from saos.lensdata import PAR_RE, parse_key
 
         kind, ref, param = parse_key(key)
@@ -2299,6 +2475,8 @@ class RtcBackend(Backend):
         index = self._index(ref)
         s = lens.surface(index)
         name = "radius" if param == "curvature" else param
+        if param in ("nd", "vd", "dpgf") and f"{index}.material" in self.held:
+            raise SaosError(ErrorCode.VALUE_NOT_APPLIED, f"surface {index} material is held by a solve")
         if f"{index}.{name}" in self.held:
             raise SaosError(ErrorCode.VALUE_NOT_APPLIED, f"surface {index} {name} is held by a {self.held[f'{index}.{name}']} solve")
         if param == "comment":
@@ -2324,8 +2502,6 @@ class RtcBackend(Backend):
             number = parse_numeric(param, value)
             s.curvature = (0.0 if math.isinf(number) or number == 0 else 1.0 / number) if param == "radius" else number
         elif param == "thickness":
-            if any(r.op == "THIC" and r.surface == index and r.config == self.config for r in lens.mce) and self._surface_cell(index, param) is None:
-                raise SaosError(ErrorCode.VALUE_NOT_APPLIED, f"surface {index} thickness comes from a multi-configuration row in configuration {self.config}")
             number = parse_numeric(param, value)
             if index == 0 and math.isfinite(number) and lens.aperture_type in ("EPD", "FNO", "FLOA") and not self.standalone:
                 raise _unsupported("rtc traces an entrance pupil aperture with the object at infinity only")
@@ -2359,11 +2535,9 @@ class RtcBackend(Backend):
         s = self.lens.surface(index)
         cell = self._surface_cell(index, param)
         if cell is None:
-            if param == "material":
-                for row in self.lens.mce:
-                    # 当前结构和跟随它的格；别的结构固定写的玻璃不动
-                    if row.op == "GLSS" and row.surface == index and (row.config == self.config or row.solve_code == 2):
-                        row.text, row.edited = s.glass, True
+            return
+        if cell.op == "GLSS":
+            cell.text, cell.edited = s.glass, True
             return
         from saos.lensdata import PAR_RE
 
@@ -2372,10 +2546,13 @@ class RtcBackend(Backend):
         cell.value, cell.edited = float(value), True
 
     def _guard(self, key: str) -> None:
-        # standalone 自己重算求解（_recompute），不需要冻结
-        if self.held and not self.freeze_solves and not self.standalone:
-            raise _unsupported(f"cannot change {key}: the lens has solves rtc does not recompute ({self.held}); "
-                               "pass freeze_solves=True to keep their saved values fixed in rtc, or make them fixed")
+        if self.held and not self.standalone and not self.freeze_solves:
+            supported = {f"{s.index}.{col}": v.kind for s in self.lens.surfaces for col, v in s.solves.items()
+                         if lde_solves.recompute_issue(self.lens, s.index, v) is None}
+            frozen = {k: kind for k, kind in self.held.items() if supported.get(k) != kind}
+            if frozen:
+                raise _unsupported(f"cannot change {key}: the lens has solves rtc does not recompute ({frozen}); "
+                                   "pass freeze_solves=True to keep their saved values fixed in rtc, or make them fixed")
 
     def _set_material(self, s, value: Any) -> None:
         from rtc.material import Catalog, Mirror, material_spec, resolve

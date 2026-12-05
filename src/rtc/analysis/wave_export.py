@@ -120,6 +120,8 @@ def _fft(name, source, options):
             values, dx = diffraction.fft_image(waves, *fields[field-1], n=n, delta=delta, output=m, normalize=normalize,
                                                 kind=kind, polychromatic=wave == 0, experimental=True)
         except diffraction.Undersampled as exc:
+            if waves[0][0].has_pose:
+                raise NotImplementedError(f"FFT PSF on this tilted or decentred system requires finer pupil sampling: {exc}") from exc
             out.update(status="empty", message=str(exc), messages=[str(exc)])
             return out, None
         step = max(1, (m+255)//256)
@@ -137,9 +139,11 @@ def _fft(name, source, options):
         out["settings"].update(MaximumFrequency=top, ShowDiffractionLimit=limit)
         if top == 0 or kind == "SquareWave":
             cutoffs = []
+            shortest = min(system.wavelength for system, _ in waves)
+            reference = waves[0][0].primary_system() if wave == 0 else waves[0][0]
             for h in fields:
                 try:
-                    cutoffs.extend(2*max(wavefront.marginal_na(system, *h))/(.001*system.wavelength) for system, _ in waves)
+                    cutoffs.append(2*max(wavefront.marginal_na(reference, *h))/(.001*shortest))
                 except (ValueError, NotImplementedError):
                     continue
             if not cutoffs or max(cutoffs) <= 0:

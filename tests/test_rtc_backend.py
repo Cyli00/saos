@@ -112,7 +112,7 @@ def test_settings_rtc_cannot_reproduce_are_refused(recorded, tmp_path):
     tilted["surfaces"][2]["tilt_decenter"] = {"before_TiltX": 1.0}
     with pytest.raises(SaosError) as err:
         RtcBackend(LENS, tilted)
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "tilt" in err.value.message
+    assert err.value.code == ErrorCode.VERIFY_FAILED and "tilt" in err.value.message
     for old, new, word in (# 物方 NA 的发射与瞄准没对上 OpticStudio（piB 差 0.096 mm）
                            ("ENPD 10", "OBNA 0.05", "entrance pupil diameter"),
                            ("TYPE EVENASPH", "TYPE BINARY_2", "not reconciled"),

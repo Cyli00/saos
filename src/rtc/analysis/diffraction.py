@@ -13,7 +13,8 @@ class Undersampled(ValueError):
     """光瞳采样不足以区分完整的相位周期。"""
 
 
-def _amplitude(system, x, y):
+def pupil_amplitude(system, x, y):
+    """归一化入瞳坐标处的场振幅。GFAC 依次给出切趾因子和切趾类型，强度权重为振幅平方。"""
     fields = system.lens.raw.get("GFAC", "GFAC 0 0").split()
     factor, kind = float(fields[1]), int(fields[2])
     radius2 = x*x + y*y
@@ -42,7 +43,7 @@ def _pupil(system, hx, hy, n, radii, primary, aberrated, experimental, check_sam
         for axis_number in (0, 1):
             if np.any(np.abs(np.diff(phase, axis=axis_number)) >= 1.):
                 raise Undersampled("pupil phase changes by a full wave between adjacent rays")
-    amplitude = np.where(valid, _amplitude(system, x, y), np.nan)
+    amplitude = np.where(valid, pupil_amplitude(system, x, y), np.nan)
     yy, xx = np.ogrid[1:n-1, 1:n-1]
     checker = (xx+yy) % 2 == 0
     # 实、虚振幅的逆变换显示交错格点取四邻点均值，中心相位单独实追，中心振幅仍取均值。
@@ -77,6 +78,8 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
     ref = systems[0][0].primary_system() if polychromatic else systems[0][0]
     if polychromatic and kind != "Linear":
         systems, polychromatic = [(ref, 1.)], False
+    if ref.has_pose and polychromatic and len(systems) > 1:
+        raise NotImplementedError("polychromatic FFT PSF pupil sampling is not reconciled for tilted or decentred systems")
     na = marginal_na(ref, hx, hy)
     if min(na) <= 0:
         raise ValueError("degenerate exit pupil")
@@ -221,7 +224,7 @@ def _overlap_integral(system, hx, hy, dim, half_shift, nodes, weights, primary, 
         u, v = np.broadcast_arrays(along[:, None]+shift, across)
         x, y = (v, u) if dim else (u, v)
         waves = wavefront_rays(system, x, y, hx, hy, primary=primary, experimental=True)
-        amplitude = _amplitude(system, x, y)
+        amplitude = pupil_amplitude(system, x, y)
         return np.where(np.isfinite(waves), amplitude*np.exp(2j*np.pi*waves) if aberrated else amplitude, 0.)
 
     if half_shift == 0.:

@@ -1,0 +1,18 @@
+{
+  "title": "45-degree fold mirror and decentred refractive element",
+  "aperture": {"type": "entrance_pupil_diameter", "value": 6},
+  "fields": {"type": "angle", "x": [0, 0.4], "y": [0, 1.2]},
+  "wavelengths": {"um": [0.4861, 0.5876, 0.6563], "weights": [1, 1, 1], "primary": 2},
+  "catalogs": ["SCHOTT"],
+  "ray_aiming": "off",
+  "object": {"thickness": "inf"},
+  "surfaces": [
+    {"radius": "inf", "stop": true, "thickness": 10, "comment": "entrance stop"},
+    {"type": "CoordinateBreak", "params": {"par3": 45}, "thickness": 0},
+    {"radius": "inf", "material": "MIRROR", "thickness": 0, "comment": "fold mirror"},
+    {"type": "CoordinateBreak", "params": {"par3": 45}, "thickness": -8},
+    {"radius": -38, "material": "N-BK7", "thickness": -3, "comment": "decentred singlet front",
+     "decenter_tilt": {"before": {"decenter_x": 0.35, "decenter_y": -0.12, "tilt_x": 0.8, "tilt_y": -1.1}}},
+    {"radius": 38, "thickness": -36, "comment": "singlet back"}
+  ]
+}

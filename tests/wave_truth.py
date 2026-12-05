@@ -20,9 +20,12 @@ BASES = ("sequential", "iris", "reflective", "mixed", "non_sequential")
 ZERNIKE = ("ZernikeFringeCoefficients", "ZernikeStandardCoefficients", "ZernikeAnnularCoefficients")
 
 
+POSED = ("folded", "sequential_reverse")
+
+
 def variants():
     return [case_variants.Variant(name, name, "波前") for name in BASES] + [
-        v for v in case_variants.ALL if v.name not in BASES and v.name != "sequential_opd"]
+        v for v in case_variants.ALL if v.name not in BASES and v.name != "sequential_opd"] + [v for v in case_variants.GEOMETRY if v.name in POSED]
 
 
 def _numbers(text):
@@ -311,3 +314,36 @@ def codev_mtf():
         raise ValueError("incomplete CODE V MTF listing")
     _save("sequential-codev", {"source": "CODE V 2026 COM", "date": date.today().isoformat(), "commands": ["mtf", "mfr 60", "ifr 20", "cht fre n", "go"],
                                "import_errors": import_errors, "columns": ["field", "cycles_per_mm", "radial", "tangential"], "data": values})
+
+def posed(zos, variant):
+    """存同一份带姿态原生镜头上的七种波动分析，按实测视场、波长及复色回放。"""
+    zos.build(prescription.normalize(variant.prescription()))
+    if variant.after:
+        variant.after(zos)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        path = Path(folder) / "lens.zmx"
+        zos.export_native(path)
+        native = zmx.decode_zmx_bytes(path.read_bytes())
+        lens = zmx.parse_text(native)
+        rows = []
+        for field in range(1, len(lens.fields)+1):
+            for wave in range(len(lens.active_wavelengths)+1):
+                selected = {"Field": field, "Wavelength": wave}
+                settings = [
+                    ("FftPsf", {"SampleSize": "PsfS_32x32", "OutputSize": "PsfS_64x64"}),
+                    ("FftMtf", {"SampleSize": "S_32x32"}),
+                    ("HuygensPsf", {"PupilSampleSize": "S_32x32", "ImageSampleSize": "S_32x32", "ImageDelta": 1.}),
+                    ("HuygensMtf", {"PupilSampleSize": "S_32x32", "ImageSampleSize": "S_32x32"}),
+                ]
+                if wave:
+                    settings.append(("WavefrontMap", {"Sampling": "S_32x32"}))
+                    for kind in ZERNIKE[:2]:
+                        options = dict(selected, SampleSize="S_32x32", MaximumNumberOfTerms=37)
+                        listing, = zos._analysis_texts(kind, [options])
+                        rows.append([kind, options, {"text": _numbers(listing)}])
+                for name, extra in settings:
+                    options = selected | extra
+                    out = zos.analysis(name, options, path.with_suffix(".txt"))
+                    rows.append([name, options, {k: out[k] for k in ("status", "grids", "series")}])
+        _save(variant.name+"-posed", {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(),
+                                     "zmx": native, "analyses": rows})

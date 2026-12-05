@@ -55,8 +55,9 @@ def test_the_table_says_what_the_backend_does(table):
     listed = table["rtc"]
     status = {group: {name: entry["status"] for name, entry in listed[group].items()} for group in PROBED}
     assert status["surface_type"]["standard"] == "reconciled"
-    assert status["surface_type"]["coordinatebreak"] == status["surface_type"]["other"] == "refused"
-    assert status["lens"]["decenter_tilt"] == "refused" and status["lens"]["mirror"] == "reconciled"
+    assert status["surface_type"]["coordinatebreak"] == "reconciled"
+    assert status["surface_type"]["other"] == "refused"
+    assert status["lens"]["decenter_tilt"] == "reconciled" and status["lens"]["mirror"] == "reconciled"
     assert status["lens"]["automatic_semi_diameter"] == "unreconciled"
     assert status["measurements"]["huygens"] == "unreconciled"
     assert status["analyses"]["other"] == "refused"
@@ -90,7 +91,7 @@ def test_operand_statuses_follow_the_rule_computed_by_uses(table):
         backend.operand("MTHA", 0, 1, [])
     assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTHA" not in operands["reconciled"] + operands["unreconciled"]
     merit = table["rtc"]["merit_operands"]
-    assert {"TRAC", "OPDX", "MNEG"} <= set(merit["unreconciled"]) and "BLNK" not in merit["unreconciled"]
+    assert {"TRAC", "OPDX"} <= set(merit["unreconciled"]) and "MNEG" in merit["reconciled"] and "BLNK" not in merit["unreconciled"]
 
 
 def test_afocal_is_refused_not_dropped():
@@ -158,7 +159,7 @@ def test_the_command_answers_without_a_daemon(capsys, tmp_path):
     path.write_text(json.dumps(_probe(capability._surface_type("CoordinateBreak"))), encoding="utf-8")
     assert cli.main(["backends", "--prescription", str(path)]) == 0
     verdict = json.loads(capsys.readouterr().out)["result"]
-    assert verdict["backend"] == "zos" and "CoordinateBreak" in verdict["refused"][0]
+    assert verdict["backend"] == "rtc"
     assert cli.main(["backends", "--lens", str(tmp_path / "missing.zmx")]) == 1
     assert json.loads(capsys.readouterr().out)["error"]["code"] == ErrorCode.FILE_NOT_FOUND
     path.write_text("{}", encoding="utf-8")
@@ -183,10 +184,10 @@ def test_settings_carried_unread_are_named_only_when_the_lens_changes_them(tmp_p
     assert verdict["carried_unread"] == ["coating_file", "header line APDX", "polarization"]
 
 
-SEIDEL = ["ASTI", "COMA", "DIST", "FCUR", "SPHA"]
+ROTATIONAL_OPERANDS = ["ASTI", "COMA", "DIST", "FCUR", "OSCD", "POWF", "POWP", "SPHA"]
 
 
-@pytest.mark.parametrize("path, refused", [(Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", SEIDEL)
+@pytest.mark.parametrize("path, refused", [(Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", ROTATIONAL_OPERANDS)
                                            for name in ("piA-r012", "piB-r007", "codex-r017")] + [(CASES / "sequential.zmx", [])])
 def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
     # 能力表按探针镜头判；双锥面、环面、理想透镜上 Seidel 各项会被拒，--lens 要当场说出来，measure 实际也拒
@@ -194,6 +195,6 @@ def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
 
     verdict = capability.lens(path)
     assert verdict["backend"] == "rtc" and verdict["operands_refused"] == refused
-    for op in SEIDEL:
+    for op in ROTATIONAL_OPERANDS:
         item = measure.run(path, [{"operand": {"type": op}}])["items"][0]
         assert (item["trust"] == "refused") == (op in refused), op

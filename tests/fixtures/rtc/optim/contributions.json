@@ -1,0 +1,48 @@
+{
+ "input": [
+  {
+   "type": "CTVA",
+   "int1": 1,
+   "target": 0.5,
+   "weight": 2
+  },
+  {
+   "type": "CTVA",
+   "int1": 2,
+   "target": 1,
+   "weight": 5
+  },
+  {
+   "type": "CTVA",
+   "int1": 3,
+   "weight": 0
+  }
+ ],
+ "merit": 2.052872551885702,
+ "rows": [
+  {
+   "row": 2,
+   "type": "CTVA",
+   "target": 0.5,
+   "weight": 2.0,
+   "value": 4.0,
+   "contribution": 83.05084745762711
+  },
+  {
+   "row": 3,
+   "type": "CTVA",
+   "target": 1.0,
+   "weight": 5.0,
+   "value": 2.0,
+   "contribution": 16.94915254237288
+  },
+  {
+   "row": 4,
+   "type": "CTVA",
+   "target": 0.0,
+   "weight": 0.0,
+   "value": 97.50674204580584,
+   "contribution": 0.0
+  }
+ ]
+}

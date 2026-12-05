@@ -58,7 +58,8 @@ def _pupil_frame(system: OpticalSystem, px, py, mask):
 
 
 def _check_opd(system: OpticalSystem, experimental: bool = False) -> None:
-    mirrors = [it.surface.index for it in system.items if it.reflect]
+    mirrors = [it.index for it in system.items if it.reflect and not (
+        system.has_pose and it.surface.type == "STANDARD" and it.surface.curvature == 0.0)]
     if mirrors and not experimental:
         raise NotImplementedError(f"第 {mirrors} 面是反射面：反射系统的 OPD/波前尚未与 OpticStudio 对账")
     bad = [it.surface.index for it in system.items if not it.shape.opd_supported]
@@ -88,7 +89,9 @@ def _incoming_path(system: OpticalSystem, block, hx: float, hy: float) -> np.nda
     """发射处到第 1 面交点的光程（mm）。RayBlock.opl 与 PLEN 一样从第 1 面计起，这一段要另补：
     无穷远物取交点在入射方向上的投影（同一入射等相位面），有限物距取物点到交点的距离。
     漏掉它时，第 1 面弯曲的镜头 OPD 差几百个波（sequential 案例对 OpticStudio OPDC 实测差 346–1092 个波）。"""
-    first = np.c_[block.x[:, 0], block.y[:, 0], block.z[:, 0] + system.items[0].vertex_z]
+    first = np.c_[block.x[:, 0], block.y[:, 0], block.z[:, 0]]
+    pose = system.items[0].launch_pose()
+    first = first @ pose[:3, :3].T + pose[:3, 3]
     n0 = abs(system.n_before(0))
     if system.finite_object:
         ox, oy = system.object_point(hx, hy)
@@ -119,14 +122,16 @@ def reference_sphere(system: OpticalSystem, block, chief_index: int = 0) -> tupl
 
 
 def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
-                   experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None, obscured_reference: bool = False):
+                   experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None,
+                   include_vignetted: bool = False, obscured_reference: bool = False):
     """从同一视场、包含主光线的追迹结果计算 OPD（mm），复用光程和像面交点。``hx``、``hy`` 必须是 block 的视场。
+    include_vignetted=True 时也返回穿过遮挡后到达像面的几何光程差（对应逐条 OPDC）。
 
     参考球见 :func:`reference_sphere`；光程含发射处到第 1 面的一段（:func:`_incoming_path`）。
     ``reference`` 给出别的系统的参考球时用它，OPD 仍相对本批的主光线：OpticStudio 的 OPDC/OPDM/OPDX 在非主波长上
     用的是主波长的参考球，球心和半径都取主波长（2026-11-10 真机：用本波长的参考球差 1.2e-2 个波，换成主波长后差 1e-10）。
     无穷远物、角度视场下与 OpticStudio OPDC 逐条对过（tests/rtc/test_case_truth.py，1e-5 个波以内）；
-    有限物距按同一定义实现，没有真值。``experimental`` 只放开反射面。"""
+    有限物距与折叠平面镜对账见 tests/rtc/test_geometry_truth.py。``experimental`` 只放开反射面。"""
     _check_opd(system, experimental)
     k_img = len(system.items) - 1
     if int(block.error[chief_index]) != 0 or (block.vig[chief_index] and not obscured_reference):
@@ -153,7 +158,9 @@ def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
 
     paths = path(block)
     opd = paths - paths[chief_index]
-    ok = (block.error == 0) & (block.vig == 0) & np.isfinite(opd)
+    ok = (block.error == 0) & np.isfinite(opd)
+    if not include_vignetted:
+        ok &= block.vig == 0
     return np.where(ok, opd, np.nan), ok
 
 
@@ -206,6 +213,8 @@ def psf_fft(system: OpticalSystem, n: int = 64, pad: int = 2, kind: str = "squar
 
 def _huygens_setup(system: OpticalSystem, n: int, kind: str):
     """出瞳采样：返回 (opd_mm, mask, P, C, R)。"""
+    if system.has_pose:
+        raise NotImplementedError("Huygens pupil sampling for tilted or decentred systems")
     opd, mask, px, py = opd_map(system, n=n, kind=kind, wavefront=False)
     P, C, R = _pupil_frame(system, px, py, mask)
     return opd, mask, P, C, R

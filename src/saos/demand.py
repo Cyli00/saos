@@ -818,8 +818,6 @@ def evaluate(ctx: ScriptContext, demand: dict[str, Any], scripts: dict[str, dict
     take_used = getattr(ctx.backend, "take_used", None) if getattr(ctx.backend, "standalone", False) else None
     paths = None
     if take_used is not None:
-        from saos.backend.rtc import unreconciled
-
         paths = ctx.backend.unverified()
         take_used()
     operands: set[str] = set()
@@ -831,7 +829,7 @@ def evaluate(ctx: ScriptContext, demand: dict[str, Any], scripts: dict[str, dict
         # 每项耗时写进结果，便于看出哪几项判定最慢、探索时值得单独测哪几项
         item = {k: v for k, v in spec.items() if k != "check"} | measured | {"duration_s": round(time.monotonic() - started, 2)}
         raw = take_used() if take_used is not None else frozenset()
-        used = unreconciled(raw) if take_used is not None else []
+        used = ctx.backend.unreconciled(raw) if take_used is not None else []
         operands.update(used)
         if used:
             item["operands_unverified"] = used

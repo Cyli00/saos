@@ -13,7 +13,7 @@ saos（simulate any optical system）让 AI agent 替你做光学设计。你用
 | Windows | 目前只支持 Windows（OpticStudio 和 ZOS-API 只有 Windows 版） |
 | [uv](https://docs.astral.sh/uv/) | 管理 Python 3.12 和依赖，所有命令都通过 `uv run` 执行 |
 | 支持技能的编程 agent | Claude Code、Cursor、Codex 等；agent 负责全部设计工作 |
-| Ansys Zemax OpticStudio 2024 R1.00 Premium | 交付阶段需要；rtc 复现不了的镜头（反射镜、坐标断点、非序列等）从建模起就需要 |
+| Ansys Zemax OpticStudio 2024 R1.00 Premium | 交付阶段需要；rtc 复现不了的镜头（非序列系统等）从建模起就需要 |
 | Chrome（可选） | 流程窗口优先用 Chrome 应用窗口打开，没有时用系统默认浏览器 |
 
 ### 步骤

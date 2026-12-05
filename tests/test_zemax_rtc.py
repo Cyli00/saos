@@ -110,8 +110,7 @@ def test_seidel_paraxial_and_distortion_operands_match_opticstudio(zos):
 
 def test_wizard_reference_writes_the_operand_opticstudio_does(zos):
     """向导的 reference 标签与 OpticStudio 24.1 写出的操作数一致：Centroid→OPDX、Chief Ray→OPDM、
-    Unreferenced→OPDC；rtc 不再接受 OpticStudio 没有的 Mean。只比操作数种类，不比行数：原生向导对轴上视场
-    只写 3 个光瞳点，rtc 写 9 个，这个结构差异另记 TODO。"""
+    Unreferenced→OPDC，操作数种类与原生向导相同。"""
     from saos.backend.rtc import RtcBackend
     from saos.protocol import ErrorCode, SaosError
 

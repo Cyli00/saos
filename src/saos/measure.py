@@ -48,7 +48,7 @@ def run(lens: Path, checks: list[Any], *, job_root: Path | None = None, demand_i
     Measure checks (a demand check's operand / metric form) on lens and, with demand, the job's demand checks
     (demand_ids, or every item entering G). Each item has value and trust, operands_unverified when it used any;
     an item rtc cannot compute has trust refused and an error."""
-    from saos.backend.rtc import RtcBackend, unreconciled
+    from saos.backend.rtc import RtcBackend
     from saos.parallel import WorkerContext
 
     lens = Path(lens)
@@ -79,7 +79,7 @@ def run(lens: Path, checks: list[Any], *, job_root: Path | None = None, demand_i
                     return {"value": None, "trust": "refused", "error": exc.message}
                 raise
             raw = backend.take_used()
-            used = unreconciled(raw)
+            used = backend.unreconciled(raw)
             provenance = {"unverified": paths, "operands_unverified": used}
             # 单个操作数按它实际依赖的路径分档（与 lens operand 同一规则）
             affecting = {"unverified_affecting": backend.affected_by(raw)} if single else {}

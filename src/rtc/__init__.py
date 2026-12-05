@@ -12,6 +12,17 @@
 - :mod:`rtc.analysis.rms` / :mod:`rtc.analysis.wave_export`：评价函数光瞳积分与分析数据导出
 - :mod:`rtc.analysis.diffraction`：FFT 像面、方向 OTF 与频率插值
 - :mod:`rtc.analysis.huygens` / :mod:`rtc.analysis.encircled`：平面波积分及有限像面内的能量
+- :mod:`rtc.analysis.fans`：横向、OPD 和入瞳像差的光线扇图
+- :mod:`rtc.analysis.spot`：点列、RMS/GEO 半径与像方光锥
+- :mod:`rtc.analysis.fieldcurve`：单边差分场曲、Coddington 焦移与校准畸变
+- :mod:`rtc.analysis.distortion` / :mod:`rtc.analysis.colour`：网格畸变、垂轴与纵向色差、色焦移
+- :mod:`rtc.analysis.footprint` / :mod:`rtc.analysis.cardinal`：足迹、渐晕与一阶基点
+- :mod:`rtc.analysis.sine_condition` / :mod:`rtc.analysis.biocular`：轴上正弦条件偏差、双眼会聚角
+- :mod:`rtc.analysis.illumination` / :mod:`rtc.analysis.energy`：像方相对照度、等效 F 数、几何能量与 MTF
+- :mod:`rtc.analysis.power`：参考光线在轴上时的逐面局部屈光度和焦长
+- :mod:`rtc.lens_data`：镜头数据与材料约束操作数
+- :mod:`rtc.surface_data`：孔径内的矢高、斜率、曲率和相位统计
+- :mod:`rtc.solves`：LDE 求解与拾取的原生记录和重算
 - :mod:`rtc.registry`：按 OpticStudio 评价函数参数约定登记的操作数，saos 的 rtc 后端按名字求值
 - :mod:`rtc.adtrace`：优化雅可比，给内核的单步播设计变量的切向种子
 - :mod:`rtc.optimize`：最小二乘设计（残差和雅可比），带约束的生产优化器在 :mod:`saos.backend.rtc_optim`
