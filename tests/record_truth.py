@@ -1,6 +1,7 @@
 """在真机 OpticStudio 上录离线回放用的真值。它是工具不是测试，pytest 不收集；改了处方、变体或录入项之后再跑。
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
+    uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
@@ -237,6 +238,54 @@ def record_doublet(zos) -> None:
     (FIXTURES / "doublet.json").write_text(json.dumps(data, indent=1, allow_nan=True), encoding="utf-8")
 
 
+def record_geometry(zos, variant):
+    directory = FIXTURES / "geometry"
+    directory.mkdir(exist_ok=True)
+    zos.build(prescription.normalize(variant.prescription()))
+    if variant.after:
+        variant.after(zos)
+    with tempfile.TemporaryDirectory(dir=directory) as folder:
+        saved = Path(folder) / "lens.zmx"
+        zos.export_native(saved)
+        lens = zmx.parse(saved)
+        waves = range(1, len(lens.active_wavelengths) + 1)
+        fields = fast_mod.field_points(lens)
+        pupils = [(0.0, 0.0), (0.1, -0.1), (-0.25, 0.45), (0.95, 0.0)]
+        chosen_fields = (fields[0], fields[-1])
+        if variant.name.endswith("_uncached"):
+            pupils.extend([(-0.95, 0.0), (0.0, 0.9), (0.0, -0.9), (0.6, 0.6), (-0.6, -0.6)])
+            chosen_fields = fields
+        rays = [(w, hx, hy, px, py) for w in waves for hx, hy in chosen_fields for px, py in pupils]
+        primary = lens.primary_wave
+        results = {
+            "source": "OpticStudio 24.1.0 ZOS-API", "variant": variant.name, "rays": rays,
+            "first_order": {str(w): {key: zos.operand(key, 0, w, []) for key in ("EFFL", "EPDI", "ENPP", "EXPP")}
+                            for w in waves}, "surfaces": [],
+            "opd": [[*ray, *(zos.operand(key, 0, ray[0], ray[1:]) for key in ("OPDC", "OPDX"))]
+                    for ray in rays if ray[0] == primary and ray[-2] < 0.9],
+        }
+        paraxial_ray = [0.0, 0.3, 0.0, 0.4]
+        results["paraxial_ray"] = [primary, *paraxial_ray]
+        for i in range(1, zos.system.LDE.NumberOfSurfaces):
+            rot, shift = zos.global_matrix(i)
+            glc = {key: zos.operand(key, i, 0, []) for key in ("GLCX", "GLCY", "GLCZ", "GLCA", "GLCB", "GLCC")}
+            glc["GLCR"] = [zos.operand("GLCR", i, j, []) for j in range(1, 10)]
+            results["surfaces"].append({
+                "index": i, "pose": [rot.ravel().tolist(), shift.tolist()], "glc": glc,
+                "semi_diameter": float(zos.system.LDE.GetSurfaceAt(i).SemiDiameter),
+                "local": _cells(zos.trace_batch(rays, i)),
+                "global": [[zos.operand(key, i, w, h) for key in ("RAGX", "RAGY", "RAGZ", "RAGA", "RAGB", "RAGC")] for w, *h in rays],
+                "paraxial": {key: zos.operand(key, i, primary, paraxial_ray) for key in ("PARY", "PATY")},
+            })
+        if variant.is_base:
+            saved.replace(case_variants.CASES / f"{variant.name}.zmx")
+        else:
+            results["zmx"] = zmx.decode_zmx_bytes(saved.read_bytes())
+        output = Path(folder) / "truth.json"
+        output.write_text(json.dumps(results, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8")
+        output.replace(directory / f"{variant.name}.json")
+
+
 def _chosen(variants, names: list[str]):
     known = {v.name: v for v in variants}
     unknown = [n for n in names if n not in known]
@@ -247,10 +296,11 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "doublet"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     args = parser.parse_args(argv)
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
+            else _chosen(case_variants.GEOMETRY, args.variants) if args.what == "geometry"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
     from saos.backend.zos import ZosBackend
 
@@ -265,6 +315,9 @@ def main(argv: list[str] | None = None) -> int:
                 data = record_case(zos, variant)
                 case_variants.save_truth(variant.name, data)
                 print(f"[{variant.name}] {data['operands']}\n  {_case_summary(data)}")
+            elif args.what == "geometry":
+                record_geometry(zos, variant)
+                print(f"[{variant.name}] recorded", flush=True)
             else:
                 thermal_variants.save_truth(variant.name, record_thermal(zos, variant))
                 print(f"[{variant.name}] recorded")

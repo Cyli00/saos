@@ -248,3 +248,67 @@ ALL: list[Variant] = [
       for key, ap in _APERTURES.items()],
 ]
 BY_NAME = {v.name: v for v in ALL}
+
+
+def _finite_fold(raw):
+    raw["object"]["thickness"] = 240
+    raw["fields"] = {"type": "object_height", "x": [0, 1.0], "y": [0, 3.0]}
+
+
+def _tilt_mirror(raw):
+    del raw["surfaces"][1]
+    raw["surfaces"][1]["decenter_tilt"] = {"before": {"tilt_x": 45}}
+
+
+def _decentred_stop(aiming, cache=True):
+    def edit(raw):
+        _iris_no_apertures(raw)
+        raw["ray_aiming"] = aiming
+        if not cache:
+            raw["ray_aiming_options"] = {"cache": False}
+        raw["surfaces"][5]["decenter_tilt"] = {"before": {"decenter_x": 0.35, "decenter_y": -0.21,
+                                                          "tilt_x": 6, "tilt_y": -4}, "after": "reverse"}
+        raw["surfaces"][5]["aperture"] = {"type": "rectangular", "x_half": 2.1, "y_half": 2.6}
+    return edit
+
+
+def _tilted_image(raw):
+    raw["surfaces"][-1].pop("solves")
+    raw["image"] = {"decenter_tilt": {"before": {"decenter_x": 0.12, "decenter_y": -0.26, "tilt_x": 3, "tilt_y": 4}}}
+
+
+def _misaligned_sequential(order, coordinate_break=False):
+    def edit(raw):
+        raw["surfaces"][-1].pop("solves")
+        values = (0.27, -0.41, 11, 12, -13)
+        if coordinate_break:
+            params = {f"par{i}": v for i, v in enumerate((*values, order), 1)}
+            raw["surfaces"].insert(1, {"type": "CoordinateBreak", "params": params, "thickness": 2.3})
+        else:
+            keys = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z")
+            before = dict(zip(keys, values))
+            before["order"] = "tilt_decenter" if order else "decenter_tilt"
+            after = dict(zip(keys, (-0.36, 0.49, -5, 6, 7))) if order else "reverse"
+            raw["surfaces"][1]["decenter_tilt"] = {"before": before, "after": after}
+    return edit
+
+
+def _consider_breaks(zos):
+    zos.system.SystemData.Advanced.ParaxialRays = zos.zosapi().SystemData.ParaxialRaysSetting.ConsiderCoordinateBreaks
+
+
+GEOMETRY = [
+    Variant("folded", "folded", "双断点、45° 平面反射、倾斜偏心折射元件、无限共轭"),
+    Variant("folded_finite", "folded", "有限共轭和物高视场", _finite_fold),
+    Variant("folded_surface_mirror", "folded", "镜面自身倾斜与前置断点的等价性", _tilt_mirror),
+    Variant("sequential_break_0", "sequential", "偏心后绕局部轴旋转", _misaligned_sequential(0, True)),
+    Variant("sequential_break_1", "sequential", "逆序旋转后偏心", _misaligned_sequential(1, True)),
+    Variant("sequential_break_consider", "sequential", "近轴光线考虑坐标断点", _misaligned_sequential(0, True), _consider_breaks),
+    Variant("sequential_reverse", "sequential", "面后反转面前姿态", _misaligned_sequential(0)),
+    Variant("sequential_explicit", "sequential", "面前逆序、面后显式姿态", _misaligned_sequential(1)),
+    Variant("sequential_tilted_image", "sequential", "倾斜像面和 OPD", _tilted_image),
+    *(Variant(f"iris_tilted_stop_{mode}", "iris", "偏心倾斜光阑的局部瞄准、半口径与面孔径", _decentred_stop(mode))
+      for mode in ("off", "paraxial", "real")),
+    *(Variant(f"iris_tilted_stop_{mode}_uncached", "iris", "关闭瞄准缓存后的局部光阑坐标", _decentred_stop(mode, False))
+      for mode in ("paraxial", "real")),
+]
