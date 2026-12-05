@@ -46,9 +46,10 @@ def test_finite_conjugate_rays(name):
             np.testing.assert_allclose(actual[:, 3:], expected[:, 10:], atol=1e-9, rtol=0)
         np.testing.assert_allclose(2 * system.pupil_reference()[1], data["operands"]["EPDI"], rtol=1e-9, atol=0)
 
-    if lens.field_type in ("ANGLE", "OP1") and not lens.telecentric_object and lens.aperture_type in ("OBNA", "EPD", "FLOA"):
-        op = Operands(system.primary_system())
-        np.testing.assert_allclose((op.expp(), op.expd()), [data["operands"][key] for key in ("EXPP", "EXPD")], atol=0, rtol=1e-9)
+    assert system.primary_system().entrance_pupil()[0] == pytest.approx(data["operands"]["ENPP"], rel=1e-9, abs=1e-9)
+    op = Operands(system.primary_system())
+    assert op.expp() == pytest.approx(data["operands"]["EXPP"], rel=1e-9, abs=0.)
+    assert op.expd() == pytest.approx(data["operands"]["EXPD"], rel=1e-9, abs=0.)
 
 
 @pytest.mark.parametrize("name", ["entrance_pupil_diameter-angle-real", "object_na-object_height-real", "object_na-angle-paraxial",

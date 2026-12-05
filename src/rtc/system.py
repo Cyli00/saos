@@ -331,7 +331,9 @@ class OpticalSystem:
     def field_slopes(self, hx, hy):
         """主波长下穿过入瞳中心的物方斜率，输入为归一化视场。"""
         sx, sy = self._field_scale()
-        x, y = np.asarray(hx) * sx, np.asarray(hy) * sy
+        return self._field_slopes_native(np.asarray(hx) * sx, np.asarray(hy) * sy)
+
+    def _field_slopes_native(self, x, y):
         if self.lens.field_type in ("ANGLE", "OP4"):
             if self.lens.field_type == "OP4" and (np.any(abs(x) >= 90) or np.any(abs(y) >= 90)):
                 raise NotImplementedError("backward theodolite fields")
@@ -535,17 +537,19 @@ class OpticalSystem:
 
                 return aimed_exit_probe(self, height, 0., maximum)
             field = np.array([height, -height])
+            span = self.object_thickness + ep
+            if self.finite_object and span == 0:
+                raise NotImplementedError("exit pupil probe at an object coincident with the entrance pupil")
+            if not self.has_pose and self.lens.field_type != "OP1":
+                _, slopes = self._field_slopes_native(zero, field)
+            else:
+                slopes = -field / span if self.finite_object else np.tan(np.deg2rad(field))
             if self.finite_object:
                 z = np.full(2, -self.object_thickness)
-                span = self.object_thickness + ep
-                y = -span * np.tan(np.deg2rad(field)) if not self.has_pose and self.lens.field_type in ("ANGLE", "OP4") else field
-                if span == 0:
-                    raise NotImplementedError("exit pupil probe at an object coincident with the entrance pupil")
-                slopes = -y / span
+                y = -span * slopes
             else:
                 z = np.full(2, ep)
                 y = zero
-                slopes = np.tan(np.deg2rad(field))
             d = np.column_stack((zero, slopes, np.ones(2)))
             d /= np.linalg.norm(d, axis=1)[:, None]
             start = (zero, y, z, d)
@@ -585,7 +589,7 @@ class OpticalSystem:
         """
         if self.stop is None:
             return 0.0, 1.0
-        if not self.has_pose and self.lens.field_type in ("ANGLE", "OP1", "OP4"):
+        if not self.has_pose and self.lens.field_type in ("ANGLE", "OP1", "OP4", "OP2", "OP3"):
             if self.lens.ray_aiming and any(v for i, v in enumerate(self.lens.pupil_shift) if i not in (0, 3)):
                 raise NotImplementedError("transverse pupil shift or compression in exit pupil probes")
             from .trace import _trace_block, launch
@@ -603,6 +607,13 @@ class OpticalSystem:
                 from .trace import aimed_exit_probe
 
                 block = aimed_exit_probe(self, 0., py[0], 0.)
+            elif self.lens.aperture_type == "CONE":
+                slope = py * np.tan(np.deg2rad(self.lens.aperture_value))
+                cosine = np.cos(np.arctan(slope))
+                # 真机出瞳探针从余弦反求正弦，极小锥角下的舍入进入 EXPD。
+                direction = np.column_stack((px, np.sqrt(1 - cosine*cosine), cosine))
+                start = px, px, np.full_like(px, -self.object_thickness), direction
+                block = _trace_block(self, px, py, start=start)
             else:
                 block = _trace_block(self, px, py, start=launch(self, px, py))
             if block.error[0] or block.n[0, -1] == 0:
@@ -715,8 +726,7 @@ class OpticalSystem:
     def float_stop_pupil_radius(self) -> float:
         """Float By Stop Size 的入瞳半径 = 光阑半口径 / |A|，A 是第 1 面到光阑面的近轴横向传递系数。
 
-        这是当前近轴实现；尚未对齐 UpdatePupil 追迹标定分支。
-        旧案例相符不足以覆盖分支映射，缺口见 iris/mirror 计划第 8 节。
+        同轴 sequential 在 85、0、−30 mm 物距下与 OpticStudio 标定一致；强光焦度及非同轴标定分支待对账。
         """
         if getattr(self, "_float_pupil_radius", None) is None:
             if self.stop is None:

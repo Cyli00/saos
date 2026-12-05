@@ -127,6 +127,13 @@ def record(zos, names, ctx, trace_rows):
         p = settings("entrance_pupil_diameter", "angle", "off")
         p["afocal"] = {"units": unit}
         cases[f"afocal-{unit}"] = p
+    for tele, angle, stop in product((False, True), (.25, 1, 4, 8, 12), (1, 2, 4)):
+        p = settings("object_cone_angle", "object_height", "off")
+        p["telecentric_object"] = tele
+        p["aperture"]["value"] = angle
+        p["surfaces"][-1].pop("stop")
+        p["surfaces"][stop-1]["stop"] = True
+        cases[f"pupil-cone-{int(tele)}-{angle}-{stop}"] = p
     missing = set(names) - cases.keys()
     if missing:
         raise ValueError(f"unknown modes variants: {sorted(missing)}")
