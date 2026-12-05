@@ -11,6 +11,7 @@ from . import geometry, zmx
 from .material import GlassCatalog, Medium, resolve
 
 _CATALOG: GlassCatalog | None = None
+AXIAL_PUPIL_PROBE_TYPES = frozenset({"STANDARD", "EVENASPH", "PARAXIAL", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "COORDBRK"})
 
 
 def catalog() -> GlassCatalog:
@@ -71,6 +72,9 @@ class Item:
 def _paraxial_slope(it, height, slope, n, axis):
     if it.type == "PARAXIAL" and it.focal:
         return (n * slope - height / it.focal) / it.n_after
+    if it.type == "PARAX_XY":
+        power = it.surface.params.get(1 if axis == "x" else 2, 0.)
+        return (n * slope - height * power) / it.n_after
     power = it.shape.vertex_curvature(axis) * (it.n_after - n)
     if it.shape.diffractive:
         power += it.shape.phase_power(it.wavelength)
@@ -364,7 +368,7 @@ class OpticalSystem:
         """逐面近轴追迹，见 :func:`paraxial_rays`。"""
         return paraxial_rays(self.items[k0:], y, u, self.n_before(k0) if n is None else n, axis)
 
-    def paraxial_path(self, xy, slopes, last=None):
+    def paraxial_path(self, xy, slopes, last=None, *, real_surfaces=False):
         """考虑坐标断点的近轴光线：在各面局部顶点平面上传递，返回 (x,y,ux,uy)。"""
         dtype = np.result_type(*xy, *slopes, float)
         point = np.array([*xy, 0.0], dtype=dtype)
@@ -377,6 +381,18 @@ class OpticalSystem:
             direction = rotation @ direction
             if abs(direction[2]) < 1e-15:
                 raise ValueError(f"paraxial ray is parallel to surface {it.index}")
+            if real_surfaces and getattr(it.shape, "real_paraxial_step", False):
+                from . import kernel
+
+                incoming = direction / np.linalg.norm(direction)
+                local = self.packed().local_surface(k, diffraction=getattr(it.shape, "paraxial_diffraction", True))
+                ray, error, _, _ = kernel.trace(local, *point, incoming)
+                if error[0]:
+                    raise ValueError(f"paraxial ray missed surface {it.index}")
+                point, direction = ray[0, 0, :3], ray[0, 0, 3:6]
+                direction = direction / direction[2]
+                rows.append((point[0], point[1], direction[0], direction[1]))
+                continue
             direction /= direction[2]
             point -= point[2] * direction
             for j, axis in enumerate(("x", "y")):
@@ -531,8 +547,10 @@ class OpticalSystem:
         if not np.isfinite(ep):
             raise NotImplementedError("tilted system with an entrance pupil at infinity")
 
+        paired = self.has_pose or any(getattr(it.shape, "real_exit_pupil", False) for it in self.items)
+
         def rays(height):
-            if self.lens.ray_aiming and not self.has_pose:
+            if self.lens.ray_aiming and not paired:
                 from .trace import aimed_exit_probe
 
                 return aimed_exit_probe(self, height, 0., maximum)
@@ -574,7 +592,7 @@ class OpticalSystem:
                 raise ValueError("exit pupil chief ray misses a surface")
             directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
         positions = np.column_stack((block.x[:, -1], block.y[:, -1], block.z[:, -1]))
-        if not self.has_pose:
+        if not paired:
             m, n = directions[0, 1:]
             return positions[0, 2] - positions[0, 1] * n / m if m else -np.inf
         parameters, _, rank, _ = np.linalg.lstsq(directions.T * [1.0, -1.0], positions[1] - positions[0], rcond=None)
@@ -584,12 +602,27 @@ class OpticalSystem:
     def exit_pupil(self) -> tuple[float, float]:
         """出瞳：光阑被其后各面成像。返回 (相对像面的位置, 相对光阑半口径的放大率)。
 
-        同轴时，轴旁主光线确定出瞳平面，轴上 Py=0.001 的实光线确定直径。
-        两条探针都忽略视场渐晕。非同轴位置取两条轴旁主光线的最近处，放大率仍用近轴值。
+        已对账的同轴面型用轴旁主光线与 Py=0.001 求位置、直径，探针忽略渐晕。Binary 2 用正负瞳高之差求直径。
+        其余面型保留近轴放大率；带位姿或指定双主光线探测的面型取两条主光线的最近处求位置。
         """
         if self.stop is None:
             return 0.0, 1.0
-        if not self.has_pose and self.lens.field_type in ("ANGLE", "OP1", "OP4", "OP2", "OP3"):
+        special_pupil = any(getattr(it.shape, "real_exit_pupil", False) for it in self.items)
+        if not self.has_pose and any(it.surface.type == "BINARY_2" for it in self.items):
+            from .trace import trace
+
+            position = self._real_exit_position()
+            if not np.isfinite(position):
+                return position, float("inf")
+            # 24.1 的 EXPP/EXPD 用实光线：N=0 时首项只影响近轴光焦度。
+            step = 0.001
+            block = trace(self, [0., 0.], [-step, step])
+            if np.any(block.error) or np.any(block.n[:, -1] == 0):
+                raise ValueError("Binary 2 exit pupil sampling rays missed the image")
+            hits = block.y[:, -1] + block.m[:, -1]/block.n[:, -1] * (position-block.z[:, -1])
+            diameter = abs(hits[1]-hits[0])/step
+            return position, diameter/(2*self.stop_pupil_radius())
+        if not self.has_pose and all(it.type in AXIAL_PUPIL_PROBE_TYPES for it in self.items) and self.lens.field_type in ("ANGLE", "OP1", "OP4", "OP2", "OP3"):
             if self.lens.ray_aiming and any(v for i, v in enumerate(self.lens.pupil_shift) if i not in (0, 3)):
                 raise NotImplementedError("transverse pupil shift or compression in exit pupil probes")
             from .trace import _trace_block, launch
@@ -631,10 +664,11 @@ class OpticalSystem:
         yB, uB = r2[-1][0], r2[-1][2]
         # 出瞳在过光阑中心的光线（B）与光轴的交点；放大率取光阑边缘出发的光线（A）在那里的高度。
         # 此前取 A、B 两条线的交点，与 OpticStudio 不符（piB 的 EXPP：旧 +0.2665，新 −0.226188 与 golden 一致）
+        real = self.has_pose or special_pupil
         if abs(uB) < 1e-300:
-            return self._real_exit_position() if self.has_pose else float("-inf"), float("inf")
+            return self._real_exit_position() if real else float("-inf"), float("inf")
         z = -yB / uB                  # 相对像面的偏移（负为在像面之前）
-        return self._real_exit_position() if self.has_pose else z, abs(yA + uA * z)
+        return self._real_exit_position() if real else z, abs(yA + uA * z)
 
     # ---- 视场渐晕因子 ----
     def vignetting_factors(self, hx, hy) -> np.ndarray:
@@ -678,6 +712,11 @@ class OpticalSystem:
         return qx * c - qy * s, qx * s + qy * c
 
     # ---- 孔径 ----
+    def angular_frequency_cutoff(self):
+        """无焦像空间中每系统角度单位的截止频率。"""
+        diameter = 2 * self.exit_pupil()[1] * self.stop_pupil_radius()
+        return diameter * zmx.RADIANS_PER_UNIT[self.lens.afocal_unit] / (.001 * self.wavelength)
+
     def pupil_weight(self, px, py):
         """切趾的相对功率，取应用视场渐晕前的归一化光瞳坐标。"""
         rho2 = np.asarray(px)**2 + np.asarray(py)**2

@@ -19,7 +19,7 @@ from . import dual as D
 from . import geometry, kernel
 from .system import OpticalSystem, conjugate_power, fno_pupil_radius, na_pupil_radius, paraxial_rays, stop_transfer
 from .zmx import TILT_FIELDS, TiltDecenter
-from .trace import aim_by_position, cone_direction, launched, paraxial_lens_phase
+from .trace import aim_by_position, cone_direction, launched, lens_phase
 
 
 @dataclass(frozen=True)
@@ -469,7 +469,7 @@ def _run(system, primary, reference, variables, qx, qy, hx, hy, do_aim, thicknes
 
 
 def _phases(system, out, tangents, slot, chief_out, chief_tangents, row, reference, P):
-    """各面累计的理想透镜相位，以同视场主光线为零；公式与浮点追迹共用 trace.paraxial_lens_phase。"""
+    """各面累计的理想透镜相位，以同视场主光线为零；公式与浮点追迹共用 trace.lens_phase。"""
     def column(values, derivatives, k, c):
         return D.Dual(values[:, k, c], np.moveaxis(derivatives[:, slot[k], :, c], 0, 1))
 
@@ -477,10 +477,10 @@ def _phases(system, out, tangents, slot, chief_out, chief_tangents, row, referen
     accumulated = D.Dual(np.zeros(n_ray), np.zeros((P, n_ray)))
     result = []
     for k, it in enumerate(system.items):
-        if it.type == "PARAXIAL" and it.focal:
+        if it.type == "PARAX_XY" or (it.type == "PARAXIAL" and it.focal):
             ray = [column(out, tangents, k, c) for c in (0, 1, 3, 4, 5)]
             chief = [column(chief_out, chief_tangents, k, c)[row] for c in (0, 1, 3, 4, 5)]
-            accumulated = accumulated + paraxial_lens_phase(reference[k].focal, system.n_before(k), it.n_after, *ray, *chief)
+            accumulated = accumulated + lens_phase(reference[k], system.n_before(k), it.n_after, *ray, *chief)
         result.append(accumulated)
     return result
 
@@ -505,7 +505,7 @@ def trace_ad(system: OpticalSystem, px, py, variables: list[Variable], theta,
     links = _links(system, variables)
     index = [it.index for it in system.items]
     wanted = set(range(len(index))) if surfaces is None else {index.index(s) for s in surfaces}
-    lenses = [k for k, it in enumerate(system.items) if it.type == "PARAXIAL" and it.focal]
+    lenses = [k for k, it in enumerate(system.items) if it.type == "PARAX_XY" or (it.type == "PARAXIAL" and it.focal)]
     common = (primary, reference, variables)
     tail = (do_aim, thickness, primary_thickness, links, wanted | set(lenses))
     out, tangents, slot, error, vig = _run(system, *common, qx, qy, hx, hy, *tail)

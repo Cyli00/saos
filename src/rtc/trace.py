@@ -89,11 +89,33 @@ def paraxial_lens_phase(f, n1, n2, x, y, l, m, n, xc, yc, lc, mc, nc):
             - _lens_phase_step(x, y, tx2 + x / f, ty2 + y / f, xc, yc, tcx2 + xc / f, tcy2 + yc / f, n1))
 
 
+_GAUSS_POINTS, _GAUSS_WEIGHTS = np.polynomial.legendre.leggauss(12)
+
+
+def lens_phase(item, n1, n2, x, y, l, m, n, xc, yc, lc, mc, nc):
+    """沿主光线到取样光线的面内线段积分方向余弦差，兼容两轴独立的光焦度。"""
+    if item.type == "PARAXIAL":
+        return paraxial_lens_phase(item.focal, n1, n2, x, y, l, m, n, xc, yc, lc, mc, nc)
+    px, py = (item.surface.params.get(i, 0.) for i in (1, 2))
+    dx, dy = x - xc, y - yc
+    ux, uy = n2 * lc / nc, n2 * mc / nc
+    du, dv = n2 * l / n - ux, n2 * m / n - uy
+    phase = 0.
+    for node, weight in zip(_GAUSS_POINTS, _GAUSS_WEIGHTS):
+        t = (node + 1.) * 0.5
+        ax, ay = ux + t * du, uy + t * dv
+        bx, by = ax + px * (xc + t * dx), ay + py * (yc + t * dy)
+        after = (ax * dx + ay * dy) / D.sqrt(1. + (ax * ax + ay * ay) / (n2 * n2))
+        before = (bx * dx + by * dy) / D.sqrt(1. + (bx * bx + by * by) / (n1 * n1))
+        phase = phase + (after - before) * (0.5 * weight)
+    return phase
+
+
 def _paraxial_phase(system: OpticalSystem, block: "RayBlock", hx, hy, aim) -> np.ndarray:
     """各面累计的理想透镜相位（mm），以同视场主光线为零。OPD Mode 1 的波前要加上它，批量追迹的 OPL 列不含它
     （golden 逐条差 ≤ 2e-12 mm）。此前用近轴近似 −r²/(2f)：f = 50、r = 4 时边缘差 0.46 waves。"""
     phase = np.zeros_like(block.x)
-    if not any(it.type == "PARAXIAL" and it.focal for it in system.items):
+    if not any(it.type == "PARAX_XY" or (it.type == "PARAXIAL" and it.focal) for it in system.items):
         return phase
     fields, inv = np.unique(np.stack([hx, hy], axis=1), axis=0, return_inverse=True)
     inv = np.ravel(inv)
@@ -102,9 +124,9 @@ def _paraxial_phase(system: OpticalSystem, block: "RayBlock", hx, hy, aim) -> np
     acc = 0.0
     with np.errstate(divide="ignore", invalid="ignore"):
         for k, it in enumerate(system.items):
-            if it.type == "PARAXIAL" and it.focal:
-                acc = acc + paraxial_lens_phase(
-                    it.focal, system.n_before(k), it.n_after,
+            if it.type == "PARAX_XY" or (it.type == "PARAXIAL" and it.focal):
+                acc = acc + lens_phase(
+                    it, system.n_before(k), it.n_after,
                     block.x[:, k], block.y[:, k], block.l[:, k], block.m[:, k], block.n[:, k],
                     chief.x[inv, k], chief.y[inv, k], chief.l[inv, k], chief.m[inv, k], chief.n[inv, k])
             phase[:, k] = acc

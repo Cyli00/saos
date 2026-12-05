@@ -4,7 +4,7 @@ The outcome of an analysis job is the user's question answered: each number with
 
 ## Set up
 
-Create the job with `--mode analyse`, copy each lens in with `lens import` and load one at a time. Before the first number, run `uv run saos backends --lens <file> --job J` on each lens: `backend` says where it computes, `unreconciled` lists the paths `computed_by` will name, and `carried_unread` lists settings in the file that rtc saves back but never applies. A question that depends on one of those settings (transmission through coatings, a polarised source) is answered on OpticStudio.
+Create the job with `--mode analyse`, copy each lens in with `lens import` and load one at a time. Before the first number, run `uv run saos backends --lens <file> --job J` on each lens: `backend` says where it computes, `unreconciled` lists the paths `computed_by` will name, and `carried_unread` lists settings that rtc carries over without interpreting. CODA reads the coating and polarization of an imported sequential lens. Use OpticStudio for image analyses that require polarization weighting.
 
 ## Say what the number is before computing it
 

@@ -168,7 +168,6 @@ def test_saved_lens_keeps_merit_rows_variables_and_carried_lines(tmp_path):
     backend.save_as(target)
     text = decode_text(target.read_bytes())
     source = decode_text((CASES / "sequential.zmx").read_bytes())
-    # rtc 不建模的文件头行原样带过去
     for line in source.splitlines():
         if line.startswith(("POLS", "GSTD", "COFN")):
             assert line.strip() in text
@@ -237,15 +236,14 @@ def test_search_stops_early_when_checkpoint_gain_is_below_rel():
 
 
 @needs_glass
-def test_description_fingerprint_matches_opticstudio_apart_from_unread_settings():
+def test_description_fingerprint_includes_the_native_system_settings():
     recorded = json.loads((RTC_FIXTURES / "doublet.json").read_text(encoding="utf-8"))
     desc = _loaded(RTC_FIXTURES / "doublet.zmx").describe_model(None)
     approved = model_gate.fingerprint(recorded["model"])
     assert model_gate.fingerprint_changes(approved, model_gate.fingerprint(desc), desc) == []
-    assert sorted(desc["unread"]) == ["coating_file", "polarization"]
-    # OpticStudio 自己的描述没有 unread：复测时这两项照常比较
-    assert model_gate.fingerprint_changes(approved, model_gate.fingerprint(desc), recorded["model"]) == \
-        ["coating_file", "polarization"]
+    assert desc["unread"] == []
+    for key in ("apodization", "polarization", "coating_file"):
+        assert desc[key] == recorded["model"][key]
 
 
 @needs_glass

@@ -138,14 +138,14 @@ def test_prescription_items_rtc_cannot_build_are_listed_together():
     # 反射面、矩形孔径与渐晕因子已放行；蜘蛛等孔径未对账，和膜层、未实现的面型一起拒绝
     raw = _singlet()
     raw["surfaces"][0]["coating"] = "AR"
-    raw["surfaces"][1]["type"] = "oddasphere"
+    raw["surfaces"][1]["type"] = "userdefined"
     # 同一面只报第一个问题，蜘蛛孔径单独放一面
     raw["surfaces"].insert(1, {"radius": "inf", "thickness": 1, "aperture": {"type": "spider", "arms": 4, "width": 1}})
     with pytest.raises(SaosError) as exc:
         _built(raw)
     assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
     problems = " | ".join(exc.value.details["problems"])
-    assert "coating" in problems and "oddasphere" in problems and "spider" in problems
+    assert "coating" in problems and "userdefined" in problems and "spider" in problems
 
 
 def _mirror_lens(**changes) -> dict:
@@ -188,7 +188,7 @@ def test_a_mirror_cannot_be_added_or_removed_on_a_built_lens():
 def test_operands_rtc_does_not_compute_are_refused():
     backend = _built(_singlet())
     with pytest.raises(SaosError) as exc:
-        backend.operand("MTFT", 0, 0, [])
+        backend.operand("MTHA", 0, 0, [])
     assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
     backend.operand("TOTR", 0, 0, [])
     prov = backend.provenance()

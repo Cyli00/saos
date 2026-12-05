@@ -266,19 +266,16 @@ def test_default_opd_matches_opticstudio_on_a_curved_first_surface():
 
 def test_backend_wavefront_rms_matches_opticstudio_within_sampling():
     # 真值是把 fields 里的数当视场单位（度）传给 ctx.wavefront_rms 录的，这里按同样的调用回放；
-    # OpticStudio 取 Zernike 分析的 RMS (to centroid)，取样不同，所以只到 0.5 %
     record = _truth("sequential_opd")
     backend = RtcBackend(CASES / "sequential.zmx", standalone=True)
     got = backend.wavefront_rms(record["primary_wave"], [tuple(p) for p in record["fields"]])
-    assert got == pytest.approx(record["wavefront_rms"], rel=5e-3)
+    assert got == pytest.approx(record["wavefront_rms"], abs=1e-8)
     assert "WAVEFRONT_RMS" in backend.provenance()["operands_unverified"]
 
 
-def test_backend_wavefront_rms_refuses_mirrors_and_unknown_fields():
+def test_backend_wavefront_rms_on_a_mirror_and_unknown_field():
     backend = RtcBackend(CASES / "reflective.zmx", standalone=True)
-    with pytest.raises(SaosError) as err:
-        backend.wavefront_rms(1, [1])
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED
+    assert backend.wavefront_rms(1, [1])[0] > 0
     with pytest.raises(SaosError) as err:
         RtcBackend(CASES / "sequential.zmx", standalone=True).wavefront_rms(1, [4])
     assert err.value.code == ErrorCode.BAD_ARGS

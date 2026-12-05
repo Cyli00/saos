@@ -2,9 +2,12 @@
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
+    uv run python tests/record_truth.py surfaces [变体 ...] → tests/fixtures/rtc/surfaces/
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
+    uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
+    uv run python tests/record_truth.py polar [变体 ...]    → tests/fixtures/rtc/polar/
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
 不写变体名时录全部；变体名见 tests/case_variants.py、tests/thermal_variants.py。会启动一个 standalone OpticStudio。
@@ -23,7 +26,9 @@ from datetime import date
 from pathlib import Path
 
 import case_variants
+import surface_truth
 import thermal_variants
+import wave_truth
 from rtc import zmx
 from saos import fast as fast_mod
 from saos import prescription
@@ -298,12 +303,18 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "modes"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "modes"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
+    parser.add_argument("--codev", action="store_true", help="also cross-check sequential MTF on CODE V (wave only)")
     args = parser.parse_args(argv)
+    if args.codev and args.what != "wave":
+        parser.error("--codev is only available with wave")
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
+            else _chosen(wave_truth.variants(), args.variants) if args.what == "wave"
             else _chosen(case_variants.GEOMETRY, args.variants) if args.what == "geometry"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
+    if args.what == "surfaces" and (unknown := set(args.variants) - surface_truth.VARIANTS.keys()):
+        parser.error(f"unknown surfaces: {sorted(unknown)}")
     recorders = []
     if args.what == "optim":
         import optim_constraint_truth
@@ -329,6 +340,10 @@ def main(argv: list[str] | None = None) -> int:
     zos = ZosBackend()
     try:
         zos.start()
+        if args.what == "polar":
+            import polar_truth
+
+            polar_truth.record(zos, args.variants)
         for record in recorders:
             record(zos)
         if args.what == "modes":
@@ -339,6 +354,10 @@ def main(argv: list[str] | None = None) -> int:
             from record_rays import record
 
             record(zos, args.variants)
+        if args.what == "surfaces":
+            for name in args.variants or surface_truth.VARIANTS:
+                surface_truth.record(zos, name, FIXTURES / "surfaces", _cells)
+                print(f"[{name}] recorded", flush=True)
         if args.what == "doublet":
             record_doublet(zos)
             print(f"wrote {FIXTURES / 'doublet.json'}")
@@ -347,6 +366,22 @@ def main(argv: list[str] | None = None) -> int:
                 data = record_case(zos, variant)
                 case_variants.save_truth(variant.name, data)
                 print(f"[{variant.name}] {data['operands']}\n  {_case_summary(data)}")
+            elif args.what == "wave" and variant.name in wave_truth.POSED:
+                wave_truth.posed(zos, variant)
+                print(f"[{variant.name}] recorded", flush=True)
+            elif args.what == "wave":
+                wave_truth.record(zos, variant)
+                if variant.is_base and variant.case != "non_sequential":
+                    zos.load(case_variants.CASES / f"{variant.name}.zmx")
+                    wave_truth.diffraction(zos, variant.name)
+                    if variant.name in ("sequential", "iris", "reflective"):
+                        wave_truth.diffraction_sampling(zos, variant.name)
+                        wave_truth.grouped_zernike(zos, variant.name)
+                        wave_truth.energy_sampling(zos, variant.name)
+                        wave_truth.energy_and_apodization(zos, variant.name)
+                elif not variant.is_base and variant.case != "non_sequential":
+                    wave_truth.variant_diffraction(zos, variant.name)
+                print(f"[{variant.name}] recorded", flush=True)
             elif args.what == "geometry":
                 record_geometry(zos, variant)
                 print(f"[{variant.name}] recorded", flush=True)
@@ -355,6 +390,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[{variant.name}] recorded")
     finally:
         zos.close()
+    if args.codev:
+        wave_truth.codev_mtf()
     return 0
 
 

@@ -126,10 +126,12 @@ def test_cached_and_shifted_coaxial_exit_pupils(name):
 
 
 @pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("afocal-*.json")))
-def test_afocal_fans_spot_and_angular_frequency(name):
+def test_afocal_fans_spot_and_angular_frequency(name, tmp_path):
     from rtc import psf
     from rtc.analysis.fans import ray_fans
     from rtc.analysis.spot import standard_spot
+
+    from saos.backend.rtc import RtcBackend
 
     data = read(name)
     lens = zmx.parse_text(data["zmx"])
@@ -142,6 +144,15 @@ def test_afocal_fans_spot_and_angular_frequency(name):
     system = OpticalSystem(lens, lens.active_wavelengths[1][0])
     _, _, step = psf.otf_fft(system, 0, 1, n=32)
     assert 31*step == pytest.approx(data["operands"]["EXPD"] / (.001*system.wavelength) * zmx.RADIANS_PER_UNIT[lens.afocal_unit], rel=1e-9)
+    file = tmp_path / "afocal.zmx"
+    file.write_text(data["zmx"], encoding="utf8")
+    backend = RtcBackend(file, standalone=True)
+    result = backend.analysis("FftMtf", {"Field": 3, "Wavelength": 2, "SampleSize": "S_32x32"}, tmp_path / "mtf.txt")
+    curve, = result["series"]
+    assert curve["x_label"] == f"Angular Frequency in cycles per {lens.afocal_unit}"
+    np.testing.assert_allclose(curve["x"][::30], truth["mtf"]["x"], rtol=1e-12)
+    for axis, expected in truth["mtf"]["y"].items():
+        np.testing.assert_allclose(curve["y"][axis][::30], expected, rtol=1e-6, atol=1e-10)
 
 
 @pytest.mark.parametrize("unit", ["radians", "degrees", "arcminutes"])

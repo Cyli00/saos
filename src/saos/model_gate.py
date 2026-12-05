@@ -243,7 +243,6 @@ def fingerprint_changes(approved: dict, current: dict, desc: dict | None = None)
     if a.get("mode") != b.get("mode"):
         return ["mode"]
     _align(a, b)
-    # rtc 实例读不出的系统设置（偏振、切趾、膜层文件）不比较：rtc 存盘原样带过去，交付前在 OpticStudio 上复测时核对
     for key in (desc or {}).get("unread") or ():
         a.pop(key, None)
         b.pop(key, None)

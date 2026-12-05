@@ -124,8 +124,7 @@ def _pupil_grids(systems, size):
 
 def _cutoff(system, hx, hy):
     if system.lens.afocal_unit:
-        diameter = 2 * system.exit_pupil()[1] * system.stop_pupil_radius()
-        return diameter * RADIANS_PER_UNIT[system.lens.afocal_unit] / (system.wavelength * .001)
+        return system.angular_frequency_cutoff()
     c = trace(system, 0., 0., hx, hy)
     if c.error[0]:
         raise ValueError("chief ray lost")

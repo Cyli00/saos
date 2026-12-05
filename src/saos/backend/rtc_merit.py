@@ -22,7 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from rtc import lens_data
+from rtc import coating_operands, lens_data
 from saos.protocol import ErrorCode, SaosError
 
 # 不参与评价函数值的行
@@ -35,6 +35,7 @@ BOUNDARY = {
     "PMGT": ("PMVA", ">"), "PMLT": ("PMVA", "<"),
     "OPGT": ("OPVA", ">"), "OPLT": ("OPVA", "<"),
     **{name: (name, direction) for name, direction in lens_data.BOUNDARIES.items()},
+    **{name: (name, direction) for name, direction in coating_operands.BOUNDARIES.items()},
 }
 LENS_DATA = frozenset({"CTVA", "CVVA", "COVA", "PMVA"})
 ARITHMETIC = frozenset({"OPVA", "SUMM", "DIFF", "PROD", "DIVI", "ABSO", "SQRT", "CONS"})
@@ -254,6 +255,7 @@ class Evaluator:
         from saos.backend.rtc import RAY_OPERANDS
 
         traces = self._traces(segment)
+        zernike_end = segment.lo
         trad_y = 0.0
         try:
             contrast = self._contrast(rows, segment)
@@ -283,6 +285,26 @@ class Evaluator:
                     ray = entry["index"][(float(r.params[4]), float(r.params[5]))]
                     values[k] = self.backend._ray_value(r.type, self.backend._index(r.int1), entry["system"], entry["block"], ray,
                                                         tuple(r.params[2:6]))
+                elif r.type == "ZERN":
+                    if k >= zernike_end:
+                        from rtc.analysis.zernike import group_values
+                        from rtc.registry import Request
+                        from saos.backend.rtc import _Source
+
+                        zernike_end = k + 1
+                        while zernike_end < segment.hi:
+                            other = rows[zernike_end]
+                            if other.type != "ZERN" or other.int2 != r.int2 or other.data != r.data:
+                                break
+                            zernike_end += 1
+                        request = Request(_Source(self.backend), r.int1, r.int2, tuple(r.data))
+                        try:
+                            values[k:zernike_end] = group_values(request, [row.int1 for row in rows[k:zernike_end]])
+                        except NotImplementedError as exc:
+                            raise unsupported(str(exc)) from exc
+                        except ValueError as exc:
+                            failed.update({index: str(exc) for index in range(k, zernike_end)})
+                        self.backend._used.add("ZERN")
                 elif r.type in BOUNDARY:
                     how, direction = BOUNDARY[r.type]
                     found = self._actual(how, r, values)
@@ -470,6 +492,8 @@ class Evaluator:
         if how == "ZTHI":
             return [("configurations", self.backend.operand("ZTHI", r.int1, r.int2, r.data))]
         try:
+            if how in coating_operands.BOUNDARIES:
+                return coating_operands.components(self.backend.lens, how, r.int1, r.int2)
             actual = lens_data.components(self.backend._system(self.backend.lens.primary_wave), how, r.int1, r.int2, r.data)
         except NotImplementedError as exc:
             raise unsupported(f"{how}: {exc}") from exc

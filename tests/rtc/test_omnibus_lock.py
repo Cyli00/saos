@@ -18,7 +18,7 @@ import pytest
 
 import omnibus
 from case_variants import BY_NAME
-from rtc import adtrace, firstorder, geometry, kernel, zmx
+from rtc import adtrace, firstorder, geometry, zmx
 from rtc import trace as tracing
 from rtc.adtrace import Variable
 from rtc.material.types import Mirror, Model
@@ -106,9 +106,12 @@ def test_the_rays_reach_every_aperture_they_are_meant_to_test(mode):
 # ---------------------------------------------------------------- 雅可比：与中心差分比，不依赖快照
 
 
-def _variables(system) -> list[Variable]:
+def _variables(system, declared=False) -> list[Variable]:
     out = []
     for k, it in enumerate(system.items[:-1]):
+        if declared:
+            out.extend(Variable(k, "param", p) for p in sorted(it.surface.variable_params))
+            continue
         if it.surface.curvature:
             out.append(Variable(k, "curvature"))
         if it.surface.conic:
@@ -121,8 +124,8 @@ def _variables(system) -> list[Variable]:
     return out
 
 
-def _step(variable: Variable, value: float) -> float:
-    return {"curvature": 1e-7, "thickness": 1e-5, "conic": 1e-5, "semi_diameter": 1e-5}.get(variable.field, 1e-6 * max(abs(value), 1e-3))
+def _step(variable: Variable, value: float, param_scale: float) -> float:
+    return {"curvature": 1e-7, "thickness": 1e-5, "conic": 1e-5, "semi_diameter": 1e-5}.get(variable.field, 1e-6 * max(abs(value), param_scale))
 
 
 JACOBIAN_MODES = [m.name for m in omnibus.MODES]
@@ -134,7 +137,7 @@ def test_jacobian_matches_central_differences(name, wave):
     systems = omnibus.systems(omnibus.BY_NAME[name])
     lens = next(iter(systems.values())).lens
     system = systems[lens.primary_wave] if wave == "primary" else systems[min(systems)]
-    variables = _variables(system)
+    variables = _variables(system, declared=name.startswith("series_"))
     theta = np.array([v.value(system) for v in variables])
     rays = _rays(system, lens)
     image = system.items[-1].index
@@ -146,7 +149,7 @@ def test_jacobian_matches_central_differences(name, wave):
         tx, ty = system.aim_target(*system.vignetted_pupil(rays[:, 2], rays[:, 3], rays[:, 0], rays[:, 1]))
         alive &= np.abs(base.x[:, system.stop] - tx) + np.abs(base.y[:, system.stop] - ty) < 1e-8
     for j, variable in enumerate(variables):
-        h = _step(variable, theta[j])
+        h = _step(variable, theta[j], 1.0 if name.startswith("series_") else 1e-3)
         plus, minus = theta.copy(), theta.copy()
         plus[j] += h
         minus[j] -= h
@@ -239,12 +242,11 @@ def test_binary_phase_terms_beyond_the_term_count_have_no_derivative():
     assert np.all(got["x"].d[1] == 0.0) and np.all(got["opl"].d[1] == 0.0)
 
 
-@pytest.mark.parametrize("param", [0, 13, 14])
-def test_binary_parameters_without_a_derivative_are_refused_as_variables(param):
-    """级次、项数、归一化半径改变追迹结果，但切向没有实现：报错，不给静默的零列。"""
+@pytest.mark.parametrize("param,error", [(0, NotImplementedError), (13, ValueError)])
+def test_discrete_binary_parameters_are_refused_as_variables(param, error):
     system = _single_surface("BINARY_2", n2=1.5, curvature=0.02, params={0: 1.0, 13: 1.0, 14: 5.0, 15: -80.0})
     variables = [Variable(0, "param", param)]
-    with pytest.raises(NotImplementedError, match="没有实现导数"):
+    with pytest.raises(error, match="discrete"):
         adtrace.trace_ad(system, [0.5], [0.0], variables, np.array([variables[0].value(system)]))
 
 
@@ -352,7 +354,6 @@ def test_binary_normalization_radius_defaults_to_100(params):
     """OpticStudio 24.1（2026-11-05）：r_n 缺省或写 0 时读数和写 100 相同，写 1 时不同。"""
     explicit = _single_surface("BINARY_2", n2=1.5, curvature=0.02, params={**params, 14: 100.0})
     default = _single_surface("BINARY_2", n2=1.5, curvature=0.02, params=params)
-    assert default.items[0].shape.row()[kernel.RN] == 100.0
     px, py = _unit_rays()
     assert tracing.trace(default, px, py, 0.0, 1.0).m == pytest.approx(tracing.trace(explicit, px, py, 0.0, 1.0).m, abs=1e-15)
 
