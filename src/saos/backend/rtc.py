@@ -2105,7 +2105,8 @@ class RtcBackend(Backend):
         """当前镜头处评价函数对各变量的雅可比，局部优化每一步用的就是它（切向与逐行差分回退，可用 difference 强制前向差分）。
         residuals[i] = √权重·(值 − 目标)，对应 rows[i] 行；jacobian[i][j] = ∂residuals[i]/∂variables[j]。边界类行不进残差，
         在 constraints 里：values ≥ 0 为满足，jacobian 同样按变量排列。镜头算完后回到原值。
-        The Jacobian of the merit function at the current lens, the one each local-optimisation step uses. method="difference" requests forward differences. differenced_rows lists the one-based fallback rows. residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
+        The Jacobian of the merit function at the current lens, the one each local-optimisation step uses. method="difference" requests forward differences.
+        differenced_rows lists the one-based fallback rows. residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
         jacobian[i][j] = d residuals[i] / d variables[j]. Boundary rows are constraints (values >= 0 when met) with their
         own Jacobian. variable_effects gives the change of every raw row value and the merit per unit variable.
         Singular values use the unscaled residual Jacobian; condition_number is null for a deficient column rank.
@@ -2166,14 +2167,14 @@ class RtcBackend(Backend):
 
     def optimize_search(self, kind: str, cores: int | None = None, *, max_seconds: float,
                         on_progress=None, should_cancel=None, rel: float | None = None) -> dict[str, Any]:
-        """Hammer 或全局搜索（rtc_optim.search），到 max_seconds 或取消为止；结束后镜头是找到的最好解。找到的系统写在镜头文件旁
-        （全局搜索 GLOPT_NNNN.zmx 按评价函数从小到大，Hammer 为 <镜头>_0000_HAMMER.zmx），由后台进程归档，同 OpticStudio。
-        Hammer or global search until max_seconds or a cancel; the lens ends on the best solution. The systems found are
+        """Hammer、多启动或逃逸函数搜索（rtc_optim.search），到 max_seconds 或取消为止；结束后镜头是找到的最好解。找到的系统写在镜头文件旁
+        （多启动和逃逸搜索 GLOPT_NNNN.zmx 按评价函数从小到大，Hammer 为 <镜头>_0000_HAMMER.zmx），由后台进程归档，同 OpticStudio。
+        Hammer, multi-start or escape-function search until max_seconds or a cancel; the lens ends on the best solution. The systems found are
         written next to the lens file for the daemon to archive, as OpticStudio does."""
         from saos.backend import rtc_optim
         from saos.budget import outcome
 
-        lens = self._designing("Hammer and global search")
+        lens = self._designing("optimisation search")
         problem = self._problem()
         before = [self._material_text(s) for s in lens.surfaces]
         result = rtc_optim.search(problem, kind, max_seconds=max_seconds, substitutes=self._substitutes(),

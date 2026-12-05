@@ -1,5 +1,5 @@
-"""rtc 实例的优化器：带精确约束的阻尼最小二乘，以及在它之上的 Hammer 与全局搜索。
-Optimisers of the rtc instance: damped least squares with exact constraints, and Hammer and global search on top of it.
+"""rtc 的局部和全局优化器，提供带精确约束的阻尼最小二乘、正交采样、Hammer、多启动和逃逸搜索。
+Local and global rtc optimisers include constrained damped least squares, orthogonal sampling, Hammer, multi-start and escape search.
 
 局部优化（学 CODE V AUT 的做法）：评价函数里的目标行（非边界类、权重 > 0）组成残差 r = √W·(V − T)；边界类行
 （CTGT、MNCG、OPGT…，权重 > 0）不进残差，而是不等式约束 g ≥ 0，每步在线性化的约束下用有效集与拉格朗日乘子求解
@@ -10,10 +10,10 @@ Local optimisation (after CODE V's AUT): target rows form the residual; boundary
 held exactly through an active set with Lagrange multipliers in the linearised step. Hybrid tangent Jacobian with a per-row difference fallback.
 
 Hammer：反复扰动当前最好解（有换料变量时同时随机换一面玻璃为目录里 n、V 最近的几种之一），再局部优化，更好就留下。
-全局搜索：从大幅扰动的多个起点各自局部优化，保留评价函数最小的 10 个。两者都只比较满足全部约束的解，直到时间用完或取消。
+全局搜索：从大幅扰动的多个起点各自局部优化，保留评价函数最小的 10 个。逃逸搜索在已访问解上加排斥残差，再用原评价函数精修和排名。全局方法比较满足约束的解，直到预算用完、进展停滞或取消。
 Hammer perturbs the best solution (swapping one glass to a near neighbour when material substitution is on) and
-re-optimises; global search optimises from many strongly perturbed starts and keeps the 10 best. Only solutions meeting
-every constraint compete; both run until the budget ends or a cancel.
+re-optimises; global search optimises from many strongly perturbed starts and keeps the 10 best. Escape search adds a repulsive residual at each known basin, then polishes and ranks candidates on the original merit.
+All three methods rank feasible solutions and support a time limit, cancellation and checkpoint-based stopping.
 """
 
 from __future__ import annotations
