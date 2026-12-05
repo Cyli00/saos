@@ -33,7 +33,11 @@ def _space(beam, distance, attenuation=1.):
 
 
 def propagate(system, settings, *, end=None):
-    """从镜头或给定波长的 OpticalSystem 生成所选面范围内每个面的出射复场。长度单位 mm。"""
+    """从镜头或给定波长的 OpticalSystem 生成所选范围内每个面的出射复场。长度单位 mm。
+
+    已对账的主路径是轴上透射镜头。宽束与两轴束腰不等的导引束在曲面后可能留有整体相位误差。
+    在接近零振幅的像元，微小场误差也会显著影响相位角。
+    """
     from .launch import launch
     if isinstance(system, (str, Path)):
         lens = zmx.parse(system)
