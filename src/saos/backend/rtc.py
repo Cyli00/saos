@@ -781,11 +781,8 @@ class RtcBackend(Backend):
             shape = geometry.make(surface)
             if not getattr(shape, "verified", False):
                 out.append(f"surface {surface.index} type {surface.type}")
-        from saos.backend.rtc_lens import NON_ROTATIONAL_TYPES
-
         if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces) and (
-                lens.ray_aiming or self._semi_sets_aperture() or np.any(lens.vignetting)
-                or any(s.has_pose or s.type in NON_ROTATIONAL_TYPES for s in lens.surfaces)):
+                lens.ray_aiming or self._semi_sets_aperture() or any(s.has_pose for s in lens.surfaces)):
             out.append(AUTO_SEMI)
         if any(any(v.kind == "MarginalRayHeight" and v.zone == 0 for v in s.solves.values()) for s in lens.surfaces):
             out.append("paraxial marginal ray height solves")

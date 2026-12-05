@@ -22,7 +22,7 @@ A loop of many evaluations (a scan of a few variables, multi-starts, a sensitivi
 
 ## Numbers from rtc
 
-Every `exec` result carries `trust` and `computed_by`, one level for everything the script returns; what each level may decide is in [SKILL.md](../SKILL.md#what-a-number-can-decide). When a script returns several numbers, say which of them rest on the items `computed_by` lists; a number that is one operand can be graded on its own with `saos lens operand` or `saos measure --check`, which give `unverified_affecting`. Automatic semi-diameters are one such item: rtc uses the measured meridional rim rays for rotationally symmetric lenses. Residuals reach 0.45 mm with asymmetric vignetting and 0.70 mm on a toroidal lens, so a part-edge limit that close is settled on OpticStudio.
+Every `exec` result carries `trust` and `computed_by`, one level for everything the script returns; what each level may decide is in [SKILL.md](../SKILL.md#what-a-number-can-decide). When a script returns several numbers, say which of them rest on the items `computed_by` lists; a number that is one operand can be graded on its own with `saos lens operand` or `saos measure --check`, which give `unverified_affecting`. Automatic semi-diameters are one such item: rtc uses the measured meridional rim rays for rotationally symmetric lenses. With vignetting or non-rotational surfaces, rtc samples additional rim directions. Use OpticStudio for part-edge limits affected by an unreconciled aiming path.
 
 ## The rtc copy
 

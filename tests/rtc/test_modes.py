@@ -154,3 +154,14 @@ def test_afocal_geometric_energy_and_mtf(unit):
         axis, values = compute(lens, field=3, wave=2, sample_size=32, diffraction_limit=False)
         np.testing.assert_allclose(axis, geometry[kind]["x"], rtol=1e-12)
         np.testing.assert_allclose(np.atleast_2d(values[3]), [geometry[kind]["y"][k] for k in columns], atol=1e-12, rtol=0.)
+
+@pytest.mark.parametrize("name", ["vignetting", "mixed-radial", "mixed-rectangular"])
+def test_automatic_semi_diameters_for_decentred_pupils_and_fields(name):
+    from saos.backend.rtc_lens import auto_semi_diameters
+
+    lens = zmx.parse_text(read(name)["zmx"])
+    systems = [OpticalSystem(lens, um) for um, _ in lens.active_wavelengths]
+    sizes = auto_semi_diameters(systems[lens.primary_wave-1], lens, len(systems),
+                                lambda w, hx, hy, px, py: trace(systems[w-1], px, py, hx, hy))
+    for surface in lens.surfaces[1:]:
+        assert sizes[surface.index] == pytest.approx(surface.semi_diameter, rel=0, abs=1e-9)

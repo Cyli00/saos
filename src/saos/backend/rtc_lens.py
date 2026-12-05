@@ -265,11 +265,9 @@ def _widen_to_rim(local, trace, wave: int, hx: float, hy: float, px, py) -> None
 
 def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
     """按 SDMA 的采样与余量求半口径。
-    倾斜或偏心时从视场子午方向开始，嵌套采样至 128 个方向，比较各视场和波长累计的最大局部径向高度。
-
-    旋转对称系统只沿 ±视场方向取边缘光线（轴上视场取 ±y）：truth.json 的 34 个旋转对称变体逐面相差不超过 3.4e-10 mm，
-    带渐晕因子时也成立。非旋转对称面型没有对上（reflective_biconic、reflective_toroidal 的面 5），
-    暂用嵌套方位角采样，快速模式从 32 个方向开始检查相对增长 1e-4，最多累计 256 个方向。
+    旋转对称且没有视场渐晕时，快速模式只需物理视场方向上的两条边缘光线。
+    其余情形沿子午方向开始，嵌套加倍方位角，所有面累计最大值增长不超过 0.01% 时停止。
+    慢速模式至少 32 个方位。
     追迹失败的光线按 0.05 的光瞳步长缩小，最多 19 次；各面在失败前的交点仍有效。
     面孔径不影响自动半口径：iris 带 6 mm 圆孔时面 1 报 7.221506，与去掉所有面孔径的 iris_no_apertures 逐面相同。
     """
@@ -282,11 +280,11 @@ def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
     sx, sy = system._field_scale()
     rotational = not system.has_pose and not any(s.type.upper() in NON_ROTATIONAL_TYPES for s in lens.surfaces)
     best = np.zeros(len(system.items))
-    if rotational:
+    if fast and rotational and not np.any(lens.vignetting):
         xy = np.array([(x, y) for x, y, _ in lens.fields])
         normalized = xy / [sx or 1., sy or 1.]
-        length = np.hypot(*normalized.T)
-        unit = normalized / np.where(length, length, 1.)[:, None]
+        length = np.hypot(*xy.T)
+        unit = xy / np.where(length, length, 1.)[:, None]
         unit[length == 0] = (0, 1)
         hx, hy = np.repeat(normalized, 2, axis=0).T
         px, py = np.stack((unit, -unit), axis=1).reshape(-1, 2).T
@@ -296,24 +294,15 @@ def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
         for x, y, _ in lens.fields:
             hx, hy = x / sx if sx else 0.0, y / sy if sy else 0.0
             for wave in range(1, waves + 1):
-                local = np.zeros_like(best)
-                if system.has_pose:
-                    local = best
-                    base = math.atan2(y, x) if x or y else np.pi / 2
-                    for count in (1, 2, 4, 8, 16, 32, 64, 128):
-                        previous = local.copy()
-                        angles = np.array([base]) if count == 1 else base + np.arange(1, count, 2) * (2 * np.pi / count)
-                        _widen_to_rim(local, trace, wave, hx, hy, np.cos(angles), np.sin(angles))
-                        if fast and count >= 2 and np.all(local <= previous * 1.0001):
-                            break
-                else:
-                    for count in (2, 4, 8, 16, 32, 64, 128, 256):
-                        previous = local.copy()
-                        angles = np.array([0.0, np.pi]) if count == 2 else np.arange(1, count, 2) * (2 * np.pi / count)
-                        _widen_to_rim(local, trace, wave, hx, hy, np.cos(angles), np.sin(angles))
-                        if fast and count >= 32 and np.all(local <= previous * 1.0001):
-                            break
-                best = np.maximum(best, local)
+                base = math.atan2(y, x) if x or y else np.pi / 2
+                counts = (1, 2, 4, 8, 16, 32, 64, 128) if system.has_pose else (2, 4, 8, 16, 32, 64, 128, 256)
+                for count in counts:
+                    previous = best.copy()
+                    indices = np.arange(count) if count == counts[0] else np.arange(1, count, 2)
+                    angles = base + indices * (2 * np.pi / count)
+                    _widen_to_rim(best, trace, wave, hx, hy, np.cos(angles), np.sin(angles))
+                    if count >= (2 if fast else 32) and np.all(best <= previous * 1.0001):
+                        break
     out = {}
     for it, radius in zip(system.items, best):
         if it.type == "COORDBRK":

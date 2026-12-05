@@ -211,7 +211,7 @@ def test_elliptical_obscuration_includes_its_boundary():
 # ---------------------------------------------------------------- 自动半口径
 
 
-@pytest.mark.parametrize("name", [v.name for v in ALL if "R5" in v.serves])
+@pytest.mark.parametrize("name", [v.name for v in ALL if "R5" in v.serves or v.name in ("reflective_toroidal", "reflective_biconic")])
 def test_adaptive_semi_diameters_match_recorded_lde(name):
     lens = _lens(name)
     systems = _systems(lens)

@@ -73,7 +73,8 @@ def test_an_operand_that_does_not_read_semi_diameters_keeps_its_grade_on_automat
     # 像面半口径不固定：自动半口径未对账，但 EFFL、REAY 不读半口径，只有它们的结果保持 reconciled
     from saos import measure
 
-    daemon, job = _rtc_job({**AUTO_IMAGE, "fields": {"type": "angle", "y": [0, 3], "vignetting": {"vdx": [0, 0.1]}}})
+    surfaces = [{**AUTO_IMAGE["surfaces"][0], "decenter_tilt": {"before": {"tilt_x": 1}, "after": "reverse"}}, *AUTO_IMAGE["surfaces"][1:]]
+    daemon, job = _rtc_job({**AUTO_IMAGE, "surfaces": surfaces})
     for spec in (EFFL, REAY):
         out = call(daemon, "lens.operand", job=job.id, **spec)["result"]
         # 镜头的全部路径照旧列在 unverified
