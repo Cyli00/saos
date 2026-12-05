@@ -83,7 +83,7 @@ def record_sources(zos, names=()):
                 cfg.YSampling = cfg.XSampling
                 cfg.UsePolarization = kind == "File" or name == "polarized"
                 cfg.SeparateXY = (not sequential or name.startswith("sequential_xy")) and "_joint" not in name
-                if name == "polarized":
+                if name == "polarized" or kind == "File":
                     pol = zos.system.SystemData.Polarization
                     pol.Unpolarized = False
                     pol.Jx, pol.Jy, pol.XPhase, pol.YPhase = .8, .6, 0., 37.
@@ -93,7 +93,7 @@ def record_sources(zos, names=()):
                         "surface": 1, "prescription": "sequential" if sequential else "space",
                         "sampling": sampling, "separate_xy": bool(cfg.SeparateXY),
                         "use_polarization": bool(cfg.UsePolarization), "input_power": 1., "peak_irradiance": None}
-                if name == "polarized":
+                if name == "polarized" or kind == "File":
                     data["jones_xy_phase_deg"] = [.8, .6, 0., 37.]
                 if name == "truncated_other":
                     data.update(x_width=5., y_width=2.)
@@ -117,7 +117,9 @@ def record_sources(zos, names=()):
                     else:
                         write_zbf(inputfile, beam, receiver_efficiency=efficiencies[0], system_efficiency=efficiencies[1])
                     cfg.BeamTypeFilename = inputfile.name
-                    cfg.ReadPowerFromFile = True
+                    cfg.ReadPowerFromFile()
+                    data["input_power"] = cfg.TotalPower if cfg.UseTotalPower else None
+                    data["peak_irradiance"] = cfg.PeakIrradiance if cfg.UsePeakIrradiance else None
                     data["input"] = "polarized/s4.zbf"
                 for i, value in enumerate(parameters):
                     cfg.SetParameterValue(i, value)
