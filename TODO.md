@@ -1,5 +1,8 @@
 # TODO
-- 鬼像：24.1 公开接口未能导出 Ghost Focus Generator 原表或 GH 镜头。已用独立光线测得斜率、F 数和 EFL 大小，单反射点列与 MakeDoublePass 的六环采样对齐；仍需核对原表自身的列约定与采样。混合镜头 GPIM 导致真机退出。无镀膜辐照度已用 GAOI/RAID 和实际交点复核，待接镀膜/偏振后端的方向相关反射与透射。
+- 偏斜高斯光束：折叠镜头同顶点平面镜附近的四个弱曲率半径和腰位读数略超 1e-9 相对差。真机对等价反射的半径读数变化可达 2.58e-9。
+- 单模光纤：补齐两轴均截去瞳采样边缘、带位姿处方的非零重叠、浸没或弯曲接收面，以及离轴、反向或虚出瞳球面参考的 Huygens 耦合。核对快速法和 Huygens 小复振幅分量的剩余尾差，以及大于 256 的入瞳采样；有限源瞄准与视场渐晕因子的源功率归一化仍待测。
+- POP 的 FICP 已用保存的终面场重算。仅有镜头处方时仍缺 POP 设置读取与逐面物理光学传播。
+- 鬼像：24.1 公开接口未能导出 Ghost Focus Generator 原表或 GH 镜头。已用独立光线测得斜率、F 数和 EFL 大小，单反射点列与 MakeDoublePass 的六环采样对齐；仍需核对原表自身的列约定与采样。混合镜头 GPIM 导致真机退出。无镀膜辐照度已用 GAOI/RAID 和实际交点复核，镀膜双反射通量已对到独立展开镜头的 CODA。
 - 近轴高斯光束：轴向矩形平板组已通过原生文件入口对账；通用 rtc 后端仍不能载入混合镜头。其他非序列物体及其逐光线交互待内核支持。
 
 - 并发评估已有 `ctx.map` 和 `saos scan`（许可证上限 8 个实例）。暂缓：与 CPU 线程数配套的每实例优化线程分配。等真实任务需要时再做。
@@ -54,7 +57,7 @@
 - **顺序自由曲面**：Alternate Even/Odd 下游含坐标断点、非球面或反射时的逆向交点和波前均待测。
 - **衍射面的光程与波前**：普通、Extended、Generalized、Cylinder Fresnel 的第一、第二面实光线已对账。第二面仅计几何光程的 PLEN 差分别为 0.0422、0.08993、0.00260、0.04646 mm。普通 Fresnel 按瞳坐标积分的三波长 OPDX 仍差 2.21e−6 波，四型波前接口均拒绝。ABCD 的波前定义待测。环形 Zernike Phase 暂准入 80 项，真机第 81 项可读，第 92 项 SPHS 使实例断开。体全息待测。
 - **Slide 与 Lenslet Array**：Slide 的外部 RGB 位图、像素边界、24 个波长的强度和偏振振幅已测。批量追迹、Jones 场和衍射瞳需共用逐面透射率。Lenslet Array 使用用户自定义面 DLL，留待该接口接入。
-- **后续媒质及自定义面**：Grid Gradient（Gradient 11）、双折射、NURBS、TrueFreeForm 与用户自定义面待测。其余十一种梯度媒质已回放同轴圆锥出口；自由曲面或相对倾斜的出口、反射后返回梯度介质的传播、偏振传输和反向鬼像尚待对账。
+- **后续媒质及自定义面**：Grid Gradient（Gradient 11）、双折射、NURBS、TrueFreeForm 与用户自定义面待测。其余十一种梯度媒质已回放同轴圆锥出口；自由曲面或相对倾斜的出口、反射后返回梯度介质的传播、偏振传输、近轴和偏斜高斯束、光纤耦合与鬼像尚待对账。
 - 顺序特殊面的出瞳直径待严格对账。Elliptical Grating 1/2 与 Variable Line Space Grating 的 EXPD 最大差 9.73e−5 mm（Elliptical Grating 2）。Conjugate、Elliptical Grating 1、Variable Line Space Grating 的逐面 PARY/PATY 已核对特殊面在首面时的轴上 Y 瞳光线；非零视场、X 瞳和多个特殊面组合仍缺真值。
 - **材料**：色散公式 4、10 已用 OpticStudio 载入的测试目录对账；当前安装的商业目录未找到这两式的样品。
 - **Expert 类**：与 CODE V 的速度对比没跑完（`tests/bench_experts.py`；CODE V 的 Glass Expert 双胶合 210.6 s、6 片专利镜头 1020.5 s）；CODE V 的 Asphere Expert 在 0 个非球面时的误差函数与 Glass Expert 的初值不一致，原因没查；切向排名在光阑前候选面上没和 OpticStudio 比过。

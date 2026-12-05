@@ -10,17 +10,22 @@ from itertools import combinations
 
 import numpy as np
 
-from .. import grin, seidel, zmx
+from .. import seidel, zmx
 from ..material import Mirror
 from ..system import OpticalSystem, paraxial_rays
 from ..trace import trace
-from .sampling import reaches, require_scalar_paraxial
+from .sampling import reaches, require_homogeneous_media, require_scalar_paraxial
 from .spot import _grid
 
 
 def ghost_surfaces(system):
     """有折射率跳变的透射面，以及可作为第一反射面的像面。"""
-    return tuple(it.index for k, it in enumerate(system.items) if not it.reflect and
+    return _ghost_surfaces(system, system.items)
+
+
+def _ghost_surfaces(system, items):
+    require_homogeneous_media(items, "ghost analysis")
+    return tuple(it.index for k, it in enumerate(items) if not it.reflect and
                  (it.is_image or abs(it.n_after) != abs(system.n_before(k))))
 
 
@@ -67,7 +72,8 @@ def ghost_path(system, first, second=None, *, physical_media=False):
     默认保留生成镜头的同顶点面和材料倒排约定；physical_media=True 按每段实际介质折返，用于能量分析。
     """
     first = operator.index(first)
-    valid = ghost_surfaces(system)
+    visited = system.items if second is not None else system.items[:max(0, first)]
+    valid = _ghost_surfaces(system, visited)
     if first not in valid:
         raise ValueError("first bounce must be an index boundary or the image")
     if second is not None:
@@ -81,9 +87,6 @@ def ghost_path(system, first, second=None, *, physical_media=False):
     if second is not None:
         turns.append(len(visits))
         visits.extend((i, 1) for i in range(second + int(physical_media), image + 1))
-
-    if any(system.items[i-1].type in grin.KINDS for i, _ in visits):
-        raise NotImplementedError("ghost ray reversal through a gradient-index medium")
 
     lens = copy.deepcopy(system.lens)
     lens.mce, lens.mfe = [], []
@@ -164,7 +167,8 @@ def ghost_focus(system, *, bounces=2, image_only=True, first_surface=1, last_sur
     if not 1 <= operator.index(rings) <= 128:
         raise ValueError("pupil rings must be between 1 and 128")
     px, py = _grid(rings, "hexapolar").T
-    candidates = [i for i in ghost_surfaces(system) if first_surface <= i <= end]
+    visited = system.items if bounces == 2 else system.items[:end]
+    candidates = [i for i in _ghost_surfaces(system, visited) if first_surface <= i <= end]
     pairs = [(i, None) for i in candidates] if bounces == 1 else [(i, j) for j, i in combinations(candidates, 2)]
     rows = []
     for first, second in pairs:

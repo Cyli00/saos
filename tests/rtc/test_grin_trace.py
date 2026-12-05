@@ -134,3 +134,39 @@ def test_reflection_back_into_gradient_medium_is_reported():
     lens.surface(2).material = Mirror()
     with pytest.raises(NotImplementedError, match="reflection back into a GRIN medium"):
         OpticalSystem(lens)
+
+
+@pytest.mark.parametrize("native_file", [False, True], ids=["system", "file"])
+def test_beam_and_fiber_analyses_refuse_gradient_media(native_file, tmp_path):
+    from rtc.analysis.fiber import fiber_coupling
+    from rtc.analysis.gaussian import paraxial_gaussian
+    from rtc.analysis.skew_gaussian import skew_gaussian
+
+    lens = zmx.parse_text(json.loads((DATA / "rod-0.4.json").read_bytes())["zmx"])
+    if native_file:
+        source = tmp_path / "rod.zmx"
+        rtc_lens.write(lens, source)
+    else:
+        source = OpticalSystem(lens)
+    for analyse, options in ((paraxial_gaussian, {}), (skew_gaussian, {}),
+                             (fiber_coupling, {"method": "fast"}), (fiber_coupling, {"method": "huygens"})):
+        with pytest.raises(NotImplementedError, match="gradient-index medium at surface 1"):
+            analyse(source, **options)
+
+
+def test_ghost_analysis_checks_the_visited_media_before_coatings():
+    from rtc.analysis.ghost import ghost_path, ghost_surfaces
+    from rtc.analysis.ghost_energy import ghost_image
+    from rtc.material import Model
+
+    lens = zmx.parse_text(json.loads((DATA / "rod-0.4.json").read_bytes())["zmx"])
+    front, gradient = lens.surface(1), lens.surface(3)
+    gradient.type, gradient.params, gradient.material = front.type, front.params, front.material
+    front.type, front.params, front.material = "STANDARD", {}, Model(1.5, 60.)
+    front.coating = "TEST"
+    system = OpticalSystem(lens)
+    assert ghost_path(system, 1).bounces == (1,)
+    with pytest.raises(NotImplementedError, match="gradient-index medium at surface 3"):
+        ghost_surfaces(system)
+    with pytest.raises(NotImplementedError, match="gradient-index medium at surface 3"):
+        ghost_image(system, 2, 1)

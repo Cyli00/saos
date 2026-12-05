@@ -6,7 +6,14 @@ import operator
 
 import numpy as np
 
+from .. import grin
 from ..system import OpticalSystem
+
+
+def require_homogeneous_media(items, analysis):
+    for item in items:
+        if item.type in grin.KINDS:
+            raise NotImplementedError(f"{analysis} through a gradient-index medium at surface {item.index} ({item.type})")
 
 
 def require_scalar_paraxial(system):

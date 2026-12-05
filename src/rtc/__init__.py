@@ -32,7 +32,10 @@
 - :mod:`rtc.analysis.illumination` / :mod:`rtc.analysis.energy`：像方相对照度、等效 F 数、几何能量与 MTF
 - :mod:`rtc.analysis.power`：参考光线在轴上时的逐面局部屈光度和焦长
 - :mod:`rtc.analysis.gaussian` / :mod:`rtc.analysis.gaussian_nsc`：近轴高斯光束、GBP 操作数及轴向非序列平板组
-- :mod:`rtc.analysis.ghost` / :mod:`rtc.analysis.ghost_energy`：折返镜头、近轴鬼像、实光线与无镀膜辐照度估计
+- :mod:`rtc.analysis.skew_gaussian`：沿主光线传播偏斜高斯束，输出面上足迹、垂轴束腰及其方向
+- :mod:`rtc.analysis.fiber`：由光瞳或像面复振幅计算单模光纤耦合与 FICL
+- :mod:`rtc.analysis.pop_fiber`：由 POP 终面复场或 ZBF 计算与接收模的重叠及 FICP
+- :mod:`rtc.analysis.ghost` / :mod:`rtc.analysis.ghost_energy`：折返镜头、近轴鬼像、实光线及有无镀膜的辐照度估计
 - :mod:`rtc.lens_data`：镜头数据与材料约束操作数
 - :mod:`rtc.surface_data`：孔径内的矢高、斜率、曲率和相位统计
 - :mod:`rtc.tools` / :mod:`rtc.coordinates`：顺序处方的反转、缩放、折镜、双程、孔径、坐标与支点变换

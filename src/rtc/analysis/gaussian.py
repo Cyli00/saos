@@ -10,7 +10,7 @@ from pathlib import Path
 from ..registry import register
 from ..system import OpticalSystem
 from .gaussian_nsc import _defining_ray, _native_system
-from .sampling import require_scalar_paraxial
+from .sampling import require_homogeneous_media, require_scalar_paraxial
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,7 @@ def paraxial_gaussian(system: OpticalSystem | Path | str, waist=.05, waist_dista
         raise ValueError("wave selects a wavelength only for a native lens file")
     if system.lens.units != "MM":
         raise NotImplementedError("Gaussian propagation requires millimetre lens units")
+    require_homogeneous_media(system.items, "paraxial Gaussian beam propagation")
     require_scalar_paraxial(system)
     slope = system.wavelength * .001 / (math.pi * waist)
     tangent = _defining_ray(system, plates, waist, 0., axis)

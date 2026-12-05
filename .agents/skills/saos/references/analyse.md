@@ -12,6 +12,8 @@ Turn the user's words into one definition: the operand, analysis or metric, the 
 
 Prefer one operand, one analysis or a catalog metric (`uv run saos metrics list --job J`, `ctx.metric`) over a script; write a script ([scripting.md](scripting.md)) only for what they do not cover, reading the lens through `ctx`.
 
+For an off-axis Gaussian beam, specify the launch surface, field and two waist radii. Report the footprint on the surface separately from the waist perpendicular to the chief ray. For single-mode fiber coupling, specify the source and receiver NA, wavelength, pupil sampling and integration method. Use FICL for the Single Mode Coupling analysis. Use FICP for a saved POP calculation and track the propagated field and receiver settings with the lens.
+
 To compare lenses, measure each with the same definition: the same field points in field units (normalised coordinates differ when the field tables do), the same wavelengths and the same focus treatment. When their own settings differ (aperture, field type, object distance), say so next to the numbers: the comparison is then between different conditions.
 
 ## Which backend gives the number
