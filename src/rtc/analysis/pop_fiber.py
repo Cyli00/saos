@@ -141,6 +141,6 @@ def pop_fiber_overlap(field: PopField, receiver_x, receiver_y=None) -> PopFiberC
         powers.append(power)
         amplitudes.append(complex(np.vdot(beam, mode)) / math.sqrt(power * norm) if power else 0j)
     total = sum(powers)
-    system = total * field.dx * field.dy / field.input_power
+    system = min(1., total * field.dx * field.dy / field.input_power)
     efficiency = sum(p * abs(a) ** 2 for p, a in zip(powers, amplitudes)) / total if total else 0.
     return PopFiberCoupling(system, efficiency, system * efficiency, system * amplitudes[0], system * amplitudes[1])

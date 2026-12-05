@@ -1,11 +1,11 @@
 """从公开 ZOS-API 录制偏斜高斯束文本及各表面、视场、波长的操作数。"""
 
 import shutil
-import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import case_variants
+from record_beams import run_analysis
 from record_rays import _save
 from rtc import zmx
 from saos import prescription
@@ -22,13 +22,7 @@ def _report(zos, path):
     if run is None:
         return None
     try:
-        run.Apply()
-        deadline = time.monotonic() + 120.
-        while run.IsRunning():
-            if time.monotonic() >= deadline:
-                run.Terminate()
-                raise TimeoutError("SkewGaussianBeam exceeded 120 s")
-            time.sleep(.05)
+        run_analysis(run, "SkewGaussianBeam")
         if not run.GetResults().GetTextFile(str(path)):
             raise RuntimeError("SkewGaussianBeam text export failed")
         text = _read_text_export(path)

@@ -1,5 +1,6 @@
 """通过公开 ZOS-API 记录近轴高斯光束分析文本和逐面双精度操作数。"""
 
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -13,6 +14,16 @@ DEST = case_variants.CASES.parent / "rtc" / "beams"
 NAMES = ("sequential", "iris", "reflective", "folded", "mixed", "non_sequential",
          "reflective_biconic", "reflective_toroidal", "folded_finite")
 OPERANDS = ("GBPS", "GBPW", "GBPP", "GBPR", "GBPD", "GBPZ")
+
+
+def run_analysis(analysis, name):
+    analysis.Apply()
+    deadline = time.monotonic() + 120.
+    while analysis.IsRunning():
+        if time.monotonic() >= deadline:
+            analysis.Terminate()
+            raise TimeoutError(f"{name} exceeded 120 s")
+        time.sleep(.05)
 
 
 def record(zos, names):
@@ -38,7 +49,7 @@ def record(zos, names):
             if run is not None:
                 path = folder / "report.txt"
                 try:
-                    run.ApplyAndWaitForCompletion()
+                    run_analysis(run, "ParaxialGaussianBeam")
                     if not run.GetResults().GetTextFile(str(path)):
                         raise RuntimeError("ParaxialGaussianBeam text export failed")
                     report = _read_text_export(path)

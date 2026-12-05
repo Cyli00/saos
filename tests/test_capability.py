@@ -194,15 +194,15 @@ ROTATIONAL_OPERANDS = ["ASTI", "COMA", "DIST", "FCUR", "OSCD", "POWF", "POWP", "
 
 
 @pytest.mark.parametrize("path, refused", [
-    (Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", sorted(ROTATIONAL_OPERANDS + extra))
-    for name, extra in (("piA-r012", ["CODA"]), ("piB-r007", []), ("codex-r017", ["CODA"]))
-] + [(CASES / "sequential.zmx", [])])
+    (Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", sorted(ROTATIONAL_OPERANDS + ["FICP"] + extra))
+    for name, extra in (("piA-r012", ["CODA"]), ("piB-r007", ["FICL"]), ("codex-r017", ["CODA"]))
+] + [(CASES / "sequential.zmx", ["FICP"])])
 def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
     # 能力表按探针镜头判；双锥面、环面、理想透镜上 Seidel 各项会被拒，--lens 要当场说出来，measure 实际也拒
     from saos import measure
 
     verdict = capability.lens(path)
     assert verdict["backend"] == "rtc" and verdict["operands_refused"] == refused
-    for op in [*ROTATIONAL_OPERANDS, "CODA"]:
+    for op in [*ROTATIONAL_OPERANDS, "CODA", "FICP", "FICL"]:
         item = measure.run(path, [{"operand": {"type": op}}])["items"][0]
         assert (item["trust"] == "refused") == (op in refused), op
