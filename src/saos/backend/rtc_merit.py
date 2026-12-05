@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 
 from rtc import coating_operands, lens_data, registry
+from rtc.analysis import ray_operands
 from saos.backend import rtc_math
 from saos.protocol import ErrorCode, SaosError
 
@@ -31,6 +32,7 @@ INERT = frozenset({"BLNK", "DMFS", "USYM"})
 VALUE_BOUNDS = {prefix+"VA" for prefix in (*[f"P{i}" for i in range(1, 9)], *[f"I{i}" for i in range(1, 7)], "TC", "XD")
                 if prefix+"VA" in registry.OPERANDS.table()}
 BOUNDARY = {
+    **{name: (name, direction) for name, direction in ray_operands.BOUNDS.items()},
     **{name[:2]+suffix: (name, direction) for name in VALUE_BOUNDS for suffix, direction in (("GT", ">"), ("LT", "<"))},
     "CTGT": ("CTVA", ">"), "CTLT": ("CTVA", "<"),
     "CVGT": ("CVVA", ">"), "CVLT": ("CVVA", "<"),
@@ -483,6 +485,13 @@ class Evaluator:
         return float(backend.get_param(f"{surface}.par{r.int2}"))
 
     def _actual(self, how: str, r: Row, values) -> list[tuple[str, float]]:
+        if how in ray_operands.BOUNDS:
+            wave = r.data[4]
+            if not wave.is_integer():
+                raise ValueError("wavelength number must be an integer")
+            system = self.backend._system(int(wave) or self.backend.lens.primary_wave)
+            found = ray_operands.angle_bounds(system, how, r.int1, r.int2, r.data)
+            return [(f"surface {index}", value) for index, value in found]
         if how in VALUE_BOUNDS:
             return [(f"surface {r.int1}", self.backend.operand(how, r.int1, r.int2, r.data))]
         if how in LENS_DATA:
