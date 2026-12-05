@@ -17,7 +17,7 @@ CASES = case_variants.CASES
 DEST = CASES.parent / "rtc" / "rays"
 FANS = ("RayFan", "OpticalPathFan", "PupilAberrationFan")
 NAMES = ("sequential", "iris", "reflective", "iris_no_apertures", "iris_vignetting", "reflective_no_obscuration",
-         "mixed", "non_sequential", "sequential_weights")
+         "mixed", "non_sequential", "sequential_weights", "sequential_x")
 
 
 def _save(file, data):
@@ -69,9 +69,12 @@ def record(zos, names):
             if native.exists():
                 zos.load(native)
             else:
-                if name == "sequential_weights":
+                if name in ("sequential_weights", "sequential_x"):
                     raw = case_variants.base("sequential")
-                    raw["wavelengths"]["weights"] = [1., .5, .25]
+                    if name == "sequential_weights":
+                        raw["wavelengths"]["weights"] = [1., .5, .25]
+                    else:
+                        raw["fields"]["x"] = [0., 1., 2.]
                 else:
                     raw = case_variants.BY_NAME[name].prescription()
                 zos.build(prescription.normalize(raw))
@@ -95,6 +98,9 @@ def record(zos, names):
                         settings.append({"NumberOfRays": 7, "CheckApertures": False})
                     if analysis == "RayFan":
                         settings.append({"NumberOfRays": 8, "Tangential": "Aberration_X", "Sagittal": "Aberration_Y"})
+                    if name in ("iris", "sequential") and analysis in ("RayFan", "OpticalPathFan"):
+                        settings.extend({"NumberOfRays": 7, "Field": 3, "Surface": k}
+                                        for k in ((1, 6, 8) if name == "iris" else (1, 2, 3)))
                     if name == "iris_vignetting" and analysis in FANS:
                         settings.append({"VignettedPupil": False})
                 for options in settings:
@@ -124,6 +130,19 @@ def record(zos, names):
                                 data["operands"].append([op, sample, w, h, zos.operand(op, sample, w, h)])
             _save(DEST / f"{name}.json", data)
             _save(DEST / f"{name}_geometry.json", _geometry(zos, lens, fields, name, text_path))
+            if name in ("sequential", "iris", "reflective"):
+                _save(DEST / f"{name}_cardinal.json", _cardinal(zos, lens, name, folder))
+                if name == "sequential":
+                    raw = case_variants.base(name)
+                    raw["object"]["thickness"] = 250.
+                    label = "sequential_finite"
+                else:
+                    label = "iris_stop_front" if name == "iris" else "reflective_stop_on_secondary"
+                    raw = case_variants.BY_NAME[label].prescription()
+                zos.build(prescription.normalize(raw))
+                saved = folder / "variant.zmx"
+                zos.export_native(saved)
+                _save(DEST / f"{label}_cardinal.json", _cardinal(zos, zmx.parse(saved), label, folder))
             print(f"{name}: {len(data['analyses'])} analyses, {len(data['operands'])} operands", flush=True)
 
 
@@ -155,6 +174,8 @@ def _geometry(zos, lens, fields, case, text_path):
         if name == "FieldCurvatureAndDistortion":
             settings.append({"ScanType": "Plus_X"})
             settings.extend({"Distortion": method} for method in ("F_Theta", "Cal_F_Theta", "Cal_F_TanTheta"))
+        if name == "RelativeIllumination" and case in ("sequential", "iris"):
+            settings.extend({"Wavelength": lens.primary_wave, "RayDensity": n} for n in (32, 64, 128))
         if name == "LateralColor":
             settings.extend([{"AllWavelengths": True}, {"UseRealRays": False}])
         for options in settings:
@@ -173,6 +194,9 @@ def _geometry(zos, lens, fields, case, text_path):
                 for coord in (0, 1, 2, 3):
                     op("ABCD", n, w, [coord])
                 op("DISG", n, w, [.31, .48, .21, -.34])
+                op("DISG", n, -w, [.31, .48, .21, -.34])
+                for mode in (0, 1, 2):
+                    op("DISA", 1, w, [mode, n, 30., .1, -.2, 32.])
                 for mode in (0, 1):
                     op("DIMX", n, w, [mode])
                 for name in ("SFNO", "TFNO"):
@@ -194,13 +218,41 @@ def _geometry(zos, lens, fields, case, text_path):
                 op("DISC", 0, w, [which])
             for surface in range(1, image):
                 op("POWR", surface, w)
+        if case in ("sequential", "iris", "iris_no_apertures"):
+            for samp in (*range(5, 21), 32, 49, 50, 51, 64):
+                op("EFNO", samp, lens.primary_wave, [1, 0])
         for lo, hi in ((1, len(waves)), (len(waves), 1)):
             op("LACL", lo, hi)
             for z in (0., .4, 1.):
                 op("AXCL", lo, hi, [z])
                 op("SPCH", lo, hi, [z])
+        for w in (0, lens.primary_wave):
+            for opname in ("RSCE", "RSCH"):
+                op(opname, 1, w, [0., .6])
+            for opname in ("CENX", "CENY", "CNAX", "CNAY", "CNPX", "CNPY"):
+                for surface in (0, 1):
+                    for samp in (5, 10):
+                        op(opname, surface, w, [len(fields), 0, samp] if opname.startswith("CE") else [*fields[-1], 0, samp])
         for name in ("ISNA", "OBSN"):
             op(name, 0, 0)
         for name in ("EFLX", "EFLY"):
             op(name, 1, image - 1)
     return {"case": case, "analyses": analyses, "operands": operands}
+
+
+def _cardinal(zos, lens, case, folder):
+    image = max(s.index for s in lens.surfaces)
+    rows = []
+    for w in range(1, len(lens.active_wavelengths) + 1):
+        for start, end in ((1, image), (1, 2), (2, image - 1)):
+            for direction in (0, 1):
+                for item in range(12):
+                    args = [w, direction, item]
+                    rows.append(["CARD", start, end, args, zos.operand("CARD", start, end, args)])
+        for name in ("PMAG", "AMAG", "LINV", "PIMH"):
+            rows.append([name, 0, w, [], zos.operand(name, 0, w, [])])
+    for name in ("OBSN", "ISNA"):
+        rows.append([name, 0, 0, [], zos.operand(name, 0, 0, [])])
+    path = folder / f"{case}.zmx"
+    zos.export_native(path)
+    return {"case": case, "zmx": zmx.decode_zmx_bytes(path.read_bytes()), "operands": rows}

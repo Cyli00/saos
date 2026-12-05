@@ -17,14 +17,22 @@ def numbers(selected, count, label):
     return (selected,) if selected else range(1, count + 1)
 
 
+def field_xy(system, field):
+    """视场编号换算为归一化坐标。"""
+    if not 1 <= field <= len(system.lens.fields):
+        raise ValueError("field number out of range")
+    sx, sy = system._field_scale()
+    x, y, _ = system.lens.fields[field - 1]
+    return x / (sx or 1), y / (sy or 1)
+
+
 def selection(lens, field, wave):
     """返回所选结构下的 (编号, Hx, Hy) 和按编号排列的单波长系统。"""
     if lens.units.upper() != "MM":
         raise NotImplementedError("geometric analyses require mm lens units")
     primary = OpticalSystem(lens)
     configured = primary.lens
-    sx, sy = primary._field_scale()
-    fields = [(i, configured.fields[i - 1][0] / (sx or 1), configured.fields[i - 1][1] / (sy or 1))
+    fields = [(i, *field_xy(primary, i))
               for i in numbers(field, len(configured.fields), "field")]
     waves = configured.active_wavelengths
     systems = {i: primary if i == configured.primary_wave else OpticalSystem(lens, waves[i - 1][0], primary=primary)
