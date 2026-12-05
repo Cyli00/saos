@@ -251,7 +251,16 @@ class RtcBackend(Backend):
             raise _unsupported(f"rtc cannot read the lens data of {self.path}: {exc}") from exc
         self._adopt(lens)
 
-    def _adopt(self, lens) -> None:
+    @classmethod
+    def from_lens(cls, lens, *, recompute=True):
+        """从内存处方建立独立编辑器。已求解的处方可用 recompute=False 保留光学状态。"""
+        import copy
+
+        backend = cls(None, standalone=True)
+        backend._adopt(copy.deepcopy(lens), recompute=recompute)
+        return backend
+
+    def _adopt(self, lens, *, recompute=True) -> None:
         """核对并接手一份 rtc 镜头：适用范围、与 OpticStudio 描述的逐项比较（有 model 时）、逐波长建系统；
         standalone 时再重算求解与自动半口径。失败时不留下半接手的镜头。
         Check and take over an rtc lens: scope, item-by-item comparison with OpticStudio's description (with a model),
@@ -272,7 +281,7 @@ class RtcBackend(Backend):
             self._check_lens()
             for s in lens.surfaces:
                 self.held.update({f"{s.index}.{col}": solve.kind for col, solve in s.solves.items()})
-            if self.standalone:
+            if self.standalone and recompute:
                 self._recompute(from_file=bool(lens.path))
         except BaseException:
             self.lens, self.config, self.held, self.unverified_paths, self.confirmed, self.handover = previous
