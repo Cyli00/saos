@@ -1,0 +1,425 @@
+{
+  "case": "sequential",
+  "source": "CODE V 2026",
+  "commands": [
+    "CCY S1..3 0",
+    "THC S3 0",
+    "MPP 1",
+    "DER FDF IA"
+  ],
+  "index_tolerances": [
+    "DLN S1 F .001",
+    "DLN S2 F .001"
+  ],
+  "compensators": [],
+  "probes": {
+    "index_1": {
+      "commands": [
+        "DLN S1 F .001"
+      ],
+      "weight": 1,
+      "sab_f": 0.0026865,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        0.055673827627433
+      ],
+      "linear": [
+        0.001752733102968
+      ]
+    },
+    "index_2": {
+      "commands": [
+        "DLN S2 F .001"
+      ],
+      "weight": 1,
+      "sab_f": 5.95e-05,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        0.008216205710585
+      ],
+      "linear": [
+        -0.000673492985993
+      ]
+    },
+    "both": {
+      "commands": [
+        "DLN S1 F .001",
+        "DLN S2 F .001"
+      ],
+      "weight": 1,
+      "sab_f": 0.00657134,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        0.055673827627433,
+        0.042775115218202,
+        0.008216205710585
+      ],
+      "linear": [
+        0.001752733102968,
+        -0.000673492985993
+      ]
+    },
+    "weight_2": {
+      "commands": [
+        "DLN S1 F .001",
+        "DLN S2 F .001"
+      ],
+      "weight": 2,
+      "sab_f": 0.02628538,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        0.055673827627433,
+        0.042775115218202,
+        0.008216205710585
+      ],
+      "linear": [
+        0.001752733102968,
+        -0.000673492985993
+      ]
+    },
+    "half": {
+      "commands": [
+        "DLN S1 F .0005",
+        "DLN S2 F .0005"
+      ],
+      "weight": 1,
+      "sab_f": 0.00041234,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        0.013918456906858,
+        0.01069377880455,
+        0.002054051427646
+      ],
+      "linear": [
+        0.000876366551484,
+        -0.000336746492997
+      ]
+    },
+    "double": {
+      "commands": [
+        "DLN S1 F .002",
+        "DLN S2 F .002"
+      ],
+      "weight": 1,
+      "sab_f": 0.10503692,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        0.222695310509731,
+        0.171100460872808,
+        0.032864822842338
+      ],
+      "linear": [
+        0.003505466205934,
+        -0.001346985971986
+      ]
+    },
+    "defocus_plus": {
+      "commands": [
+        "DLN S1 F .001",
+        "DLN S2 F .001",
+        "THI S3 98.00674204580584"
+      ],
+      "weight": 1,
+      "sab_f": 0.09489178,
+      "nominal_variance": 0.096149046860091,
+      "upper_triangle": [
+        0.055673817233116,
+        0.042775107374413,
+        0.008216204231296
+      ],
+      "linear": [
+        0.146328081144721,
+        -0.05621317166903
+      ]
+    },
+    "defocus_minus": {
+      "commands": [
+        "DLN S1 F .001",
+        "DLN S2 F .001",
+        "THI S3 97.00674204580584"
+      ],
+      "weight": 1,
+      "sab_f": 0.0917527,
+      "nominal_variance": 0.093444985548249,
+      "upper_triangle": [
+        0.05567383757251,
+        0.042775122715428,
+        0.008216207123036
+      ],
+      "linear": [
+        -0.144254742512413,
+        0.055416347513077
+      ]
+    },
+    "index_and_decenter": {
+      "commands": [
+        "DLN S1 F .001",
+        "DLX S2 F .02"
+      ],
+      "weight": 1,
+      "sab_f": 0.00268652,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        0.055673827627433,
+        0.0,
+        6.57609089e-07
+      ],
+      "linear": [
+        0.001752733102968,
+        0.0
+      ]
+    },
+    "orthogonal_decenters": {
+      "commands": [
+        "DLX S1 F .02",
+        "DLY S2 F .02"
+      ],
+      "weight": 1,
+      "sab_f": 2.27662e-10,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        1.32215656e-07,
+        0.0,
+        6.57609089e-07
+      ],
+      "linear": [
+        0.0,
+        0.0
+      ]
+    },
+    "index_and_defocus": {
+      "commands": [
+        "DLN S1 F .001",
+        "DLN S2 F .001",
+        "DLT S3 F .2"
+      ],
+      "weight": 1,
+      "sab_f": 0.01447223,
+      "nominal_variance": 1.4425216453e-05,
+      "upper_triangle": [
+        0.055673827627433,
+        0.042775115218202,
+        0.058127279188273,
+        0.008216205710585,
+        0.022330071153342,
+        0.015172212553994
+      ],
+      "linear": [
+        0.001752733102968,
+        -0.000673492985993,
+        0.000914721571221
+      ]
+    },
+    "same_axis_decenters_5deg": {
+      "commands": [
+        "DLX S1 F .08",
+        "DLX S2 F .08",
+        "YAN 5"
+      ],
+      "weight": 1,
+      "sab_f": 0.23353347,
+      "nominal_variance": 0.48320669819249,
+      "upper_triangle": [
+        2.757353876e-06,
+        2.0455254754e-05,
+        3.7936502344e-05
+      ],
+      "linear": [
+        -4e-15,
+        1e-15
+      ]
+    },
+    "orthogonal_decenters_5deg": {
+      "commands": [
+        "DLX S1 F .08",
+        "DLY S2 F .08",
+        "YAN 5"
+      ],
+      "weight": 1,
+      "sab_f": 0.24743034,
+      "nominal_variance": 0.48320669819249,
+      "upper_triangle": [
+        2.757353876e-06,
+        0.0,
+        9.0399761509e-05
+      ],
+      "linear": [
+        -4e-15,
+        -0.012285307499952
+      ]
+    },
+    "index_and_decenter_5deg": {
+      "commands": [
+        "DLN S1 F .001",
+        "DLY S2 F .08",
+        "YAN 5"
+      ],
+      "weight": 1,
+      "sab_f": 0.7091889,
+      "nominal_variance": 0.48320669819249,
+      "upper_triangle": [
+        0.055925692723573,
+        0.0,
+        9.0399761509e-05
+      ],
+      "linear": [
+        0.292993213044458,
+        -0.012285307499952
+      ]
+    },
+    "both_5deg": {
+      "commands": [
+        "DLN S1 F .001",
+        "DLN S2 F .001",
+        "YAN 5"
+      ],
+      "weight": 1,
+      "sab_f": 0.76021739,
+      "nominal_variance": 0.48320669819249,
+      "upper_triangle": [
+        0.055925692723573,
+        0.042937554529043,
+        0.008241442792882
+      ],
+      "linear": [
+        0.292993213044458,
+        -0.112454223525606
+      ]
+    }
+  },
+  "runs": {
+    "nominal": {
+      "command": "AUT;WFR Y;@CU1 == (CUY S1);@CU1 > -.1 < .1;@CU2 == (CUY S2);@CU2 > -.1 < .1;@CU3 == (CUY S3);@CU3 > -.1 < .1;EFL = 100;CT S3 > 70 < 130;MXC 50;IMP .001;GO",
+      "completion": "Maximum cycle limit reached",
+      "cycle": 50,
+      "merit": {
+        "start": 0.00507096,
+        "end": 0.00013293
+      },
+      "curvature_per_mm": [
+        0.01696361400015109,
+        -0.02252119354923246,
+        -0.007142765992397051
+      ],
+      "image_distance_mm": 97.04858338152297,
+      "efl_mm": 99.9999999989288,
+      "tor": {
+        "command": "TOR; FUL Y; DCS N; PDD UNI; WBF B1 SEN; GO",
+        "change_rms_waves_by_probability_percent": {
+          "50.0": 0.1478,
+          "84.1": 0.2109,
+          "97.7": 0.259,
+          "99.9": 0.2996
+        },
+        "sensitivity": [
+          {
+            "surface": 1,
+            "delta_n": 0.001,
+            "nominal_rms_waves": 9.716446948004888e-05,
+            "rms_change_waves": 0.2388109336093618,
+            "a": 0.05703066201137499,
+            "b": 1.056830013985988e-05,
+            "c": 9.440934256588209e-09
+          },
+          {
+            "surface": 2,
+            "delta_n": 0.001,
+            "nominal_rms_waves": 9.716446948004888e-05,
+            "rms_change_waves": 0.09254912113103204,
+            "a": 0.008565339822126443,
+            "b": -4.109173881938766e-06,
+            "c": 9.440934256588209e-09
+          }
+        ]
+      },
+      "optimization_seconds": 0.3060956000117585,
+      "timed_runs_seconds": [
+        0.2836113999946974,
+        0.2866803000215441,
+        0.3060956000117585,
+        0.3347304000053555,
+        0.3209299999871291
+      ]
+    },
+    "sab": {
+      "command": "AUT;WFR Y;@CU1 == (CUY S1);@CU1 > -.1 < .1;@CU2 == (CUY S2);@CU2 > -.1 < .1;@CU3 == (CUY S3);@CU3 > -.1 < .1;EFL = 100;CT S3 > 70 < 130;MXC 50;IMP .001;SAB FA 10;GO",
+      "completion": "System improvement less than IMP",
+      "cycle": 3,
+      "merit": {
+        "start": 0.66220538,
+        "end": 0.07880914
+      },
+      "aberration": {
+        "start": 0.00507096,
+        "end": 0.04148104
+      },
+      "sab": {
+        "start": 0.65713442,
+        "end": 0.0373281
+      },
+      "curvature_per_mm": [
+        0.0117334049189679,
+        -0.01078558132077277,
+        -0.008491543755412181
+      ],
+      "image_distance_mm": 97.70008661619177,
+      "efl_mm": 99.99999999993553,
+      "tor": {
+        "command": "TOR; FUL Y; DCS N; PDD UNI; WBF B1 SEN; GO",
+        "change_rms_waves_by_probability_percent": {
+          "50.0": 0.0572,
+          "84.1": 0.0867,
+          "97.7": 0.1099,
+          "99.9": 0.1298
+        },
+        "sensitivity": [
+          {
+            "surface": 1,
+            "delta_n": 0.001,
+            "nominal_rms_waves": 0.02693536505103111,
+            "rms_change_waves": 0.1372451014638878,
+            "a": 0.01883621787583285,
+            "b": -0.001447680389136945,
+            "c": 0.0007255139644257724
+          },
+          {
+            "surface": 2,
+            "delta_n": 0.001,
+            "nominal_rms_waves": 0.02693536505103111,
+            "rms_change_waves": 0.01445341100035417,
+            "a": 0.0002089010895451588,
+            "b": 0.0001519738275046145,
+            "c": 0.0007255139644257724
+          }
+        ]
+      },
+      "optimization_seconds": 0.08946450002258644,
+      "timed_runs_seconds": [
+        0.08526220003841445,
+        0.08946450002258644,
+        0.09971319994656369,
+        0.10040970001136884,
+        0.08607209997717291
+      ]
+    }
+  },
+  "surface_cuy_thi_ind": [
+    [
+      0.01626016260162602,
+      4.0,
+      1.516798437905009
+    ],
+    [
+      -0.02272727272727273,
+      2.0,
+      1.672703018445295
+    ],
+    [
+      -0.007692307692307693,
+      97.50674204580584,
+      1.0
+    ]
+  ],
+  "wavelength_nm": 587.6,
+  "epd_mm": 10.0
+}

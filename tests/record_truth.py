@@ -10,6 +10,7 @@
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
     uv run python tests/record_truth.py beams2 [ghost|skew|fiber] [--codev] → tests/fixtures/rtc/beams2/
     uv run python tests/record_truth.py pop [sequential|focusing|space|polarized|sources|controls] [--codev] → tests/fixtures/rtc/pop/
+    uv run python tests/record_truth.py desens [sequential|iris] [--codev] → tests/fixtures/rtc/desens/
     uv run python tests/record_truth.py beams [案例 ...]    → tests/fixtures/rtc/beams/
     uv run python tests/record_truth.py optim2 [case ...]  → tests/fixtures/rtc/optim2/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
@@ -312,12 +313,17 @@ def _chosen(variants, names: list[str]):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils",
-                                         "beams", "beams2", "modes", "surfaces2", "grin", "optim2", "toler", "pop"])
+                                         "beams", "beams2", "modes", "surfaces2", "grin", "optim2", "toler", "pop", "desens"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
-    parser.add_argument("--codev", action="store_true", help="also record the CODE V cross-check (wave, utils, beams2, optim2, toler or pop)")
+    parser.add_argument("--codev", action="store_true", help="also record the CODE V cross-check (wave, utils, beams2, optim2, toler, pop or desens)")
     args = parser.parse_args(argv)
-    if args.codev and args.what not in ("wave", "utils", "beams2", "optim2", "toler", "pop"):
-        parser.error("--codev is only available with wave, utils, beams2, optim2, toler or pop")
+    if args.codev and args.what not in ("wave", "utils", "beams2", "optim2", "toler", "pop", "desens"):
+        parser.error("--codev is only available with wave, utils, beams2, optim2, toler, pop or desens")
+    if args.what == "desens":
+        import desens_truth
+
+        if unknown := set(args.variants) - set(desens_truth.NAMES):
+            parser.error(f"unknown desens cases: {sorted(unknown)}")
     if args.what == "pop":
         import record_pop
 
@@ -378,6 +384,10 @@ def main(argv: list[str] | None = None) -> int:
     zos = ZosBackend()
     try:
         zos.start()
+        if args.what == "desens":
+            for name in args.variants or desens_truth.NAMES:
+                with tempfile.TemporaryDirectory() as folder:
+                    desens_truth.record(zos, name, folder)
         if args.what == "toler":
             if raw := groups & {"wizard", "perturb"}:
                 toler_truth.record(zos, [*sorted(raw), *cases])
@@ -502,6 +512,10 @@ def main(argv: list[str] | None = None) -> int:
         import utils_codev_truth
 
         utils_codev_truth.main()
+    elif args.codev and args.what == "desens":
+        import desens_codev
+
+        desens_codev.record(FIXTURES / "desens")
     elif args.codev and args.what == "toler":
         import toler_codev_truth
 
