@@ -8,6 +8,10 @@
 - :mod:`rtc.psf`：出瞳、OPD、FFT/Huygens PSF、Strehl/STRH
 - :mod:`rtc.operands`：派生操作数
 - :mod:`rtc.analysis`：工程分析（扇形图、点列、场曲畸变、相对照度、波前、MTF……）
+- :mod:`rtc.analysis.wavefront` / :mod:`rtc.analysis.zernike`：像面波前、光线积分和圆形或圆环上的 QR 拟合
+- :mod:`rtc.analysis.rms` / :mod:`rtc.analysis.wave_export`：评价函数光瞳积分与分析数据导出
+- :mod:`rtc.analysis.diffraction`：FFT 像面、方向 OTF 与频率插值
+- :mod:`rtc.analysis.huygens` / :mod:`rtc.analysis.encircled`：平面波积分及有限像面内的能量
 - :mod:`rtc.analysis.fans`：横向、OPD 和入瞳像差的光线扇图
 - :mod:`rtc.analysis.spot`：点列、RMS/GEO 半径与像方光锥
 - :mod:`rtc.analysis.fieldcurve`：单边差分场曲、Coddington 焦移与校准畸变

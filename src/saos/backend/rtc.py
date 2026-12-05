@@ -80,7 +80,6 @@ CYCLES = {"auto": 200, "1": 1, "5": 5, "10": 10, "50": 50}
 # 换料时每面在目录里取 n、V 最近的这么多种
 SUBSTITUTE_NEIGHBOURS = 8
 # FFT MTF 的光瞳采样上限（每边点数）
-MTF_MAX_SAMPLING = 256
 
 
 @lru_cache(maxsize=1)
@@ -1160,50 +1159,38 @@ class RtcBackend(Backend):
         return "available"
 
     def analysis_types(self) -> list[str]:
-        return ["FftMtf"]
+        from rtc.analysis.wave_export import NAMES
+
+        return list(NAMES)
 
     def analysis(self, name: str, settings: dict[str, Any], text_path: Path) -> dict[str, Any]:
-        """rtc 能算的分析，结果形式同 ZosBackend.analysis（series、settings、status），不写文本导出。目前只有 FftMtf：
-        设置 Field（0 为全部）、Wavelength（0 为全部，按权重）、MaximumFrequency（0 为到截止频率）、SampleSize（S_32x32…）、
-        ShowDiffractionLimit；各波长以自己的主光线为参考（rtc.psf.mtf_fft），与 OpticStudio 未对账。
-        Analyses rtc computes, shaped like ZosBackend.analysis without a text export. Only FftMtf for now."""
-        if name != "FftMtf":
-            raise _unsupported(f"rtc has no analysis {name}; it has FftMtf. Use ctx.spot, ctx.trace and the operands rtc computes, "
-                               "or an OpticStudio instance")
-        known = {"Field", "Wavelength", "MaximumFrequency", "SampleSize", "Type", "ShowDiffractionLimit"}
-        extra = sorted(set(settings) - known)
-        if extra:
-            raise SaosError(ErrorCode.BAD_ARGS, f"rtc FftMtf settings {extra} unknown; allowed {sorted(known)}")
-        if str(settings.get("Type", "Modulation")) != "Modulation":
-            raise _unsupported("rtc FftMtf computes the modulation only (Type Modulation)")
-        lens = self._need_lens()
+        """在 rtc 计算 FFT PSF/MTF、像面波前或 Zernike 分析，返回数值及实际设置。
+        Computes FFT PSF/MTF, wavefront maps or Zernike coefficients at the image."""
+        from rtc.analysis import wave_export
 
-        def integer(key: str, top: int) -> int:
-            v = settings.get(key, 0)
-            if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= top:
-                raise SaosError(ErrorCode.BAD_ARGS, f"FftMtf {key} must be 0–{top}, got {v!r}")
-            return v
+        if name in wave_export.NAMES:
+            self._need_lens()
+            try:
+                result, listing = wave_export.evaluate(name, _Source(self), settings)
+            except NotImplementedError as exc:
+                raise _unsupported(f"rtc: {exc}") from exc
+            except (TypeError, ValueError) as exc:
+                raise SaosError(ErrorCode.BAD_ARGS, f"{name}: {exc}") from exc
+            if listing is not None:
+                from tempfile import NamedTemporaryFile
 
-        field, wave = integer("Field", len(lens.fields)), integer("Wavelength", len(lens.active_wavelengths))
-        size = str(settings.get("SampleSize", "S_64x64"))
-        try:
-            n = int(size.split("_")[1].split("x")[0]) if size.startswith("S_") else int(size)
-        except (IndexError, ValueError):
-            raise SaosError(ErrorCode.BAD_ARGS, f"FftMtf SampleSize must look like S_64x64, got {size!r}") from None
-        if not 16 <= n <= MTF_MAX_SAMPLING:
-            raise _unsupported(f"rtc FftMtf samples 16–{MTF_MAX_SAMPLING} pupil points per side, got {n}")
-        top = settings.get("MaximumFrequency", 0)
-        if isinstance(top, bool) or not isinstance(top, (int, float)) or not math.isfinite(top) or top < 0:
-            raise SaosError(ErrorCode.BAD_ARGS, f"FftMtf MaximumFrequency must be a number ≥ 0, got {top!r}")
-        series, problems = self._mtf_series([field] if field else list(range(1, len(lens.fields) + 1)),
-                                            [wave] if wave else None, n, float(top), bool(settings.get("ShowDiffractionLimit", False)))
-        self._used.add("FFTMTF")
-        out = {"header": [f"rtc FFT MTF, {n} x {n} pupil samples, each wavelength about its own chief ray"], "messages": [],
-               "series": series, "grids": [], "problems": problems, "text_file": False, "message": None, "backend": "rtc",
-               "settings": {"Field": field, "Wavelength": wave, "MaximumFrequency": float(top), "SampleSize": f"S_{n}x{n}",
-                            "Type": "Modulation", "ShowDiffractionLimit": bool(settings.get("ShowDiffractionLimit", False))}}
-        out["status"] = "ok" if series and not problems else "partial" if series else "empty"
-        return out
+                text_path.parent.mkdir(parents=True, exist_ok=True)
+                with NamedTemporaryFile("w", encoding="utf-8", dir=text_path.parent, delete=False) as target:
+                    temporary = Path(target.name)
+                    try:
+                        target.write(listing)
+                        target.close()
+                        temporary.replace(text_path)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+            self._used.add(name.upper())
+            return result
+        raise _unsupported(f"rtc has no analysis {name}; available: {', '.join(self.analysis_types())}")
 
     def _mtf_series(self, fields: list[int], waves: list[int] | None, n: int, top: float, diffraction: bool):
         """FFT MTF 的曲线（OpticStudio 导出的形式：每个视场一条，y 为 Tangential、Sagittal），算不出的视场记进 problems。"""
@@ -1541,17 +1528,40 @@ class RtcBackend(Backend):
         return self._aperture_spec(surfaces[int(index)])
 
     def huygens(self, wave: int, pupil: int, image: int) -> Any:
-        # rtc.psf.psf_huygens 已有，但出瞳取法与 OpticStudio 未对账（变形面不一致），对账通过前不给数
-        raise _unsupported("rtc: the Huygens PSF is not reconciled with OpticStudio yet; measure it on OpticStudio")
+        from rtc.analysis.huygens import field_image
+
+        lens = self._need_lens()
+        if wave not in range(len(lens.active_wavelengths)+1) or pupil not in (32, 64, 128, 256) or image not in (32, 64, 128, 256, 512):
+            raise SaosError(ErrorCode.BAD_ARGS, "invalid Huygens wavelength or sampling")
+        source = _Source(self)
+
+        class Session:
+            closed = False
+
+            def psf(session, field, delta_um):
+                if session.closed:
+                    raise SaosError(ErrorCode.BAD_ARGS, "the Huygens PSF session has been closed")
+                try:
+                    delta = float(delta_um)
+                    if not math.isfinite(delta) or delta <= 0:
+                        raise ValueError("positive finite Huygens pixel pitch required")
+                    values, pitch = field_image(source, wave, check_field(field), pupil, image, delta)
+                except NotImplementedError as exc:
+                    raise _unsupported(f"rtc: {exc}") from exc
+                except (TypeError, ValueError) as exc:
+                    raise SaosError(ErrorCode.BAD_ARGS, str(exc)) from exc
+                self._used.add("HUYGENS")
+                return values, pitch, pitch
+
+            def close(session):
+                session.closed = True
+
+        return Session()
 
     def wavefront_rms(self, wave: int, fields: list[int | tuple[float, float]]) -> list[float | None]:
-        """各视场的 RMS 波前（波长，扣除平移与倾斜）：WAVEFRONT_GRID 方格光瞳上逐条光线的 OPD，只算到达像面的光线。
-        OPD 与 OpticStudio OPDC 逐条一致；RMS 与它的 Zernike 分析取样不同，真值案例上差 0.2 % 以内，所以记为未对账
-        （WAVEFRONT_RMS 进 operands_unverified）。主光线被挡或到达的光线不足 3 条时为 None；反射系统已对账的情形为折叠平面镜。
-        RMS wavefront per field (waves, piston and tilt removed) from ray OPDs on a WAVEFRONT_GRID square pupil grid. The OPDs
-        match OpticStudio's OPDC ray by ray; the RMS samples differently from its Zernike analysis (within 0.2 % on the truth
-        cases), so it is listed as unreconciled. None when the chief ray is blocked or fewer than 3 rays arrive. Folded plane mirrors are supported."""
-        from rtc.psf import opd_map
+        """像面波前的 RMS（波），用 Standard Zernike 分析的光线积分，剔除平移和倾斜。
+        RMS in waves from integration of the rays in the Standard Zernike analysis, with piston and tilt removed."""
+        from rtc.analysis.wavefront import samples, untilted
 
         lens = self._need_lens()
         if not 1 <= int(wave) <= len(lens.active_wavelengths):
@@ -1572,14 +1582,15 @@ class RtcBackend(Backend):
                 raise _unsupported(f"rtc: field ({fx}, {fy}) cannot be normalised because the lens's fields have no extent in that "
                                    "direction; add the field to the lens")
             try:
-                opd, mask, _, _ = opd_map(system, n=WAVEFRONT_GRID, hx=fx / sx if sx else 0.0, hy=fy / sy if sy else 0.0)
+                x, y, opd = samples(system, fx / sx if sx else 0.0, fy / sy if sy else 0.0, WAVEFRONT_GRID, experimental=True)
+                mask = np.isfinite(opd)
+                rms = float(np.std(untilted(x[mask], y[mask], opd[mask])))
             except NotImplementedError as exc:
                 raise _unsupported(f"rtc: {exc}") from exc
             except ValueError:
                 out.append(None)
                 continue
-            waves = opd[mask]
-            out.append(float(np.sqrt(np.mean((waves - waves.mean()) ** 2))) if waves.size >= 3 else None)
+            out.append(rms)
         return out
 
     def global_matrix(self, index: int):

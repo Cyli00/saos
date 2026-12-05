@@ -310,8 +310,8 @@ COMMANDS = {
         "  rtc computes the operands in: uv run saos exec --help rtc.", "BAD_ARGS, BACKEND_UNSUPPORTED, NO_LENS_LOADED, JOB_MISMATCH, ZOS_ERROR"),
     "lens analysis": (
         "Run an analysis on the current backend and export numeric and text results.",
-        "TYPE is an AnalysisIDM name; --list lists the current backend's types (rtc has\n"
-        "  FftMtf only, shaped like OpticStudio's export and not reconciled). --set KEY=VALUE\n"
+        "TYPE is an AnalysisIDM name; --list lists the current backend's types, including\n"
+        "  FFT and Huygens PSF/MTF, wavefront map and Zernike coefficients on rtc. --set KEY=VALUE\n"
         "  uses settings object names; Field/Wavelength/Surface accept numbers or all,\n"
         "  enums use member names.\n"
         "  Writes analyses/NNN-TYPE.json and .txt; grids larger than 256x256 are reduced.\n"
@@ -758,9 +758,8 @@ The rtc instance
     Standard Spot, so computed_by lists it as SPOT; ctx.quick_focus is smallest RMS spot over
     every field and wavelength, listed as QUICK_FOCUS. ctx.merit_add, ctx.change_surface_type
     (Standard, EvenAspheric) and ctx.solve with fixed or variable work; other solves refuse.
-  ctx.wavefront_rms traces a 64 x 64 pupil grid; its ray OPDs match OpticStudio's OPDC and
-    the RMS came within 0.2 % of OpticStudio's Zernike analysis on the cases measured, so
-    computed_by lists it as WAVEFRONT_RMS. Mirrors refuse, like the wavefront merit rows.
+  ctx.wavefront_rms integrates a 64 x 64 pupil grid as in Zernike Standard, including
+    coaxial mirrors. Real aiming limits accuracy. computed_by lists WAVEFRONT_RMS.
   ctx.seidel and SPHA, COMA, ASTI, FCUR, DIST, PETC, PARY, PATY take coaxial Standard and
     Even Asphere refracting surfaces; mirrors, Paraxial, Biconic and Toroidal surfaces
     refuse. On 2026-11-10 the surface values matched OpticStudio's operands to 1.3e-15 and
