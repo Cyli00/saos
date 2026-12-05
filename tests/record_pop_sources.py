@@ -39,6 +39,9 @@ SOURCES = {
     "sequential_xy_64": ("GaussianWaist", (.5, .3)),
     "sequential_xy_swap": ("GaussianWaist", (.3, .5)),
     "sequential_xy_mild": ("GaussianWaist", (.5, .4)),
+    "sequential_power1": ("GaussianWaist", (1., 1.)),
+    "sequential_power2": ("GaussianWaist", (2., 2.)),
+    "sequential_power5": ("GaussianWaist", (5., 5.)),
 }
 
 
@@ -94,6 +97,8 @@ def record_sources(zos, names=()):
                     data["jones_xy_phase_deg"] = [.8, .6, 0., 37.]
                 if name == "truncated_other":
                     data.update(x_width=5., y_width=2.)
+                if name.startswith("sequential_power"):
+                    data.update(x_width=parameters[0]*10, y_width=parameters[1]*10)
                 if kind == "Multimode":
                     lines = [name.upper(), "GW 0.6 .5 .3 .1 -.2 0 0 1 0", "GW 0.4 .3 .45 -.2 .1 0 0 0 2"]
                     zmm.write_text("\n".join(lines) + "\n", encoding="ascii")

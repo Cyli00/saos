@@ -13,13 +13,15 @@ from record_rays import _save
 from rtc import zmx
 
 DEST = CASES.parent / "rtc" / "pop"
-NAMES = ("sequential", "focusing", "singlet", "space", "polarized", "sources", "controls")
+NAMES = ("sequential", "focusing", "singlet", "space", "polarized", "sequential_jones", "singlet_jones",
+         "sources", "controls")
 DATA = (*range(14), *range(21, 36), 40, 41, 42, 50, 51, 52, *range(60, 64))
 
 
 def _lens(name, folder):
     original = CASES / "sequential.zmx"
     native = folder / (name + ".zmx")
+    name = name.removesuffix("_jones")
     if name in ("sequential", "polarized"):
         shutil.copyfile(original, native)
     else:
@@ -55,10 +57,11 @@ def _settings(zos, cfg, name):
     cfg.SetParameterValue(0, .5)
     cfg.SetParameterValue(1, .5)
     cfg.ComputeFiberCouplingIntegral = True
-    cfg.UsePolarization, cfg.IgnoreFiberPolarization = name == "polarized", True
-    cfg.SeparateXY = name == "polarized"
-    if name == "polarized":
-        cfg.SetParameterValue(1, .3)
+    cfg.UsePolarization, cfg.IgnoreFiberPolarization = name == "polarized" or name.endswith("_jones"), True
+    cfg.SeparateXY = cfg.UsePolarization
+    if cfg.UsePolarization:
+        if name == "polarized":
+            cfg.SetParameterValue(1, .3)
         pol = zos.system.SystemData.Polarization
         pol.Unpolarized = False
         pol.Jx, pol.Jy, pol.XPhase, pol.YPhase = .8, .6, 0., 37.
@@ -127,6 +130,9 @@ def record(zos, names=()):
                            "source_waists": [.5, .3 if name == "polarized" else .5], "input_power": 1.,
                            "widths": [4., 4.], "wave": 2, "field": 1, "receiver_waists": [.25, .25],
                            "surfaces": []}
+                if cfg.UsePolarization:
+                    summary["jones_xy_phase_deg"] = [.8, .6, 0., 37.]
+                    summary["separate_xy"] = True
                 for surf in range(1, 5):
                     cfg.EndSurface.SetSurfaceNumber(surf)
                     if not cfg.SaveTo(str(native.with_suffix(".CFG"))):
@@ -136,8 +142,9 @@ def record(zos, names=()):
                     _copy(beam, out / f"s{surf}.zbf")
                     summary["surfaces"].append({"surface": surf, "zbf": f"s{surf}.zbf",
                                                 "header": list(run.GetResults().HeaderData.Lines)})
-                for row in summary["surfaces"]:
-                    row.update(_operands(zos, row["surface"]))
+                if not name.endswith("_jones"):
+                    for row in summary["surfaces"]:
+                        row.update(_operands(zos, row["surface"]))
                 _save(out / "truth.json", summary)
                 print(f"[POP {name}] recorded", flush=True)
             finally:
