@@ -201,7 +201,7 @@ def _register_mtf():
     from ..registry import register
 
     for suffix in ("T", "S", "A", "N", "X"):
-        register("MTF"+suffix, summary="FFT MTF; Samp, Wave, Field, Freq, Grid, Data Type")(partial(_operand, direction=suffix))
+        register("MTF"+suffix, reconciled=True, summary="FFT MTF; Samp, Wave, Field, Freq, Grid, Data Type")(partial(_operand, direction=suffix))
 
 
 _register_mtf()

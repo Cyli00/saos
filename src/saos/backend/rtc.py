@@ -68,6 +68,9 @@ RECONCILED_OPERANDS = frozenset({"RAED", "REAX", "REAY", "REAC", "INDX", "SSAG",
                                  "TOTR", "TTHI", "ISFN", "WFNO", "EPDI", "ENPP", "PETZ", "PETC", "PARY", "PATY",
                                  *(name for name, operand in REGISTERED_OPERANDS.items() if operand.reconciled)})
 
+WAVE_ANALYSES = frozenset({"FFTPSF", "FFTMTF", "HUYGENSPSF", "HUYGENSMTF", "HUYGENS", "WAVEFRONTMAP"})
+SAMPLED_MTF = frozenset({"MTFT", "MTFS", "MTFA", "MTFN", "MTFX"})
+
 AUTO_SEMI = "automatic semi-diameters (pupil-rim rays of every field and wavelength)"
 # 不依赖自动半口径的操作数：半口径只经三处进入数值，Float By Stop Size 的光阑半口径（定孔径）、浮动孔径的裁切（只改
 # 渐晕标记，REA* 照旧给坐标）和按半口径取点的边厚类操作数（不在这里）。这些操作数在半口径改成 0.5–3 倍时逐位不变
@@ -846,13 +849,20 @@ class RtcBackend(Backend):
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         used = set(used)
-        known = RECONCILED_OPERANDS
+        known = RECONCILED_OPERANDS | WAVE_ANALYSES
         lens = self.lens
         if lens and math.isfinite(lens.surface(0).thickness):
             known = known - {"GENC", "GENF"}
         if lens:
             if self._virtual_float_stop():
                 known = known - {"EPDI", "ISFN", "WFNO", "EXPP", "EXPD"}
+            wave_results = WAVE_ANALYSES | SAMPLED_MTF | {"RWCE", "RWCH", "RWRH", "STRH"}
+            if used & wave_results and any(not it.shape.opd_supported for it in self._system(lens.primary_wave).items):
+                known = known - wave_results
+            if lens.ray_aiming == 2:
+                known = known - WAVE_ANALYSES - SAMPLED_MTF - {"RWCE", "RWCH", "RWRH"}
+            if lens.afocal_unit:
+                known = known - (WAVE_ANALYSES - {"FFTMTF"}) - SAMPLED_MTF - {"RWCE", "RWCH", "RWRH"}
             types = {s.type.upper() for s in lens.surfaces}
             if types & {"ELLIGRAT", "ELLIGRA2", "VARLSGRT"}:
                 known = known - {"EXPD"}
@@ -863,7 +873,7 @@ class RtcBackend(Backend):
                     known = known - {"PARY", "PATY"}
             posed = any(s.has_pose for s in lens.surfaces)
             if posed and not self._system(lens.primary_wave).posed_exit_probe:
-                known = known - {"EXPD"}
+                known = known - WAVE_ANALYSES - SAMPLED_MTF - {"EXPD", "RWCE", "RWCH", "RWRH"}
             if (not posed and lens.ray_aiming and not lens.direct_stop_aim and
                     (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust)):
                 known = known - {"EXPP", "EXPD"}
@@ -1292,6 +1302,13 @@ class RtcBackend(Backend):
                     finally:
                         temporary.unlink(missing_ok=True)
             self._used.add(name.upper())
+            if name in {"FftPsf", "FftMtf"}:
+                if result["status"] != "ok":
+                    self._used.add(f"{name} sampling")
+                if not settings.get("Wavelength") and name == "FftPsf" and self.lens.aperture_type == "FNO":
+                    self._used.add("FftPsf polychromatic grid availability with image-space F/#")
+                if not settings.get("Wavelength") and name == "FftMtf" and self.lens.afocal_unit:
+                    self._used.add("FftMtf afocal polychromatic modulation")
             return result
         raise _unsupported(f"rtc has no analysis {name}; available: {', '.join(self.analysis_types())}")
 

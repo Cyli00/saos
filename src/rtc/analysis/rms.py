@@ -55,12 +55,12 @@ def rms(request, gaussian, centroid):
     return np.sqrt(np.average(residual**2, weights=weights))
 
 
-@register("RWCE", summary="RMS wavefront to centroid, Gaussian rings; Ring, Wave, Hx, Hy")
+@register("RWCE", reconciled=True, summary="RMS wavefront to centroid, Gaussian rings; Ring, Wave, Hx, Hy")
 def rwce(request):
     return rms(request, True, True)
 
 
-@register("RWCH", summary="RMS wavefront to chief, Gaussian rings; Ring, Wave, Hx, Hy")
+@register("RWCH", reconciled=True, summary="RMS wavefront to chief, Gaussian rings; Ring, Wave, Hx, Hy")
 def rwch(request):
     return rms(request, True, False)
 
@@ -70,6 +70,6 @@ def rwre(request):
     return rms(request, False, True)
 
 
-@register("RWRH", summary="RMS wavefront to chief, rectangular pupil; Samp, Wave, Hx, Hy")
+@register("RWRH", reconciled=True, summary="RMS wavefront to chief, rectangular pupil; Samp, Wave, Hx, Hy")
 def rwrh(request):
     return rms(request, False, False)
