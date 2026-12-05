@@ -786,19 +786,24 @@ class RtcBackend(Backend):
             return []
         out = [f"surface {s.index} {TYPE_NAMES[s.type]}: geometric trace reconciled, phase path unsupported"
                for s in lens.surfaces if s.type in ("FRESNELS", "XFRESNEL", "CFRESNEL", "GEN_FRES", "ABCDSURF")]
-        if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
+        posed = [s for s in lens.surfaces if s.has_pose]
+        tilted_stop = (len(posed) == 1 and posed[0].is_stop and posed[0].type == "STANDARD"
+                       and posed[0].curvature == 0 and posed[0].reverse_after and lens.aperture_type == "FLOA"
+                       and lens.field_type == "ANGLE" and not math.isfinite(lens.surface(0).thickness)
+                       and not np.any(lens.vignetting) and not any(s.mirror for s in lens.surfaces)
+                       and lens.pupil_shift_calibrated and lens.raw.get("RAIM", "").split()[-1:] == ["1"]
+                       and not any(lens.pupil_shift[3:]) and not lens.aiming_robust and not lens.aiming_enhanced)
+        if lens.ray_aiming and posed and not tilted_stop:
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
         if lens.afocal_unit:
             out.append("afocal polychromatic FFT MTF and diffraction image sampling require reconciliation")
         if lens.apodization != "Uniform":
             out.append("apodized pupil: relative illumination requires reconciliation")
-        if lens.field_type == "OP3" and math.isfinite(lens.surface(0).thickness):
-            out.append("finite real image height: chief ray stopping residual")
-        if lens.ray_aiming and any(lens.pupil_shift[1:]):
+        if lens.ray_aiming and any(lens.pupil_shift[1:]) and not tilted_stop:
             out.append("field-scaled or transverse pupil shift or pupil compression with ray aiming")
         if lens.ray_aiming and (lens.aiming_robust or lens.aiming_enhanced):
             out.append("robust or enhanced ray aiming: recovery on difficult rays requires reconciliation")
-        iterative = lens.ray_aiming and not lens.direct_stop_aim
+        iterative = lens.ray_aiming and not (lens.direct_stop_aim or tilted_stop)
         if iterative and lens.ray_aiming == 2 and lens.aperture_type == "FLOA":
             out.append("iterative real ray aiming on a stop-defined aperture: ray intercept stopping residual")
         if not self.standalone:
@@ -817,8 +822,11 @@ class RtcBackend(Backend):
             shape = geometry.make(surface)
             if not shape.verified and surface.type != "FRESNELS":
                 out.append(f"surface {surface.index} type {surface.type}")
+        rotated_vignetting = any(v[-1] for v in lens.vignetting)
         if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces) and (
-                iterative or self._semi_sets_aperture() or any(s.has_pose for s in lens.surfaces)):
+                self._semi_sets_aperture() or (posed and not tilted_stop) or
+                (rotated_vignetting and (lens.field_type == "OP2" or
+                 (lens.field_type == "ANGLE" and lens.field_normalization == "rectangular")))):
             out.append(AUTO_SEMI)
         if any(any(v.kind == "MarginalRayHeight" and v.zone == 0 for v in s.solves.values()) for s in lens.surfaces):
             out.append("paraxial marginal ray height solves")

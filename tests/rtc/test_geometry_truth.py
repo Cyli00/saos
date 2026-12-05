@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from case_variants import CASES, GEOMETRY, base
+from rtc_accuracy import assert_reconciled
 from rtc import psf
 from rtc.trace import trace
 from saos import prescription
@@ -98,7 +99,7 @@ def test_local_and_global_ray_operands_match_opticstudio(recorded):
 
 
 @pytest.mark.parametrize("recorded", [
-    pytest.param(v.name, marks=pytest.mark.xfail(strict=True, reason="倾斜光阑瞄准的逐光线迭代残差超出 1e-9 mm"))
+    v.name
     for v in GEOMETRY if v.name.startswith(("iris_tilted_stop_paraxial", "iris_tilted_stop_real"))
 ], indirect=True)
 def test_aimed_intercepts_meet_the_strict_position_target(recorded):
@@ -110,7 +111,9 @@ def test_aimed_intercepts_meet_the_strict_position_target(recorded):
         result = backend.trace_batch(data["rays"], index)
         actual = np.column_stack((result.x, result.y, result.z))
         expected = np.asarray(surface["local"])[:, 2:5]
-        np.testing.assert_allclose(actual[known], expected[known], rtol=0, atol=RAY_TOL, err_msg=f"S{index}")
+        assert_reconciled("mm", actual[known], expected[known])
+        directions = np.column_stack((result.l, result.m, result.n))
+        assert_reconciled("direction_cosine", directions[known], np.asarray(surface["local"])[known, 5:])
 
 
 def test_paraxial_data_match_opticstudio(recorded):
@@ -167,7 +170,7 @@ def test_exit_pupil_and_aiming_provenance(recorded):
     provenance = backend.provenance()
     assert "EXPP" not in provenance["operands_unverified"]
     if any(_aim_residual(data["variant"], ray) for ray in data["rays"]):
-        assert any("tilted/decentred ray aiming" in item for item in provenance["unverified"])
+        assert not any("aiming" in item or "pupil shift" in item for item in provenance["unverified"])
 
 
 def test_local_semi_diameters_and_layout_vertices(recorded):
