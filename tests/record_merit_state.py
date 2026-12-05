@@ -45,14 +45,15 @@ def _groups(case):
     yield "vig", rays + [_row("SVIG", 2)] + rays + [_row("CVIG")] + rays
 
 
-def record(zos, probes=False):
+def record(zos, probes=None):
     DEST.mkdir(parents=True, exist_ok=True)
     columns = [getattr(zos.zosapi().Editors.MFE.MeritColumn, f"Param{i}") for i in range(1, 9)]
     for case in ("sequential", "iris"):
         zos.load(FIXTURES / "cases" / f"{case}.zmx")
         zos._build_configurations(zos.zosapi(), MCE)
         mfe = zos.system.MFE
-        out = {"source": "OpticStudio 24.1 MFE.CalculateMeritFunction", "case": case, "mce": MCE, "groups": {}}
+        out = {"source": "OpticStudio 24.1 MFE.CalculateMeritFunction", "case": case, "mce": MCE}
+        groups = {False: {}, True: {}}
         with TemporaryDirectory(dir=DEST) as tmp:
             if not probes:
                 saved = Path(tmp) / f"{case}.zmx"
@@ -65,7 +66,7 @@ def record(zos, probes=False):
             header, _ = _read_mf(native)
             for group, rows in _groups(case):
                 extra = group.startswith(("imsf_", "skip_")) or group in {"field_table", "primary_solve"}
-                if extra != probes:
+                if probes is not None and extra != probes:
                     continue
                 if rows[0]["type"] != "CONF":
                     rows = [_row("CONF", 1, weight=0.)] + rows
@@ -82,11 +83,14 @@ def record(zos, probes=False):
                     readings.append([spec["type"], spec["params"], spec["target"], spec["weight"], str(row.Type),
                                      _finite(float(row.Value)), _finite(float(row.Contribution))])
                 result = {"rows": readings, "headers": headers, "merit": merit}
-                if probes:
+                if extra:
                     result["native_rows"] = [[str(r.Type), _finite(float(r.Target)), _finite(float(r.Weight)),
                                               _finite(float(r.Value))] for r in
                                              (mfe.GetOperandAt(j) for j in range(1, mfe.NumberOfOperands+1))]
-                out["groups"][group] = result
-            staged = Path(tmp) / "state.json"
-            staged.write_text(json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf8")
-            staged.replace(DEST / (f"{case}_checks.json" if probes else f"{case}.json"))
+                groups[extra][group] = result
+            for extra, recorded in groups.items():
+                if recorded:
+                    staged = Path(tmp) / "state.json"
+                    staged.write_text(json.dumps(dict(out, groups=recorded), ensure_ascii=False, allow_nan=False,
+                                                 separators=(",", ":")), encoding="utf8")
+                    staged.replace(DEST / (f"{case}_checks.json" if extra else f"{case}.json"))
