@@ -82,9 +82,9 @@ def test_geometric_analyses_respect_saved_image_space_and_pupil_settings():
         with pytest.raises(NotImplementedError, match="afocal"):
             analysis(lens)
     lens.raw["FTYP"] = "FTYP 0 0 3 3 0 0 0 3"
-    lens.raw["GFAC"] = "GFAC 0 1"
-    with pytest.raises(NotImplementedError, match="apodized"):
-        standard_spot(lens)
+    uniform = standard_spot(lens)
+    lens.apodization, lens.apodization_factor = "Gaussian", 1.0
+    assert standard_spot(lens)[0].rms < uniform[0].rms
 
 
 def test_spot_sizes_and_operands(recorded):

@@ -170,8 +170,6 @@ def test_settings_carried_unread_are_named_only_when_the_lens_changes_them(tmp_p
     assert capability.lens(case)["carried_unread"] == []
     text = case.read_bytes().decode("utf-16")
     assert "POLS 1 0 1 0 0 1 0" in text and text.count("COATING.DAT") == 2
-    # 改成偏振入射、换一个膜层文件、加一行读取器不认识的文件头：三项 rtc 都原样带过去不应用。APDX 代表一项还没有存盘样本
-    # 定出行名的设置（切趾）
     changed = (text.replace("POLS 1 0 1 0 0 1 0", "POLS 0 1 0 0 0 1 0").replace("COATING.DAT", "MYCOATS.DAT")
                .replace("PWAV 2", "PWAV 2\r\nAPDX 1 1", 1))
     path = tmp_path / "changed.zmx"

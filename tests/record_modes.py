@@ -15,6 +15,33 @@ FIELDS = [(0, 0), (0, 1), (0.5, 0), (0.26, 0.72), (-0.2, 0.45)]
 PUPIL = [(0, 0), (0, 1), (0.31, -0.47), (-0.6, 0.72)]
 
 
+RAYS = [(2, hx, hy, px, py) for hx, hy in [(0., 0.), (0., 1.), (.2, .7)]
+        for px, py in [(0., 0.), (0., .5), (.4, -.3), (1., 0.), (0., 1.)]]
+SETTINGS = {"StandardSpot": {"Wavelength": 2, "Pattern": "Square", "RayDensity": 7, "ReferTo": "Centroid"},
+            "GeometricEncircledEnergy": {"Wavelength": 2, "ShowDiffractionLimit": False, "SampleSize": "S_32x32", "RadiusMaximum": 4000},
+            "GeometricMtf": {"Wavelength": 2, "MultiplyByDiffractionLimit": False, "SampleSize": "S_32x32", "MaximumFrequency": 5},
+            "RayFan": {"Wavelength": 2, "Field": 3, "NumberOfRays": 5}}
+
+
+def samples(analyses):
+    out = {"spot_rms_um": [row[0] for row in analyses["StandardSpot"]["spot"]["rms_radius"]]}
+    for name, indices in (("GeometricEncircledEnergy", [2, 120, 173, 215, 310, 360]), ("GeometricMtf", [0, 10, 86, 140, 298])):
+        chart = analyses[name]["series"][2]
+        out[name] = {"x": [chart["x"][i] for i in indices],
+                     "y": {k: [series[i] for i in indices] for k, series in chart["y"].items()}}
+    out["fan"] = [s["y"] for s in analyses["RayFan"]["series"]]
+    return out
+
+
+def record_apodization(zos, image, text_path):
+    analyses = {name: zos.analysis(name, opts, text_path) for name, opts in SETTINGS.items()}
+    ops = {op: zos.operand(op, i, 2, args) for op, i, args in
+           (("RELI", 10, [3, 0]), ("GMTA", 1, [3, .15, 1, 1]), ("GENC", 1, [3, .8, 1, 0, 1]),
+            ("RSCE", 3, [0, 1]), ("CENY", image, [3, 0, 10]))}
+    return {"batch": [list(ray) + [float(w)] for ray, w in zip(RAYS, zos.trace_batch(RAYS, image).intensity, strict=True)],
+            "operands": ops, **samples(analyses)}
+
+
 def variants():
     for aperture, field, aiming in product(("entrance_pupil_diameter", "object_na", "float_by_stop"),
                                           ("angle", "object_height"), ("off", "paraxial", "real")):
@@ -84,6 +111,9 @@ def record(zos, names, ctx, trace_rows):
         truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                  "rays": {s: trace_rows(ctx, rows, s) for s in (1, lens.stop_index, ctx.surface(-1))},
                  "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("ENPP", "EPDI", "EXPP", "EXPD")}}
+        if name in ("uniform", "gaussian", "cosine_cubed"):
+            with tempfile.TemporaryDirectory() as folder:
+                truth["photometry"] = record_apodization(zos, ctx.surface(-1), Path(folder) / "analysis.txt")
         with tempfile.NamedTemporaryFile("w", dir=OUTPUT, suffix=".tmp", encoding="utf-8", delete=False) as f:
             json.dump(truth, f, separators=(",", ":"), allow_nan=False)
         Path(f.name).replace(OUTPUT / f"{name}.json")

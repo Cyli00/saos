@@ -93,7 +93,7 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     options = p.get("ray_aiming_options") or {}
     if set(options) - {"cache"}:
         problems.append("ray_aiming_options (only the cache setting is supported)")
-    for key in ("afocal", "apodization", "polarization", "coating_file"):
+    for key in ("afocal", "polarization", "coating_file"):
         # 写了就算：afocal: true 归一化成 {}，按真值判断会漏过去
         if p.get(key) is not None:
             problems.append(f"{key} (not reproduced or written by rtc)")
@@ -127,6 +127,9 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     lens.wavelengths = [(float(um), float(wt)) for um, wt in zip(w["um"], w["weights"])]
     lens.num_waves = len(lens.wavelengths)
     lens.primary_wave = int(w["primary"])
+    if apod := p.get("apodization"):
+        lens.apodization = {"uniform": "Uniform", "gaussian": "Gaussian", "cosine_cubed": "CosineCubed"}[apod["type"]]
+        lens.apodization_factor = apod.get("factor", 0.)
     lens.telecentric_object = p["telecentric_object"]
     lens.ray_aiming = 0 if lens.telecentric_object else AIMING[p["ray_aiming"]]
     lens.aiming_cache = options.get("cache", True)
@@ -325,7 +328,7 @@ def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
 # dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）rtc 不建模，从读入的文件原样带过去
 GENERATED_HEADER = frozenset({"VERS", "MODE", "NAME", "UNIT", "ENPD", "OBNA", "FLOA", "FNUM", "ENVD", "GCAT", "RAIM", "FTYP",
                               "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV", "XFLD",
-                              "YFLD", "GLRS", "PICB"})
+                              "YFLD", "GLRS", "PICB", "GFAC"})
 # 面块里 rtc 不建模、但 OpticStudio 存盘总会写的显示类行：原样带过去
 SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID")
 # 面块里 rtc 建模并自己写出的行
@@ -359,13 +362,12 @@ SAVED_INERT_HEADER = frozenset({"EERA", "NOTE"})
 def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
     """这份镜头偏离 OpticStudio 缺省、rtc 原样带回却从不应用的设置。POLS 不是非偏振（缺省存盘第一个数为 1）报
     polarization；COFN 行写的不是 COATING.DAT 报 coating_file；其余读取器和 SAVED_INERT_HEADER 都不认识的文件头行报
-    "header line KEY"：rtc 分不出它是哪项设置（非均匀切趾应落在这里，但还没有带切趾的 OpticStudio 存盘样本核对过）。
+    "header line KEY"：rtc 分不出它是哪项设置。
     Settings this lens sets away from OpticStudio's defaults that rtc carries over and never applies.
 
     polarization when POLS is not unpolarized (first number 1 in a default save), coating_file when a COFN line names a
     file other than COATING.DAT. Any other carried header line whose keyword neither the .zmx reader nor
-    SAVED_INERT_HEADER knows comes back as "header line KEY": rtc cannot tell which setting it holds (apodization other
-    than uniform is expected here, but no OpticStudio save with one has been checked yet)."""
+    SAVED_INERT_HEADER knows comes back as "header line KEY": rtc cannot tell which setting it holds."""
     from rtc import zmx
 
     out: list[str] = []
@@ -414,6 +416,8 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         lines.append("FLOA")
     else:
         lines.append(f"ENPD {_num(lens.aperture_value)}")
+    kind = ("Uniform", "Gaussian", "CosineCubed").index(lens.apodization)
+    lines.append(f"GFAC {_num(lens.apodization_factor)} {kind}")
     env = lens.environment
     lines.append(f"ENVD {env.temperature:.12g} {env.pressure:.12g} {1 if env.adjust else 0}")
     lines.append(lens.raw.get("GLRS", "GLRS 1 0"))

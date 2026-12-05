@@ -77,7 +77,7 @@ THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN",
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
               "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike"}
 # rtc 读不出、也改不了的系统设置：存盘时原样带过去，结构指纹不比较，交付前在 OpticStudio 上复测时才核对
-UNREAD_SETTINGS = ("apodization", "polarization", "coating_file")
+UNREAD_SETTINGS = ("polarization", "coating_file")
 # 局部优化 cycles 与迭代次数；auto 也有上限
 CYCLES = {"auto": 200, "1": 1, "5": 5, "10": 10, "50": 50}
 # 换料时每面在目录里取 n、V 最近的这么多种
@@ -306,6 +306,8 @@ class RtcBackend(Backend):
             out.append(f"field type {lens.field_type} (rtc has angles, and object heights with a finite object)")
         if lens.aperture_type in ("OBNA", "CONE") and not finite:
             out.append("object space NA with the object at infinity")
+        if lens.aperture_type == "CONE" and lens.apodization == "CosineCubed":
+            out.append("cosine-cubed apodization changes object cone angle launch")
         if lens.telecentric_object and (not finite or lens.field_type in ("ANGLE", "OP4") or lens.ray_aiming
                 or lens.aperture_type not in ("OBNA", "CONE", "WFNO")):
             out.append("incompatible telecentric object-space settings")
@@ -439,6 +441,10 @@ class RtcBackend(Backend):
         ap = model.get("aperture", {})
         if bool(ap.get("telecentric_object")) != lens.telecentric_object:
             out.append("object telecentricity differs from file")
+        apod = model.get("apodization")
+        if apod and (apod.get("type") != lens.apodization or
+                     (lens.apodization == "Gaussian" and not _same(float(apod.get("factor", 0)), lens.apodization_factor))):
+            out.append("pupil apodization differs from file")
         want_ap = APERTURE_TYPES.get(ap.get("type"))
         if want_ap != lens.aperture_type or not _same(float(ap.get("value", 0.0)), _aperture_value(lens)):
             out.append(f"aperture {ap.get('type')} {ap.get('value')} vs file {lens.aperture_type} {_aperture_value(lens)}")
@@ -751,6 +757,8 @@ class RtcBackend(Backend):
         out = []
         if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
+        if lens.apodization != "Uniform":
+            out.append("apodized pupil: diffraction and relative illumination require reconciliation")
         if lens.field_type == "OP3" and math.isfinite(lens.surface(0).thickness):
             out.append("finite real image height: chief ray stopping residual")
         if not self.standalone:
@@ -955,6 +963,7 @@ class RtcBackend(Backend):
         fields = info["fields"]
         return {
             "backend": "rtc", "file": info["file"], "title": info["title"], "lens_units": "Millimeters", "aperture": info["aperture"],
+            "apodization": {"type": lens.apodization, **({"factor": lens.apodization_factor} if lens.apodization == "Gaussian" else {})},
             "ray_aiming": {0: "Off", 1: "Paraxial", 2: "Real"}[lens.ray_aiming],
             "fields": {"type": fields["type"], "normalization": fields["normalization"],
                        "items": fields["items"]},
@@ -2621,7 +2630,7 @@ class RtcBackend(Backend):
             error = np.where((np.abs(block.error) > 0) & (np.abs(block.error) <= to), block.error, 0)
             vig = np.where((block.vig > 0) & (block.vig <= to), block.vig, 0)
             rows = np.column_stack([error, vig, block.x[:, k], block.y[:, k], block.z[:, k], block.l[:, k], block.m[:, k],
-                                    block.n[:, k], np.where(error == 0, 1.0, 0.0)])
+                                    block.n[:, k], np.where(error == 0, system.pupil_weight(arr[sel, 3], arr[sel, 4]), 0.)])
             rows[error != 0, 2:8] = np.nan
             out[sel] = rows
         return Rays.from_rows(arr, out, to)

@@ -242,10 +242,10 @@ def test_description_fingerprint_matches_opticstudio_apart_from_unread_settings(
     desc = _loaded(RTC_FIXTURES / "doublet.zmx").describe_model(None)
     approved = model_gate.fingerprint(recorded["model"])
     assert model_gate.fingerprint_changes(approved, model_gate.fingerprint(desc), desc) == []
-    assert sorted(desc["unread"]) == ["apodization", "coating_file", "polarization"]
-    # OpticStudio 自己的描述没有 unread：复测时这三项照常比较
+    assert sorted(desc["unread"]) == ["coating_file", "polarization"]
+    # OpticStudio 自己的描述没有 unread：复测时这两项照常比较
     assert model_gate.fingerprint_changes(approved, model_gate.fingerprint(desc), recorded["model"]) == \
-        ["apodization", "coating_file", "polarization"]
+        ["coating_file", "polarization"]
 
 
 @needs_glass

@@ -12,7 +12,7 @@ from scipy.special import j0, j1
 
 from ..registry import register
 from ..trace import trace
-from .sampling import field_xy, reaches, require_focal, require_uniform_pupil, selection
+from .sampling import field_xy, reaches, require_focal, selection
 from .spot import _grid, _hits, working_f_numbers
 
 
@@ -53,7 +53,6 @@ def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="
     """返回距离（µm）和各视场能量比例，支持 encircled、ensquared、x、y 以及 chief、centroid、vertex。
     单色或非等权多色的衍射修正可显式选择 experimental=True；极低能量处与窗口的最大相对差为 6.51e−6。
     """
-    require_uniform_pupil(lens)
     require_focal(lens)
     pupil = _grid(_sampling(sample_size), "square")
     if shape not in ("encircled", "ensquared", "x", "y") or reference not in ("chief", "centroid", "vertex"):
@@ -74,12 +73,12 @@ def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="
             wt = sys.lens.active_wavelengths[w-1][1]
             if wt < 0 or not np.isfinite(wt):
                 raise ValueError("wavelength weights must be finite and nonnegative")
-            hits, ray, _ = _hits(sys, pupil, hx, hy, sys.items[-1].index)
+            hits, ray, valid = _hits(sys, pupil, hx, hy, sys.items[-1].index)
             if w == (wave or sys.lens.primary_wave):
                 chief = ray
             if wt:
                 points.append(hits)
-                masses.append(np.full(len(hits), wt))
+                masses.append(wt * sys.pupil_weight(*pupil[valid].T))
                 if diffraction_limit:
                     aperture = np.mean(1 / np.array(working_f_numbers(sys, hx, hy)))
                     products.append(sys.wavelength / aperture)
@@ -131,7 +130,7 @@ def _field_mtf(systems, grids, hx, hy, frequency, diffraction, freeze=False):
     count = 0
     for w, pupil in grids.items():
         sys = systems[w]
-        block = trace(sys, *pupil.T, hx, hy)
+        block = trace(sys, *sys.equal_flux_pupil(pupil).T, hx, hy)
         valid = reaches(block, sys.items[-1].index)
         if freeze:
             for j, item in enumerate(sys.items):
@@ -152,7 +151,6 @@ def _field_mtf(systems, grids, hx, hy, frequency, diffraction, freeze=False):
 
 def geometric_mtf(lens, frequency, *, field=0, wave=0, sample_size=64, diffraction_limit=True):
     """在指定频率（cycles/mm）追迹，按场点返回 (S, T)。默认乘各波长的圆孔衍射 MTF。"""
-    require_uniform_pupil(lens)
     require_focal(lens)
     if not np.isfinite(frequency) or frequency < 0:
         raise ValueError("frequency must be finite and non-negative")
@@ -174,7 +172,6 @@ def _display_mtf(nodes, values, axis):
 
 def geometric_mtf_curve(lens, *, field=0, wave=0, sample_size=64, max_frequency=0., diffraction_limit=True):
     """返回频率轴（cycles/mm）和每个视场的 (S, T) 曲线，默认将 60 个物理节点插值到 300 点。"""
-    require_uniform_pupil(lens)
     require_focal(lens)
     if not np.isfinite(max_frequency) or max_frequency < 0:
         raise ValueError("max_frequency must be finite and non-negative")
@@ -193,14 +190,13 @@ def geometric_mtf_curve(lens, *, field=0, wave=0, sample_size=64, max_frequency=
     curves = {}
     for f, hx, hy in fields:
         values = _field_mtf(systems, grids, hx, hy, nodes, diffraction_limit)
-        curves[f] = np.maximum(0., _display_mtf(nodes, values, axis)).T
+        curves[f] = np.clip(_display_mtf(nodes, values, axis), 0., 1.).T
     return axis, curves
 
 
 def geometric_mtf_vs_field(lens, frequencies=(10., 20., 30., 40., 50., 60.), *, wave=0, sample_size=64,
                            field_density=10, scan="+y", diffraction_limit=True, remove_vignetting=True):
     """返回归一化视场和每个频率的 (S, T) 曲线，默认沿 +Y 扫描十个视场节点。"""
-    require_uniform_pupil(lens)
     require_focal(lens)
     density = operator.index(field_density)
     frequencies = np.asarray(frequencies, dtype=float)
@@ -249,7 +245,6 @@ def _energy_operand(request, name):
     if not no_limit:
         raise NotImplementedError("diffraction-scaled energy operands have not been reconciled")
     require_focal(request.lens)
-    require_uniform_pupil(request.lens)
     primary = request.wave(request.int2)
     system = request.system(primary)
     hx, hy = field_xy(system, int(f))
@@ -259,13 +254,13 @@ def _energy_operand(request, name):
     chief = None
     for w in waves:
         sys = request.system(w)
-        xy, center, _ = _hits(sys, pupil, hx, hy, sys.items[-1].index)
+        xy, center, valid = _hits(sys, pupil, hx, hy, sys.items[-1].index)
         weight = sys.lens.active_wavelengths[w-1][1]
         if not np.isfinite(weight) or weight < 0:
             raise ValueError("invalid wavelength weight")
         if weight:
             points.append(xy)
-            weights.append(np.full(len(xy), weight))
+            weights.append(weight * sys.pupil_weight(*pupil[valid].T))
         if w == primary:
             chief = center
     if not weights or not any(w.size for w in weights):

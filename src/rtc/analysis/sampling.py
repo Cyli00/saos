@@ -18,8 +18,7 @@ def require_focal(lens):
 
 def require_uniform_pupil(lens):
     """要求均匀瞳照明；切趾会改变采样密度或光线权重。"""
-    terms = lens.raw.get("GFAC", "").split()
-    if len(terms) > 2 and int(terms[2]):
+    if lens.apodization != "Uniform":
         raise NotImplementedError("apodized pupil sampling is unsupported")
 
 

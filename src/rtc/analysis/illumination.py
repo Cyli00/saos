@@ -9,7 +9,7 @@ import numpy as np
 
 from ..registry import register
 from ..trace import trace
-from .sampling import field_xy, require_focal, require_uniform_pupil, selection
+from .sampling import field_xy, require_focal, selection
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ def _grid_chunks(k):
         yield index % width - k, index // width - k
 
 
-def _pupil_weight(map_pupil, target, center_cosines, inverse, n):
+def _pupil_weight(map_pupil, target, center_cosines, inverse, n, intensity):
     pupil = (target-center_cosines) @ inverse
     for _ in range(16):
         lm, clear = map_pupil(*pupil.T)
@@ -46,7 +46,7 @@ def _pupil_weight(map_pupil, target, center_cosines, inverse, n):
             raise NotImplementedError("image-cosine grid could not be inverted inside the clear pupil")
         clear &= ~active
     r = np.hypot(*pupil[clear].T)
-    return np.sum((1-np.cos(np.pi*np.clip(n*(1-r), 0., 1.)))*.5)
+    return np.sum(intensity(*pupil[clear].T) * (1-np.cos(np.pi*np.clip(n*(1-r), 0., 1.)))*.5)
 
 
 def _area(system, hx, hy, n, freeze_apertures):
@@ -101,13 +101,12 @@ def _area(system, hx, hy, n, freeze_apertures):
     total = 0.
     for ix, iy in _grid_chunks(n):
         target = center + np.column_stack((ix, iy)) * (half/n)
-        total += _pupil_weight(map_pupil, target, neighbors[0], inverse, n)
+        total += _pupil_weight(map_pupil, target, neighbors[0], inverse, n, system.pupil_weight)
     return float(total * np.prod(half) / (n*n))
 
 
 def _illumination_system(lens, wave, remove_vignetting):
     require_focal(lens)
-    require_uniform_pupil(lens)
     freeze = bool(remove_vignetting and np.any(lens.vignetting))
     clean = replace(lens, vignetting=[]) if freeze else lens
     _, systems = selection(clean, 0, lens.primary_wave if wave is None else wave)

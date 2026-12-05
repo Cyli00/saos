@@ -220,6 +220,8 @@ class Lens:
     primary_wave: int = 1
     ray_aiming: int = 0          # 0 关 / 1 近轴 / 2 实际（RAIM 第 2 列）
     aiming_cache: bool = True
+    apodization: str = "Uniform"
+    apodization_factor: float = 0.
     telecentric_object: bool = False
     pupil_shift: tuple[float, ...] = ()
     surfaces: list[Surface] = field(default_factory=list)
@@ -588,11 +590,23 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
-    ft = lens.raw.get("FTYP", "").split()
-    lens.telecentric_object = len(ft) > 2 and int(ft[2]) == 1
+    _system_settings_from_raw(lens)
     _fields_from_raw(lens)
     _environment_from_raw(lens)
     return lens
+
+
+def _system_settings_from_raw(lens):
+    ft = lens.raw.get("FTYP", "").split()
+    lens.telecentric_object = len(ft) > 2 and int(ft[2]) == 1
+    parts = lens.raw.get("GFAC", "GFAC 0 0").split()
+    if len(parts) != 3 or parts[2] not in ("0", "1", "2"):
+        raise ValueError("invalid GFAC apodization record")
+    factor = float(parts[1])
+    if not isfinite(factor) or factor < 0:
+        raise ValueError("apodization factor must be finite and nonnegative")
+    lens.apodization = ("Uniform", "Gaussian", "CosineCubed")[int(parts[2])]
+    lens.apodization_factor = factor
 
 
 def _environment_from_raw(lens: Lens) -> None:

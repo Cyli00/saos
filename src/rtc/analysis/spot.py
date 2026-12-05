@@ -10,7 +10,7 @@ import numpy as np
 
 from ..registry import register
 from ..trace import trace
-from .sampling import field_xy, reaches, require_focal, require_uniform_pupil, selection
+from .sampling import field_xy, reaches, require_focal, selection
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,6 @@ def standard_spot(lens, *, field=0, wave=0, density=6, pattern="hexapolar", refe
                   surface=None, focus_mm=0., airy=False):
     """返回所选视场的点列。0 选全部视场或波长，默认六环、主光线参考；也支持 centroid、middle、vertex。"""
     require_focal(lens)
-    require_uniform_pupil(lens)
     fields, systems = selection(lens, field, wave)
     density = operator.index(density)
     if not 3 <= density <= 512 or not np.isfinite(focus_mm):
@@ -102,7 +101,7 @@ def standard_spot(lens, *, field=0, wave=0, density=6, pattern="hexapolar", refe
             if w not in pupils and s is not ref:
                 continue
             pupil = pupils[w] if w in pupils else np.empty((0, 2))
-            xy, center, _ = _hits(s, pupil, hx, hy, surface, focus=focus_mm)
+            xy, center, _ = _hits(s, s.equal_flux_pupil(pupil), hx, hy, surface, focus=focus_mm)
             samples.append(xy)
             waves.append(np.full(len(xy), w, dtype=int))
             if s is ref:
@@ -142,7 +141,6 @@ def full_field_spot(lens, exaggerate=1., *, field=0, **settings):
 
 def _rms(request, *, gaussian, centroid):
     require_focal(request.lens)
-    require_uniform_pupil(request.lens)
     n = request.int1
     if not 1 <= n <= (20 if gaussian else 512):
         raise ValueError("pupil sampling out of range")
@@ -162,7 +160,7 @@ def _rms(request, *, gaussian, centroid):
         system = request.system(w)
         pts, chief, ok = _hits(system, pupil, hx, hy, system.items[-1].index, apertures=not gaussian)
         coords.append(pts)
-        mass.append(weights[ok] * system.lens.active_wavelengths[w-1][1])
+        mass.append(weights[ok] * system.pupil_weight(*pupil[ok].T) * system.lens.active_wavelengths[w-1][1])
         if w == reference_wave:
             center = chief
     pts, weight = np.concatenate(coords), np.concatenate(mass)
@@ -182,7 +180,6 @@ for _name in ("RSCE", "RSCH", "RSRE", "RSRH"):
 
 
 def _centroid(request, name):
-    require_uniform_pupil(request.lens)
     if name.startswith("CE"):
         f, pol, n = request.data[:3]
         if not f.is_integer():
@@ -206,8 +203,9 @@ def _centroid(request, name):
         valid = reaches(rays, surface)
         xy = np.column_stack((rays.l[:, k], rays.m[:, k]) if angular else (rays.x[:, k], rays.y[:, k]))
         weight = s.lens.active_wavelengths[w - 1][1]
-        mass += valid.sum() * weight
-        moment += xy[valid].sum(axis=0) * weight
+        weights = weight * s.pupil_weight(*pupil[valid].T)
+        mass += weights.sum()
+        moment += (xy[valid] * weights[:, None]).sum(axis=0)
     if mass <= 0:
         raise ValueError("no weighted rays reach the surface")
     mean = moment / mass

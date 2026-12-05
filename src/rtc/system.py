@@ -667,6 +667,40 @@ class OpticalSystem:
         return qx * c - qy * s, qx * s + qy * c
 
     # ---- 孔径 ----
+    def pupil_weight(self, px, py):
+        """切趾的相对功率，取应用视场渐晕前的归一化光瞳坐标。"""
+        rho2 = np.asarray(px)**2 + np.asarray(py)**2
+        if self.lens.apodization == "Uniform":
+            return np.ones_like(rho2, dtype=float)
+        if self.lens.apodization == "Gaussian":
+            return np.exp(-2 * self.lens.apodization_factor * rho2)
+        if self.lens.aperture_type == "CONE":
+            return np.cos(np.deg2rad(self.lens.aperture_value) * np.sqrt(rho2))**3
+        z, radius = self.pupil_reference()
+        return (1 + rho2 * (radius / (self.object_thickness + z))**2)**-1.5
+
+    def equal_flux_pupil(self, pupil):
+        """点列和几何 MTF 的等功率样点，用径向累积功率的逆函数变换单位圆。"""
+        kind = self.lens.apodization
+        if kind == "Uniform" or (kind == "Gaussian" and self.lens.apodization_factor == 0):
+            return pupil
+        area = np.clip(np.sum(pupil*pupil, axis=1), 0., 1.)
+        if kind == "Gaussian":
+            rate = 2*self.lens.apodization_factor
+            with np.errstate(divide="ignore"):
+                mapped = -np.logaddexp(np.log1p(-area), np.log(area)-rate) / rate
+        else:
+            if self.lens.aperture_type == "CONE":
+                raise NotImplementedError("equal-flux cosine-cubed sampling with object cone angle")
+            z, radius = self.pupil_reference()
+            a = (radius / (self.object_thickness + z))**2
+            if not a:
+                return np.zeros_like(pupil)
+            root = np.sqrt(1+a)
+            q = area * a / (root*(1+root))
+            mapped = q*(2-q) / (a*(1-q)**2)
+        return pupil * np.sqrt(np.maximum(mapped, 0.) / np.where(area, area, 1.))[:, None]
+
     def stop_semi_diameter(self) -> float:
         """光阑面的半口径（Float By Stop Size 用它定义孔径；文件里 DIAM 与浮动孔径同值）。"""
         if self.stop is None:
