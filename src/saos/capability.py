@@ -157,6 +157,10 @@ def _probes() -> dict[str, dict[str, Callable[[dict[str, Any]], None]]]:
             "configurations_thickness": _zoom,
             "thermal": _thermal,
             "telecentric_object": _telecentric,
+            "robust_ray_aiming": lambda p: p.update(ray_aiming="real", ray_aiming_options={"robust": True}),
+            "enhanced_ray_aiming": lambda p: p.update(ray_aiming="real", ray_aiming_options={"enhanced": True}),
+            "pupil_shift_and_compression": lambda p: p.update(ray_aiming="real", ray_aiming_options={"pupil_shift": [.15, -.22, .8],
+                                                                                                   "pupil_compress": [.05, .13]}),
             "afocal": lambda p: p.update(afocal=True),
             "apodization": lambda p: p.update(apodization={"type": "gaussian", "factor": 1}),
             "polarization": lambda p: p.update(polarization={"unpolarized": False, "jx": 1, "jy": 0}),
@@ -258,8 +262,7 @@ def table() -> dict[str, Any]:
             "configuration_operands: multi-configuration rows rtc reads from a .zmx; any other row is refused.",
             "settings_carried_unread: saved back unchanged and never applied by rtc; they are checked when the round is "
             "re-measured on OpticStudio.",
-            "An item's why lists every path its probe lens takes, so object_na and object_height also show the finite object "
-            "they require.",
+            "An item's why lists every unreconciled path its probe lens takes.",
             "A path makes every number of the lens unreconciled, except automatic semi-diameters for a number from operands "
             "in rtc.SEMI_INDEPENDENT alone (lens operand, operand checks) when the semi-diameters do not set the aperture; "
             "results show it in unverified_affecting.",

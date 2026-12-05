@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import dataclass, field
-from math import isfinite
+from math import isfinite, pi
 from pathlib import Path
 from typing import Any, Callable
 
@@ -32,6 +32,9 @@ def decode_zmx_bytes(data: bytes) -> str:
 
 # ---------------------------------------------------------------- 数据模型
 
+
+AFOCAL_CODES = {"RR": "radians", "MR": "milliradians", "UR": "microradians", "DG": "degrees", "AM": "arcminutes", "AS": "arcseconds"}
+RADIANS_PER_UNIT = {"radians": 1., "milliradians": .001, "microradians": 1e-6, "degrees": pi/180, "arcminutes": pi/10800, "arcseconds": pi/648000}
 
 TILT_FIELDS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z")
 
@@ -236,8 +239,14 @@ class Lens:
     primary_wave: int = 1
     ray_aiming: int = 0          # 0 关 / 1 近轴 / 2 实际（RAIM 第 2 列）
     aiming_cache: bool = True
-    aiming_cache: bool = True
+    aiming_robust: bool = False
+    aiming_enhanced: bool = False
+    afocal_unit: str | None = None
+    apodization: str = "Uniform"
+    apodization_factor: float = 0.
+    telecentric_object: bool = False
     pupil_shift: tuple[float, ...] = ()
+    pupil_shift_calibrated: bool = False
     surfaces: list[Surface] = field(default_factory=list)
     num_configs: int = 1
     #: 保存文件时选中的结构（``MNUM`` 第 2 个数）。实测：piA 1 / piB 1 / codex 5，
@@ -265,10 +274,20 @@ class Lens:
         return clone
 
     @property
-    def pupil_apodization(self) -> tuple[float, int]:
-        """GFAC 给出的入瞳切趾因子与类型。缺省为均匀照明。"""
-        _, factor, kind, *_ = self.raw.get("GFAC", "GFAC 0 0").split()
-        return float(factor), int(kind)
+    def direct_stop_aim(self) -> bool:
+        """关闭缓存、首个光学面为居中平面光阑时，近轴发射已命中瞄准点。"""
+        if not self.ray_aiming or self.aiming_cache or self.num_configs != 1 or any(self.pupil_shift):
+            return False
+        if self.aiming_robust or self.aiming_enhanced or self.telecentric_object or self.field_type == "OP3" or self.aperture_type == "CONE":
+            return False
+        if self.field_type in ("OP2", "OP4") and self.aperture_type != "EPD":
+            return False
+        if self.aperture_type == "WFNO" and self.field_type != "ANGLE":
+            return False
+        if len(self.surfaces) < 2 or any(s.has_pose for s in self.surfaces):
+            return False
+        first = self.surfaces[1]
+        return first.is_stop and first.type == "STANDARD" and first.curvature == 0 and not first.solves
 
     @property
     def global_reference(self) -> int:
@@ -385,7 +404,7 @@ class Lens:
 # LDE 之前出现的顶层关键字；第一个 SURF 之后出现的非缩进行一律视为 MFE 行。
 HEADER_KEYS = {
     "VERS", "MODE", "NAME", "AUTH", "IWDP", "PFIL", "LANG", "UNIT", "ENPD", "ENVD",
-    "GFAC", "GCAT", "RAIM", "PUSH", "SDMA", "OMMA", "FTYP", "ROPD", "HYPR", "PICB",
+    "GFAC", "GCAT", "RAIM", "EERA", "PUSH", "SDMA", "OMMA", "FTYP", "ROPD", "HYPR", "PICB",
     "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV",
     "POLS", "GLRS", "GSTD", "NSCD", "COFN", "LUID", "OBNA", "FNUM", "XFLD", "YFLD", "MNUM",
     "MOFF", "MCFG", "TOL", "BLNK", "MKV", "PROT", "JUPN", "USTN", "MCON",
@@ -571,13 +590,17 @@ def parse_text(text: str, path: str = "") -> Lens:
             lens.name = raw_line.strip()[len("NAME"):].strip()
         elif key == "UNIT":
             lens.units = parts[1]
+            lens.raw[key] = raw_line.strip()
         elif key == "ENPD":
             lens.aperture_type, lens.aperture_value = "EPD", float(parts[1])
         elif key == "FLOA":
             # Float By Stop Size：行内没有数值，孔径由光阑面的半口径定（手册 §2.1.1.1）
             lens.aperture_type, lens.aperture_value = "FLOA", 0.0
         elif key == "OBNA":
-            lens.aperture_type, lens.aperture_value = "OBNA", float(parts[1])
+            if len(parts) > 2 and parts[2] not in ("0", "1"):
+                raise ValueError(f"unknown OBNA aperture mode {parts[2]}")
+            lens.aperture_type = "CONE" if len(parts) > 2 and parts[2] == "1" else "OBNA"
+            lens.aperture_value = float(parts[1])
         elif key == "FNUM":
             # FNUM <值> <0 像方 F/# | 1 近轴工作 F/#>（OpticStudio 24.1 存盘实测，2026-11-06）
             lens.aperture_type, lens.aperture_value = ("WFNO" if len(parts) > 2 and int(float(parts[2])) != 0 else "FNO"), float(parts[1])
@@ -598,11 +621,17 @@ def parse_text(text: str, path: str = "") -> Lens:
         elif key == "RAIM":
             lens.ray_aiming = int(parts[2])
             lens.aiming_cache = len(parts) < 5 or parts[4] != "0"
+            lens.aiming_robust = len(parts) > 6 and parts[6] != "0"
             lens.raw[key] = raw_line.strip()
-            lens.aiming_cache = len(parts) < 5 or parts[4] != "0"
+        elif key == "EERA":
+            lens.aiming_enhanced = len(parts) > 1 and parts[1] != "0"
             lens.raw[key] = raw_line.strip()
         elif key == "PUSH":
-            lens.pupil_shift = tuple(float(v) for v in parts[1:])
+            shift = tuple(float(v) for v in parts[1:])
+            if len(shift) != 6 or not all(isfinite(v) for v in shift):
+                raise ValueError("PUSH requires six finite pupil shift and compression values")
+            lens.pupil_shift = shift
+            lens.pupil_shift_calibrated = True
         elif key == "MNUM":
             # MNUM <结构数> <当前结构>：第二个数就是保存文件时选中的结构（实测 piA 1 / codex 5，
             # 与 golden info.csv 的 current_config 一致），不是行数。
@@ -626,6 +655,7 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    _system_settings_from_raw(lens)
     _coatings_from_raw(lens)
     _polarization_from_raw(lens)
     _fields_from_raw(lens)
@@ -649,6 +679,25 @@ def extra_data_records(surface: Surface):
         elif not fields and col in surface.variable_params:
             fields = ['1 0 1 0 0 ""']
         yield f"XDAT {number} {value:.17g} {' '.join(fields)}".rstrip()
+
+
+def _system_settings_from_raw(lens):
+    ft = lens.raw.get("FTYP", "").split()
+    if len(ft) > 7 and int(ft[7]):
+        units = lens.raw.get("UNIT", "").split()
+        code = units[6] if len(units) > 6 else "MR"
+        if code not in AFOCAL_CODES:
+            raise ValueError(f"unknown afocal unit {code}")
+        lens.afocal_unit = AFOCAL_CODES[code]
+    lens.telecentric_object = len(ft) > 2 and int(ft[2]) == 1
+    parts = lens.raw.get("GFAC", "GFAC 0 0").split()
+    if len(parts) != 3 or parts[2] not in ("0", "1", "2"):
+        raise ValueError("invalid GFAC apodization record")
+    factor = float(parts[1])
+    if not isfinite(factor) or factor < 0:
+        raise ValueError("apodization factor must be finite and nonnegative")
+    lens.apodization = ("Uniform", "Gaussian", "CosineCubed")[int(parts[2])]
+    lens.apodization_factor = factor
 
 
 def _read_coating_layer(surface, parts, line):

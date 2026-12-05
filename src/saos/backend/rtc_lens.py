@@ -15,7 +15,6 @@ from typing import Any
 
 from rtc.sizing import (
     NON_ROTATIONAL_TYPES as NON_ROTATIONAL_TYPES,
-    RIM_RAYS as RIM_RAYS,
     auto_semi_diameters as auto_semi_diameters,
 )
 
@@ -97,8 +96,10 @@ for kind in ("HOLOGRM1", "HOLOGRM2"):
 TYPES.update({name.lower(): kind for kind, name in SURFACE_TYPES.items()})
 PLANE_TYPES = ("PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
 NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")
-APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA"}
-FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1)}
+APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA",
+             "working_f_number": "WFNO", "object_cone_angle": "CONE"}
+FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1), "paraxial_image_height": ("OP2", 2),
+              "real_image_height": ("OP3", 3), "theodolite_angle": ("OP4", 4)}
 AIMING = {"off": 0, "paraxial": 1, "real": 2}
 # 处方面孔径 → (.zmx 行名, 类型码)：只收有 OpticStudio 24.1 存盘样本的类型，列序与 rtc.zmx 的解析一致
 SURFACE_APERTURES = {"circular": ("CLAP", 1), "circular_obscuration": ("OBSC", 2), "spider": ("SPID", 3),
@@ -133,6 +134,17 @@ def _material(value: Any):
     return Catalog(str(value).upper())
 
 
+def field_row(kind, x, y, weight, *, native=False):
+    """经纬角的界面行与 .zmx 行互换；文件存两个方向的矩形角。"""
+    if kind == "OP4":
+        if abs(x) >= 90 or abs(y) >= 90:
+            raise unsupported("backward theodolite fields")
+        az = math.cos(math.radians(x))
+        slope = math.tan(math.radians(y))
+        y = math.degrees(math.atan(slope / az if native else slope * az))
+    return x, y, weight
+
+
 def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     """规范化处方（saos.prescription.normalize）→ rtc.zmx.Lens；rtc 复现不了或 .zmx 写不出的项一次全部列出。
     A normalized prescription → rtc.zmx.Lens; everything rtc cannot reproduce or write is listed at once."""
@@ -146,21 +158,16 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
         problems.append(f"units {p['units']} (rtc works in mm)")
     aperture = APERTURES.get(p["aperture"]["type"])
     if aperture is None:
-        problems.append(f"aperture {p['aperture']['type']} (rtc has entrance_pupil_diameter, image_f_number, object_na and float_by_stop)")
+        problems.append(f"unsupported aperture {p['aperture']['type']}")
     elif aperture == "FNO" and math.isfinite(float(p["object"]["thickness"])):
         problems.append("aperture image_f_number with a finite object distance (rtc models image_f_number with the object at infinity)")
     field = FIELD_TYPES.get(p["fields"]["type"])
     if field is None:
-        problems.append(f"fields.type {p['fields']['type']} (rtc has angle and object_height)")
+        problems.append(f"unsupported fields.type {p['fields']['type']}")
     options = p.get("ray_aiming_options") or {}
-    if set(options) - {"cache"}:
-        problems.append("ray_aiming_options (only the cache setting is supported)")
-    for key in ("afocal", "apodization", "polarization", "coating_file"):
-        # 写了就算：afocal: true 归一化成 {}，按真值判断会漏过去
+    for key in ("polarization", "coating_file"):
         if p.get(key) is not None:
             problems.append(f"{key} (not reproduced or written by rtc)")
-    if p.get("telecentric_object"):
-        problems.append("telecentric_object")
     if p.get("nsc"):
         problems.append("nsc settings")
     if p["object"]["material"]:
@@ -180,7 +187,8 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     f = p["fields"]
     lens.field_type = field[0] if field else "ANGLE"
     lens.field_normalization = f["normalization"]
-    lens.fields = [(float(x), float(y), float(w)) for x, y, w in zip(f["x"], f["y"], f["weights"])]
+    lens.fields = [field_row(lens.field_type, float(x), float(y), float(w), native=True)
+                   for x, y, w in zip(f["x"], f["y"], f["weights"])]
     lens.num_fields = len(lens.fields)
     vig = f.get("vignetting")
     lens.vignetting = ([tuple(float(vig[k][i]) for k in ("vdx", "vdy", "vcx", "vcy", "van"))
@@ -190,8 +198,23 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     lens.wavelengths = [(float(um), float(wt)) for um, wt in zip(w["um"], w["weights"])]
     lens.num_waves = len(lens.wavelengths)
     lens.primary_wave = int(w["primary"])
-    lens.ray_aiming = AIMING[p["ray_aiming"]]
+    if apod := p.get("apodization"):
+        lens.apodization = {"uniform": "Uniform", "gaussian": "Gaussian", "cosine_cubed": "CosineCubed"}[apod["type"]]
+        lens.apodization_factor = apod.get("factor", 0.)
+    if p.get("afocal") is not None:
+        lens.afocal_unit = p["afocal"].get("units", "milliradians")
+    lens.telecentric_object = p["telecentric_object"]
+    lens.ray_aiming = 0 if lens.telecentric_object else AIMING[p["ray_aiming"]]
     lens.aiming_cache = options.get("cache", True)
+    lens.aiming_robust = options.get("robust", False)
+    lens.aiming_enhanced = options.get("enhanced", False) and not lens.aiming_robust
+    if options:
+        auto = options.get("auto_pupil_shift", True)
+        lens.raw["RAIM"] = f"RAIM 0 {lens.ray_aiming} 1 {int(lens.aiming_cache)} 0 {int(lens.aiming_robust)} 0 0 0 {int(auto)}"
+        if not auto or "pupil_compress" in options or "scale_pupil_shift_by_field" in options:
+            lens.pupil_shift_calibrated = not auto
+            x, y, z = options.get("pupil_shift", (0., 0., 0.))
+            lens.pupil_shift = (z, y, x, int(options.get("scale_pupil_shift_by_field", False)), *options.get("pupil_compress", (0., 0.)))
 
     obj = zmx.Surface(index=0, thickness=float(p["object"]["thickness"]), comment=p["object"]["comment"])
     lens.surfaces.append(obj)
@@ -307,7 +330,7 @@ def _surface(k: int, s: dict[str, Any]):
 # dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）从读入的文件原样带过去
 GENERATED_HEADER = frozenset({"VERS", "MODE", "NAME", "UNIT", "ENPD", "OBNA", "FLOA", "FNUM", "ENVD", "GCAT", "RAIM", "FTYP",
                               "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV", "XFLD",
-                              "YFLD", "GLRS", "PICB"})
+                              "YFLD", "GLRS", "PICB", "GFAC", "PUSH", "EERA"})
 # 面块里原样带回的设置，其中 COST 可有多行
 SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID", "COST", "SCBD", "OEMA")
 # 面块里 rtc 建模并自己写出的行
@@ -332,8 +355,7 @@ def carried_lines(text: str) -> dict[str, list[str]]:
     return {"header": header, "tail": tail}
 
 
-# 读取器不认、但 OpticStudio 每次存盘都写的文件头行（EERA 见于仓库 836 份 .zmx 中的 738 份，NOTE 是备注），不影响任何计算
-SAVED_INERT_HEADER = frozenset({"EERA", "NOTE"})
+SAVED_INERT_HEADER = frozenset({"NOTE"})
 
 
 def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
@@ -368,17 +390,20 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     An rtc lens → .zmx text in the line format OpticStudio 24.1 saves: what the rtc lens model holds plus the lines in
     carried (from carried_lines); OpticStudio takes defaults for the rest."""
     from rtc.material.types import Catalog, Mirror, Model
-    from rtc.zmx import TiltDecenter
+    from rtc.zmx import AFOCAL_CODES, TiltDecenter
 
-    lines = ["VERS 231205 0 20120530 20120530", "MODE SEQ", f"NAME {title if title is not None else lens.name}", "UNIT MM X W X CM MR CPMM"]
-    if lens.aperture_type == "OBNA":
-        lines.append(f"OBNA {_num(lens.aperture_value)} 0")
-    elif lens.aperture_type == "FNO":
-        lines.append(f"FNUM {_num(lens.aperture_value)} 0")
+    unit = next((k for k, v in AFOCAL_CODES.items() if v == lens.afocal_unit), "MR")
+    lines = ["VERS 231205 0 20120530 20120530", "MODE SEQ", f"NAME {title if title is not None else lens.name}", f"UNIT MM X W X CM {unit} CPMM"]
+    if lens.aperture_type in ("OBNA", "CONE"):
+        lines.append(f"OBNA {_num(lens.aperture_value)} {int(lens.aperture_type == 'CONE')}")
+    elif lens.aperture_type in ("FNO", "WFNO"):
+        lines.append(f"FNUM {_num(lens.aperture_value)} {int(lens.aperture_type == 'WFNO')}")
     elif lens.aperture_type == "FLOA":
         lines.append("FLOA")
     else:
         lines.append(f"ENPD {_num(lens.aperture_value)}")
+    kind = ("Uniform", "Gaussian", "CosineCubed").index(lens.apodization)
+    lines.append(f"GFAC {_num(lens.apodization_factor)} {kind}")
     env = lens.environment
     lines.append(f"ENVD {env.temperature:.12g} {env.pressure:.12g} {1 if env.adjust else 0}")
     lines.append(lens.raw.get("GLRS", "GLRS 1 0"))
@@ -388,11 +413,18 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     if len(aiming) < 5:
         aiming = ["RAIM", "0", "0", "1", "1", "0", "0", "0", "0", "0", "1"]
     aiming[2], aiming[4] = str(lens.ray_aiming), str(int(lens.aiming_cache))
+    if len(aiming) > 6:
+        aiming[6] = str(int(lens.aiming_robust))
     lines.append(" ".join(aiming))
+    if lens.aiming_enhanced or "EERA" in lens.raw:
+        enhanced = lens.raw.get("EERA", "EERA 0 0 0 10").split()
+        lines.append(" ".join(["EERA", str(int(lens.aiming_enhanced)), *enhanced[2:]]))
+    if lens.pupil_shift:
+        lines.append("PUSH " + " ".join(_num(v) for v in lens.pupil_shift))
     nf, nw = len(lens.fields), len(lens.active_wavelengths)
-    ftype = 1 if lens.field_type == "OP1" else 0
+    ftype = next(code for key, code in FIELD_TYPES.values() if key == lens.field_type)
     norm = 1 if lens.field_normalization == "rectangular" else 0
-    lines.append(f"FTYP {ftype} 0 {nf} {nw} {norm} 0 0 {nf}")
+    lines.append(f"FTYP {ftype} {int(lens.telecentric_object)} {nf} {nw} {norm} 0 {int(lens.afocal_unit is not None)} {nf}")
     lines.append("XFLN " + " ".join(_num(x) for x, _, _ in lens.fields))
     lines.append("YFLN " + " ".join(_num(y) for _, y, _ in lens.fields))
     lines.append("FWGN " + " ".join(_num(w) for _, _, w in lens.fields))

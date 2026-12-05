@@ -23,13 +23,14 @@ def wavefront_rays(system, x, y, hx=0.0, hy=0.0, *, primary=False, experimental=
     radius = axial / cosine
     reference = center, abs(radius), np.sign(radius)
     x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+    normal = ref_system.items[-1].sign * np.array([chief.l[0, -1], chief.m[0, -1], chief.n[0, -1]]) if system.lens.afocal_unit else None
     output = np.empty(x.size)
     for start in range(0, x.size, 8192):
         section = slice(start, start + 8192)
         block = trace(system, np.r_[0.0, x.flat[section]], np.r_[0.0, y.flat[section]], hx, hy)
         if ignore_apertures:
             block.vig.fill(0)
-        opd, _ = opd_from_trace(system, block, hx=hx, hy=hy, reference=reference, experimental=experimental, obscured_reference=True)
+        opd, _ = opd_from_trace(system, block, hx=hx, hy=hy, reference=reference, experimental=experimental, obscured_reference=True, plane_normal=normal)
         output[section] = opd[1:] / (system.wavelength * 1e-3)
     return output.reshape(x.shape)
 

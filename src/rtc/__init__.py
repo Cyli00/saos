@@ -27,6 +27,8 @@
 - :mod:`rtc.analysis.sine_condition` / :mod:`rtc.analysis.biocular`：轴上正弦条件偏差、双眼会聚角
 - :mod:`rtc.analysis.illumination` / :mod:`rtc.analysis.energy`：像方相对照度、等效 F 数、几何能量与 MTF
 - :mod:`rtc.analysis.power`：参考光线在轴上时的逐面局部屈光度和焦长
+- :mod:`rtc.analysis.gaussian` / :mod:`rtc.analysis.gaussian_nsc`：近轴高斯光束、GBP 操作数及轴向非序列平板组
+- :mod:`rtc.analysis.ghost` / :mod:`rtc.analysis.ghost_energy`：折返镜头、近轴鬼像、实光线与无镀膜辐照度估计
 - :mod:`rtc.lens_data`：镜头数据与材料约束操作数
 - :mod:`rtc.surface_data`：孔径内的矢高、斜率、曲率和相位统计
 - :mod:`rtc.tools` / :mod:`rtc.coordinates`：顺序处方的反转、缩放、折镜、双程、孔径、坐标与支点变换

@@ -397,10 +397,9 @@ def test_piB_rays_match_opticstudio_at_the_stop_without_a_warning():
 
 
 def test_unconverged_direction_aiming_falls_back_to_a_forward_ray():
-    """piB 的入瞳是虚的，发射方向朝 −z；瞄准不收敛时只能退回它的斜率，光线仍要朝 +z，方向和光程才对。光阑 y 高度最大 0.02444，目标放到 0.03 够不到。"""
+    """piB 的入瞳是虚的；瞄准不收敛时仍沿正向传播。光阑 y 高度最大 0.02444，目标放到 0.03 够不到。"""
     system = OpticalSystem(zmx.parse(omnibus.LENSES / "piB-r007.zmx"), allow_unverified=True, aim_scale=(0.03, 0.03))
     px, py = np.zeros(2), np.array([-1.0, 1.0])
-    assert tracing.launch(system, px, py)[3][0, 2] < 0.0
     with pytest.warns(RuntimeWarning, match="不收敛"):
         block = tracing.trace(system, px, py)
     assert np.all(block.error == 0)

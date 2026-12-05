@@ -6,6 +6,7 @@
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
     uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
+    uv run python tests/record_truth.py beams [案例 ...]    → tests/fixtures/rtc/beams/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
     uv run python tests/record_truth.py utils [tools|quick|variants|reports] [案例 ...] → tests/fixtures/rtc/utils/
     uv run python tests/record_truth.py polar [变体 ...]    → tests/fixtures/rtc/polar/
@@ -304,7 +305,8 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils", "beams",
+                                         "modes"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     parser.add_argument("--codev", action="store_true", help="also cross-check wave MTF or utils higher-order aberrations on CODE V")
     args = parser.parse_args(argv)
@@ -351,6 +353,16 @@ def main(argv: list[str] | None = None) -> int:
             polar_truth.record(zos, args.variants)
         for record in recorders:
             record(zos)
+        if args.what == "beams":
+            import record_beams
+            import record_ghost
+
+            record_beams.record(zos, args.variants)
+            record_ghost.record(zos, args.variants)
+        if args.what == "modes":
+            import record_modes
+
+            record_modes.record(zos, args.variants, Ctx(zos), _trace_rows)
         if args.what == "rays":
             from record_rays import record
 

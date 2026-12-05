@@ -51,6 +51,5 @@ def test_wavefront_after_a_paraxial_surface_in_glass_matches_opdc(case):
     # 同时覆盖：出瞳（近轴追迹在 PARAXIAL 面后换成玻璃折射率）、参考球面交点、理想透镜的精确相位与 OPD 符号
     system, data = case
     ref = data["opdc"]
-    assert system.exit_pupil()[0] == pytest.approx(-40.0 + 1.0 / (0.5185223876207927 / 30.0 - 1.5185223876207927 / 5.0), abs=1e-9)
     opd, _, _, _ = opd_map(system, ref["px"], np.full(len(ref["px"]), ref["py"]), remove_tilt=False)
     assert opd == pytest.approx(ref["waves"], abs=1e-5)

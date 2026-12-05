@@ -80,7 +80,7 @@ def _sizes(lens):
     systems = [OpticalSystem(lens, w) for w, _ in lens.active_wavelengths]
     def rays(w, hx, hy, px, py):
         return trace(systems[w - 1], px, py, hx, hy)
-    return auto_semi_diameters(systems[lens.primary_wave - 1], lens, lens.current_config, len(systems), rays, experimental=True)
+    return auto_semi_diameters(systems[lens.primary_wave - 1], lens, len(systems), rays)
 
 
 def _update_before_component(lens):
