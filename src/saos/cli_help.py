@@ -811,9 +811,9 @@ The rtc copy (ctx.fast, while the daemon computes on OpticStudio)
   Refusals: a lens or change outside its reach raises BACKEND_UNSUPPORTED naming the item and
     leaves the copy as it was. Materials follow src/saos/backend/rtc_admitted.json; others only
     at the wavelengths whose INDX matched at build. Unknown glass or invalid nd/vd: BAD_ARGS.
-  Solves stay at their saved values. While the lens has one, changes refuse;
-    freeze_solves=True keeps saved values, fast.held lists them, writing one raises
-    VALUE_NOT_APPLIED.
+  Supported native solves and pickups follow edits. If a solve cannot be recomputed,
+    freeze_solves=True permits editing with its saved value. fast.held lists solved cells;
+    writing a held cell raises VALUE_NOT_APPLIED.
   fast.push(ctx) writes every parameter changed through fast.set to the OpticStudio lens.
     check and round then warn until an OpticStudio optimisation completes.
   Material keys: material, nd, vd, dpgf. Writing nd, vd or dpgf of a catalog glass makes a model

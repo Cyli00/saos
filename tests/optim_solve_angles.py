@@ -38,16 +38,13 @@ def record(zos):
             _install(zos, i, "Radius", kind, args)
             keys = [f"{i}.curvature"] if not pickups else ["7.material", "7.curvature", "8.curvature"]
 
-            def read_cells():
-                return [zos.get_param(key) for key in keys]
-
-            states = [read_cells()]
+            states = [[zos.get_param(key) for key in keys]]
             for key, value in edits:
                 zos.set_param(key, value)
-                states.append(read_cells())
+                states.append([zos.get_param(key) for key in keys])
             if case == "reflective" and i == 2 and kind == "ChiefRayAngle":
                 zos.system.LDE.GetSurfaceAt(1).Comment = "update"
-                states.append(read_cells())
+                states.append([zos.get_param(key) for key in keys])
             records.append(dict(case=case, index=i, kind=kind, args=args, keys=keys, states=states, edits=edits, pickups=pickups))
     target = ROOT / "rtc" / "optim" / "solve_angles.json"
     with tempfile.NamedTemporaryFile("w", dir=target.parent, delete=False, encoding="utf-8") as out:
