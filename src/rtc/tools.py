@@ -8,6 +8,8 @@ import math
 
 from . import solves, zmx
 from .analysis.cardinal import cardinal_points
+from .firstorder import effl
+from .geometry import QTypeAsphere
 from .coordinates import _label_surfaces, refresh_coordinate_returns
 from .sizing import auto_semi_diameters
 from .system import OpticalSystem
@@ -185,7 +187,28 @@ def replace_vignetting(lens):
     return result
 
 
+_REVERSIBLE_TYPES = ("STANDARD", "EVENASPH", "BINARY_2", "COORDBRK", "JONESMAT", "PARAXIAL", QTypeAsphere.kind)
+
+
+def _has_xdat_solve(surface):
+    return any(len(parts) > 3 and int(parts[3]) > 1
+               for line in surface.raw.get("XDAT", "").splitlines() if (parts := line.split()))
+
+
+def _require_transform(surface, supported, operation):
+    if surface.type not in supported:
+        raise NotImplementedError(f"{operation} of {surface.type}")
+    if surface.grid_records or surface.raw.get("FIMP", "").split()[1:]:
+        raise NotImplementedError(f"{operation} of an imported surface data file")
+    if _has_xdat_solve(surface):
+        raise NotImplementedError(f"{operation} of an XDAT coefficient solve")
+    if surface.type == QTypeAsphere.kind and any(col.startswith("par") for col in surface.solves):
+        raise NotImplementedError(f"{operation} of a Q surface with parameter pickups")
+
+
 def _param_power(s, n):
+    if s.type == QTypeAsphere.kind:
+        return int(n >= QTypeAsphere.radius_param)
     if s.type == "NONSEQCO":
         return int(n in (1, 2, 3))
     if s.type == "COORDBRK":
@@ -241,6 +264,9 @@ def scale_lens(lens, factor=None, *, focal_length=None):
     if result.field_type in ("OP1", "OP2", "OP3"):
         result.fields = [(x * factor, y * factor, w) for x, y, w in result.fields]
     for s in result.surfaces:
+        _require_transform(s, (*_REVERSIBLE_TYPES, "NONSEQCO"), "scaling")
+        if s.type == QTypeAsphere.kind:
+            s.params[QTypeAsphere.radius_param] = QTypeAsphere(s).radius()
         if s.type == "NONSEQCO":
             _scale_component(s, factor)
         s.curvature /= factor
@@ -303,7 +329,11 @@ def make_focal(lens, focal_length):
         view.surfaces = view.surfaces[:-1]
         view.surfaces[-1] = zmx.Surface(group.index)
     system = OpticalSystem(view)
-    efl = cardinal_points(system).focal_length[1] / system.items[-1].n_after
+    if any(getattr(it.shape, "analytic_paraxial", False) or getattr(it.shape, "real_paraxial_step", False)
+           for it in system.items):
+        efl = effl(system)
+    else:
+        efl = cardinal_points(system).focal_length[1] / system.items[-1].n_after
     return scale_lens(lens, focal_length / efl)
 
 
@@ -313,11 +343,14 @@ def _remap(lens, mapping):
             raise ValueError(f"surface reference {index} was removed")
         return mapping[index]
 
+    renumbered = any(i != j for i, j in mapping.items())
     for s in lens.surfaces:
+        if renumbered and _has_xdat_solve(s):
+            raise NotImplementedError("remapping XDAT coefficient solve references")
         for col, solve in s.solves.items():
             if solve.reference and mapped(solve.reference) != solve.reference:
                 s.solves[col] = replace(solve, reference=mapped(solve.reference), native="")
-        if s.coating_pickups and any(i != j for i, j in mapping.items()):
+        if s.coating_pickups and renumbered:
             raise NotImplementedError("remapping coating-layer pickup references")
         oema = s.raw.get("OEMA", "").split()
         if oema[:3] == ["OEMA", "0", "1"]:
@@ -401,10 +434,17 @@ def tilt_decenter_elements(lens, first, last, decenter_x=0., decenter_y=0.,
 
 
 def _flip_z(row):
+    _require_transform(row, _REVERSIBLE_TYPES, "axial reversal")
     row.curvature = -row.curvature
     if row.type == "COORDBRK":
         for n in (3, 4):
             row.params[n] = -row.params.get(n, 0.)
+    elif row.type == QTypeAsphere.kind:
+        for n in row.params:
+            if n >= QTypeAsphere.first:
+                row.params[n] *= -1.
+                if n - 12 in row.extra:
+                    row.extra[n - 12] = row.params[n]
     elif row.type in ("EVENASPH", "BINARY_2"):
         for n in row.params:
             if 1 <= n <= 8:
@@ -460,6 +500,8 @@ def reverse_elements(lens, first, last):
         raise NotImplementedError("reversal of non-sequential component objects")
     if len(block) == 1:
         return result
+    for s in block:
+        _require_transform(s, _REVERSIBLE_TYPES, "element reversal")
     mirrors = sum(s.mirror for s in block)
     sign = 1 if mirrors % 2 else -1
     mapping = {i: first + last - i if first <= i <= last else i for i in range(len(result.surfaces))}
@@ -498,6 +540,8 @@ def reverse_elements(lens, first, last):
 def make_double_pass(lens, surface):
     """在指定面反射并沿原镜组返回，以拾取约束返回段的材料、曲率、圆锥系数及间隔。"""
     _range(lens, surface, surface)
+    for row in lens.surfaces[1:surface + 1]:
+        _require_transform(row, ("STANDARD", "COORDBRK", "EVENASPH", "BINARY_2", "PARAXIAL", "JONESMAT"), "double pass")
     result = convert_semi_diameters(_copy(lens))
     image_id = result.surfaces[-1].raw.get("SSID")
     image_label = result.surfaces[-1].raw["SLAB"]

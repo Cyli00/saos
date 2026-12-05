@@ -111,6 +111,7 @@ class Surface:
     coating_layers: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     coating_pickups: bool = False
     component_records: list[str] = field(default_factory=list)
+    grid_records: list[str] = field(default_factory=list)
 
     @property
     def has_pose(self) -> bool:
@@ -506,6 +507,10 @@ def parse_text(text: str, path: str = "") -> Lens:
                 cur.raw["XDAT"] = "\n".join(filter(None, (cur.raw.get("XDAT"), raw_line.strip())))
                 cur.extra[n] = v
                 cur.params.setdefault(12 + n, v)
+                if len(parts) > 3 and parts[3] == "1":
+                    cur.variable_params.add(12 + n)
+            elif key in ("GDAT", "GARR"):
+                cur.grid_records.append(raw_line.strip())
             elif key == "VPAR":
                 cur.variable_params.add(int(parts[1]))
             elif key == "STOP":
@@ -634,9 +639,16 @@ def extra_data_records(surface: Surface):
     for record in surface.raw.get("XDAT", "").splitlines():
         parts = record.split(maxsplit=3)
         tails[int(parts[1])] = parts[3] if len(parts) > 3 else ""
-    for number, value in sorted(surface.extra.items()):
-        tail = tails.get(number, '0 0 1 0 0 ""')
-        yield f"XDAT {number} {value:.17g} {tail}".rstrip()
+    columns = surface.params.keys() | surface.variable_params | {12 + n for n in surface.extra}
+    for col in sorted(n for n in columns if n > 12):
+        number = col - 12
+        value = surface.params.get(col, surface.extra.get(number, 0.))
+        fields = tails.get(number, '0 0 1 0 0 ""').split(maxsplit=1)
+        if fields and fields[0] in ("0", "1"):
+            fields[0] = str(int(col in surface.variable_params))
+        elif not fields and col in surface.variable_params:
+            fields = ['1 0 1 0 0 ""']
+        yield f"XDAT {number} {value:.17g} {' '.join(fields)}".rstrip()
 
 
 def _read_coating_layer(surface, parts, line):

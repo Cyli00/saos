@@ -130,3 +130,84 @@ def test_nonsequential_editor_is_unavailable():
     lens = zmx.parse_text(data["zmx_before"])
     with pytest.raises(NotImplementedError, match="sequential"):
         tools.convert_semi_diameters(lens)
+
+
+@pytest.mark.parametrize("operation", ["reverse", "scale", "make_focal"])
+def test_q_surface_round_trip_through_editor(operation, tmp_path):
+    from rtc import firstorder, geometry
+
+    record = json.loads((FIXTURES.parent / "surfaces" / "QED_TYPE_con_high.json").read_text(encoding="utf-8"))
+    source = zmx.parse_text(record["zmx"])
+    q = source.surface(1)
+    q.params.update({14: 49., 15: 9., 64: 1e-5})
+    q.variable_params.add(64)
+    system = OpticalSystem(source)
+    factor = 1.25
+    if operation == "reverse":
+        result = tools.reverse_elements(source, 1, 3)
+    elif operation == "scale":
+        result = tools.scale_lens(source, factor)
+    else:
+        result = tools.make_focal(source, firstorder.effl(system) * factor)
+
+    path = tmp_path / "transformed.zmx"
+    native = rtc_lens.dump(result, carried=rtc_lens.carried_lines(record["zmx"]))
+    path.write_text(native, encoding="utf-16")
+    restored = zmx.parse(path)
+    surface = restored.surface(3 if operation == "reverse" else 1)
+    columns = [int(p[1]) for line in native.splitlines() if (p := line.split()) and p[0] == "XDAT"]
+    assert len(columns) == len(set(columns))
+    assert surface.variable_params == {64}
+    assert surface.params.keys() == q.params.keys()
+    xy_factor = 1. if operation == "reverse" else factor
+    z_factor = -1. if operation == "reverse" else factor
+    for n, value in q.params.items():
+        expected = value * (z_factor if n >= 16 else xy_factor if n == 15 else 1.)
+        assert surface.params[n] == pytest.approx(expected, rel=1e-12)
+    before = geometry.make(q).sag(2., 3.)[0]
+    after = geometry.make(surface).sag(xy_factor * 2., xy_factor * 3.)[0]
+    assert after == pytest.approx(z_factor * before, rel=1e-12)
+    reference = OpticalSystem(result) if operation == "reverse" else system
+    for lens, scale in ((result, xy_factor), (restored, xy_factor)):
+        rays = trace(OpticalSystem(lens), [.15, -.42], [.2, .63], 0., .3)
+        baseline = trace(reference, [.15, -.42], [.2, .63], 0., .3)
+        np.testing.assert_array_equal(rays.error, [0, 0])
+        for column in ("x", "y", "z"):
+            np.testing.assert_allclose(getattr(rays, column), scale * getattr(baseline, column), rtol=1e-12, atol=1e-10)
+    if operation == "make_focal":
+        assert firstorder.effl(OpticalSystem(restored)) == pytest.approx(firstorder.effl(system) * factor, rel=1e-12)
+
+
+def test_aperture_tool_preserves_imported_grid_and_refuses_dimensional_edits():
+    data = json.loads((FIXTURES / "tools_sequential.json").read_text(encoding="utf-8"))
+    original = data["zmx_before"]
+    start = original.index("  TYPE STANDARD", original.index("SURF 1\n") if "SURF 1\n" in original else original.index("SURF 1\r"))
+    end = original.index("SURF 2", start)
+    block = original[start:end].replace("  TYPE STANDARD", "  TYPE GRID_SAG", 1)
+    records = ["FIMP surface map.dat", "GDAT 2 2 1 1 0 0 0 0 0", *[f"GARR {i} {i/10} 0 0 0 0" for i in range(4)]]
+    block = block.replace("  FIMP", "\n".join("  " + line for line in records), 1)
+    lens = zmx.parse_text(original[:start] + block + original[end:])
+    saved = rtc_lens.dump(tools.convert_semi_diameters(lens), carried=rtc_lens.carried_lines(original))
+    assert [s.strip() for s in saved.splitlines() if s.strip() in records] == records
+    for edit in (lambda: tools.scale_lens(lens, 1.25), lambda: tools.reverse_elements(lens, 1, 3),
+                 lambda: tools.make_focal(lens, 125.), lambda: tools.make_double_pass(lens, 3)):
+        with pytest.raises(NotImplementedError, match="GRID_SAG"):
+            edit()
+
+
+def test_xdat_solve_fields_survive_save_and_block_unsupported_transform():
+    record = json.loads((FIXTURES.parent / "surfaces" / "QED_TYPE_con_high.json").read_text(encoding="utf-8"))
+    rows = record["zmx"].splitlines()
+    index = next(i for i, line in enumerate(rows) if line.split()[:2] == ["XDAT", "4"])
+    row = rows[index].split()
+    row[3:] = ["2", "1", "-1", "0.125", "0", '""']
+    rows[index] = "  " + " ".join(row)
+    lens = zmx.parse_text("\n".join(rows))
+    result = rtc_lens.dump(tools.convert_semi_diameters(lens))
+    emitted = [line.split() for line in result.splitlines() if line.split()[:2] == ["XDAT", "4"]]
+    assert len(emitted) == 1
+    assert emitted[0][3:] == row[3:]
+    with pytest.raises(NotImplementedError, match="XDAT"):
+        tools.reverse_elements(lens, 1, 3)
+    with pytest.raises(NotImplementedError, match="XDAT"):
+        tools.scale_lens(lens, 2.)
