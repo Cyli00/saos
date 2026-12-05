@@ -33,7 +33,18 @@ def _single(zos, path, first, wave):
         radius, thickness, semi = (value if isfinite(value) else str(value) for value in (s.Radius, s.Thickness, s.SemiDiameter))
         prescription.append([i, radius, thickness, str(s.Material), bool(s.IsStop), semi])
     aperture = zos.system.SystemData.Aperture
-    return {"columns": ["original_surface", "PARY", "PATY"], "return": rows,
+    with TemporaryDirectory() as folder:
+        native = Path(folder) / "single.zmx"
+        zos.export_native(native)
+        text = zmx.decode_zmx_bytes(native.read_bytes())
+        result = zos.analysis("StandardSpot", {"Field": 1, "Wavelength": wave, "RayDensity": 6, "ReferTo": "Centroid"},
+                              Path(folder) / "spot.txt")
+        spot = result.get("spot", {}).get("rms_radius", [])
+        radius = spot[0][0] if spot and spot[0] else None
+    rays = zos.trace_batch([(wave, *ray) for ray in RAYS], editor.NumberOfSurfaces - 1)
+    image_rays = {k: getattr(rays, k).tolist() for k in ("error", "vignette", "x", "y", "z", "l", "m", "n")}
+    return {"zmx": text, "image_rays": image_rays, "image_centroid_rms_um": radius if radius is not None and isfinite(radius) else None,
+            "columns": ["original_surface", "PARY", "PATY"], "return": rows,
             "aperture": [str(aperture.ApertureType), aperture.ApertureValue],
             "surface_columns": ["surface", "radius", "thickness", "material", "stop", "semi"], "surfaces": prescription}
 
@@ -43,12 +54,17 @@ def _image_shift(zos, image, wave, pairs):
     probe = editor.InsertNewSurfaceAt(image)
     probe.Material = "N-BK7"
     n = zos.operand("INDX", image, wave, [])
-    for pair in pairs:
-        heights = []
-        for distance in (0., 5.):
-            probe.Thickness = distance
-            heights.append(zos.operand("GPSY", pair["first"], pair["second"], [0., 0., 0., 1.]))
-        pair["shift_GPSY"] = heights
+    for key in ("shift_GPSY", "unit_height_GPSY"):
+        if key == "unit_height_GPSY":
+            aperture = zos.system.SystemData.Aperture
+            aperture.ApertureType = zos.zosapi().SystemData.ZemaxApertureType.EntrancePupilDiameter
+            aperture.ApertureValue = 2.
+        for pair in pairs:
+            heights = []
+            for distance in (0., 5.):
+                probe.Thickness = distance
+                heights.append(zos.operand("GPSY", pair["first"], pair["second"], [0., 0., 0., 1.]))
+            pair[key] = heights
     return {"material": "N-BK7", "n": n, "thickness": [0., 5.]}
 
 

@@ -42,6 +42,8 @@ def test_double_reflections(case):
         assert row.focus_distance == pytest.approx(-xy[0, 1] / slope, rel=1e-9)
         assert 1 / abs(row.focus_distance) == pytest.approx(pair["GPIM_mode1"], rel=1e-9)
         assert row.f_number == pytest.approx(1 / (2 * abs(slope)), rel=1e-9)
+        unit_slope = np.diff(pair["unit_height_GPSY"])[0] * shift["n"] / np.diff(shift["thickness"])[0]
+        assert abs(row.efl) == pytest.approx(1 / abs(unit_slope), rel=1e-9)
         hx, hy, px, py = np.array(data["ray_inputs"]).T
         path = ghost_path(system, *turns)
         block = trace(path.system, px, py, hx, hy)
@@ -54,13 +56,29 @@ def test_double_reflections(case):
 def test_single_reflections(case):
     system = OpticalSystem(zmx.parse(CASES / f"{case}.zmx"))
     rows = ghost_focus(system, bounces=1)
-    expected = [(int(turn), s, h, u) for turn, group in _data(case)["make_double_pass"].items()
+    data = _data(case)
+    groups = data["make_double_pass"]
+    hx, hy, px, py = np.array(data["ray_inputs"]).T
+    for turn, group in groups.items():
+        ray = trace(ghost_path(system, int(turn)).system, px, py, hx, hy)
+        expected_rays = group["image_rays"]
+        np.testing.assert_array_equal(ray.error, expected_rays["error"])
+        np.testing.assert_array_equal(ray.vig, expected_rays["vignette"])
+        for key in ("x", "y", "z", "l", "m", "n"):
+            np.testing.assert_allclose(getattr(ray, key)[:, -1], expected_rays[key], rtol=0., atol=1e-9)
+    expected = [(int(turn), s, h, u) for turn, group in groups.items()
                 for s, h, u in group["return"]]
     assert len(rows) == len(expected)
     for row, (turn, surface, height, slope) in zip(rows, expected, strict=True):
         assert (row.first, row.second, row.surface) == (turn, None, surface)
         assert row.marginal_height == pytest.approx(height, abs=1e-12, rel=1e-9)
         assert row.marginal_slope == pytest.approx(slope, abs=1e-13, rel=1e-9)
+        if surface == 1:
+            rms = groups[str(turn)]["image_centroid_rms_um"]
+            if rms is None:
+                assert row.rms_radius is None
+            else:
+                assert row.rms_radius == pytest.approx(rms * .001, rel=1e-6)
 
 
 def test_ghost_materials_around_an_immersed_mirror():

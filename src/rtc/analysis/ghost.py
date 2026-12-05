@@ -107,6 +107,11 @@ def ghost_path(system, first, second=None, *, physical_media=False):
                 s.after, s.thickness = after, it.thickness
             elif following < orig:
                 s.after, s.thickness = _reverse(before), -system.items[orig - 2].thickness
+        if not physical_media and it.type != "COORDBRK" and s.aperture_code == 0 and it.semi > 0:
+            s.aperture_code, s.ap_max = 1, it.semi
+        if second is None and not physical_media and step == -1 and orig != first and before and not after and it.type != "COORDBRK":
+            # MakeDoublePass 对普通面的返程面后只复制反向偏心；坐标断点另按完整逆变换处理。
+            s.after = zmx.TiltDecenter(-before.decenter_x, -before.decenter_y)
         if it.type == "COORDBRK":
             s.type, s.params = "STANDARD", {}
         s.reverse_after = False
