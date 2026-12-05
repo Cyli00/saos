@@ -52,3 +52,15 @@ def test_surface_clear_aperture():
     actual = propagate(OpticalSystem(lens, .5876), SOURCE, end=1)[0].field
     expected = read_beam(POP / "controls/aperture-1.zbf", input_power=1.)[0].field
     np.testing.assert_allclose(actual.ex, expected.ex, rtol=1e-12, atol=1e-15)
+
+
+@pytest.mark.parametrize("case", ["sequential", "singlet"])
+def test_prescription_to_polarized_complex_fields(case):
+    lens = ROOT / "cases/sequential.zmx" if case == "sequential" else POP / "singlet/singlet.zmx"
+    settings = replace(SOURCE, polarization=True, separate_xy=True, jones=(.8, .6*np.exp(1j*np.deg2rad(37.))))
+    for actual in propagate(lens, settings):
+        native = POP / f"{case}_jones" / f"s{actual.surface}.zbf"
+        expected = read_beam(native, input_power=1.)[0].field
+        for component, truth in zip((actual.field.ex, actual.field.ey), (expected.ex, expected.ey)):
+            assert np.linalg.norm(component-truth) <= 1e-6*np.linalg.norm(truth)
+            assert np.max(abs(component-truth)) <= 1e-6*np.max(abs(truth))
