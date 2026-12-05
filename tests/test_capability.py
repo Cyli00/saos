@@ -196,7 +196,7 @@ ROTATIONAL_OPERANDS = ["ASTI", "COMA", "DIST", "FCUR", "OSCD", "POWF", "POWP", "
 
 
 @pytest.mark.parametrize("path, refused", [
-    (Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", sorted(ROTATIONAL_OPERANDS + ["FICP"] + extra))
+    (Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", sorted(ROTATIONAL_OPERANDS + ["FICP", "POPD", "POPI"] + extra))
     for name, extra in (("piA-r012", ["CODA"]), ("piB-r007", ["FICL"]), ("codex-r017", ["CODA"]))
 ] + [(CASES / "sequential.zmx", ["FICP"])])
 def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
@@ -205,6 +205,6 @@ def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
 
     verdict = capability.lens(path)
     assert verdict["backend"] == "rtc" and verdict["operands_refused"] == refused
-    for op in [*ROTATIONAL_OPERANDS, "CODA", "FICP", "FICL"]:
+    for op in [*ROTATIONAL_OPERANDS, "CODA", "FICP", "FICL", "POPD", "POPI"]:
         item = measure.run(path, [{"operand": {"type": op}}])["items"][0]
         assert (item["trust"] == "refused") == (op in refused), op

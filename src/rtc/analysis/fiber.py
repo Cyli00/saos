@@ -116,7 +116,7 @@ def _ficl(request):
     return result.amplitude.real if data < 4 else result.amplitude.imag
 
 
-@register("FICP", summary="POP fiber overlap from saved field and receiver settings")
+@register("FICP", summary="POP fiber overlap from a propagated field and receiver settings")
 def _ficp(request):
     """源的 pop_fiber_inputs(surface, wave, field) 应解析保存的 POP 设置，返回终面场与接收模，关闭耦合时返回 None。
     原始的零值选择保留给源，以便其选择 POP 保存的面、波长与视场。"""
@@ -128,6 +128,8 @@ def _ficp(request):
     column = min(6, max(0, int(np.floor(data + .5))))
     provider = getattr(request.source, "pop_fiber_inputs", None)
     if provider is None:
-        raise NotImplementedError("FICP requires the saved POP settings and propagated field at the receiver")
+        from ..pop.operands import propagated_ficp
+
+        return propagated_ficp(request, field, column)
     inputs = provider(request.int1, request.int2, int(field))
     return 0. if inputs is None else pop_fiber_overlap(*inputs).operand(column)
