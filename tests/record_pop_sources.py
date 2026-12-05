@@ -23,6 +23,7 @@ SOURCES = {
     "incoherent": ("Multimode", (1., 1.)),
     "file_control": ("File", ()),
     "file": ("File", ()),
+    "file_text": ("File", ()),
     "sequential_w03": ("GaussianWaist", (.3, .3)),
     "sequential_64": ("GaussianWaist", (.5, .5)),
     "waist_joint": ("GaussianWaist", (.5, .32, .13, -.07)),
@@ -30,6 +31,14 @@ SOURCES = {
     "polarized": ("GaussianWaist", (.5, .32, .13, -.07)),
     "truncated_64": ("GaussianWaist", (.5, .32, .13, -.07, .45, .36)),
     "truncated_other": ("GaussianWaist", (.5, .32, .13, -.07, .30, .6)),
+    "truncated_swap": ("GaussianWaist", (.5, .32, .13, -.07, .7, .15)),
+    "astigmatic_joint_swap": ("AstigmaticGaussian", (.32, .5, -75., 1400., -.07, .13)),
+    "sequential_128": ("GaussianWaist", (.5, .5)),
+    "sequential_256": ("GaussianWaist", (.5, .5)),
+    "sequential_xy": ("GaussianWaist", (.5, .3)),
+    "sequential_xy_64": ("GaussianWaist", (.5, .3)),
+    "sequential_xy_swap": ("GaussianWaist", (.3, .5)),
+    "sequential_xy_mild": ("GaussianWaist", (.5, .4)),
 }
 
 
@@ -66,11 +75,11 @@ def record_sources(zos, names=()):
                 cfg.EndSurface.SetSurfaceNumber(1)
                 cfg.Wavelength.SetWavelengthNumber(2)
                 cfg.Field.SetFieldNumber(1)
-                sampling = 64 if name.endswith("_64") else 32
+                sampling = int(name.rsplit("_", 1)[1]) if name.rsplit("_", 1)[-1].isdigit() else 32
                 cfg.XSampling = System.Enum.Parse(cfg.XSampling.GetType(), f"S_{sampling}x{sampling}")
                 cfg.YSampling = cfg.XSampling
                 cfg.UsePolarization = kind == "File" or name == "polarized"
-                cfg.SeparateXY = not sequential and not name.endswith("_joint")
+                cfg.SeparateXY = (not sequential or name.startswith("sequential_xy")) and "_joint" not in name
                 if name == "polarized":
                     pol = zos.system.SystemData.Polarization
                     pol.Unpolarized = False
@@ -98,6 +107,8 @@ def record_sources(zos, names=()):
                     beam, efficiencies = read_beam(original, input_power=1., surface=4)
                     if name == "file_control":
                         _copy(original, inputfile)
+                    elif name == "file_text":
+                        write_zbf(inputfile, beam, receiver_efficiency=efficiencies[0], system_efficiency=efficiencies[1], text=True)
                     else:
                         write_zbf(inputfile, beam, receiver_efficiency=efficiencies[0], system_efficiency=efficiencies[1])
                     cfg.BeamTypeFilename = inputfile.name

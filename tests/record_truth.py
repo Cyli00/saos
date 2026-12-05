@@ -8,7 +8,7 @@
     uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
     uv run python tests/record_truth.py beams2 [ghost|skew|fiber] [--codev] → tests/fixtures/rtc/beams2/
-    uv run python tests/record_truth.py pop [sequential|focusing|space|polarized|sources] [--codev] → tests/fixtures/rtc/pop/
+    uv run python tests/record_truth.py pop [sequential|focusing|space|polarized|sources|controls] [--codev] → tests/fixtures/rtc/pop/
     uv run python tests/record_truth.py beams [案例 ...]    → tests/fixtures/rtc/beams/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
     uv run python tests/record_truth.py utils [tools|quick|variants|reports] [案例 ...] → tests/fixtures/rtc/utils/

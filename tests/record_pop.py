@@ -2,6 +2,7 @@
 
 import re
 import shutil
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -12,7 +13,7 @@ from record_rays import _save
 from rtc import zmx
 
 DEST = CASES.parent / "rtc" / "pop"
-NAMES = ("sequential", "focusing", "space", "polarized", "sources")
+NAMES = ("sequential", "focusing", "singlet", "space", "polarized", "sources", "controls")
 DATA = (*range(14), *range(21, 36), 40, 41, 42, 50, 51, 52, *range(60, 64))
 
 
@@ -26,9 +27,12 @@ def _lens(name, folder):
         blocks = re.split(r"(?=^SURF \d+)", raw, flags=re.M)
         for j in (1, 2, 3):
             i = next(i for i, s in enumerate(blocks) if s.startswith(f"SURF {j}\r") or s.startswith(f"SURF {j}\n"))
+            if name == "singlet" and j == 1:
+                continue
             s = re.sub(r"(?m)^  (?:GLAS|MAZH) [^\r\n]*[\r\n]+", "", blocks[i])
-            s = re.sub(r"(?m)^  CURV [^\r\n]*", '  CURV 0 0 0 0 0 ""', s)
-            gap = (10., 25., 25.)[j-1] if name == "focusing" else (2., 100., 2000.)[j-1]
+            if name != "singlet" or j == 3:
+                s = re.sub(r"(?m)^  CURV [^\r\n]*", '  CURV 0 0 0 0 0 ""', s)
+            gap = {"focusing": (10., 25., 25.), "space": (2., 100., 2000.), "singlet": (4., 47.5, 4.)}[name][j-1]
             s = re.sub(r"(?m)^  DISZ [^\r\n]*", f"  DISZ {gap}", s)
             if j == 2 and name == "focusing":
                 s = s.replace("TYPE STANDARD", "TYPE PARAXIAL\n  PARM 1 50\n  PARM 2 1")
@@ -94,6 +98,9 @@ def record(zos, names=()):
     if unknown := set(names).difference(NAMES):
         raise ValueError(f"unknown POP cases: {sorted(unknown)}")
     for name in names or NAMES:
+        if name == "controls":
+            record_controls(zos)
+            continue
         if name == "sources":
             from record_pop_sources import record_sources
 
@@ -103,7 +110,7 @@ def record(zos, names=()):
         out.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory() as directory:
             native = _lens(name, Path(directory))
-            if name in ("focusing", "space"):
+            if name in ("focusing", "space", "singlet"):
                 _copy(native, out / native.name)
             zos.load(native)
             defaults = [zos.operand("POPD", 0, 2, [1, code]) for code in (3, 4)]
@@ -139,3 +146,61 @@ def record(zos, names=()):
                     run.Close()
                 finally:
                     beam.unlink(missing_ok=True)
+
+
+def record_controls(zos, names=("default", "aperture", "energy", "resample")):
+    for name in names:
+        base = {"default": "sequential", "aperture": "space", "energy": "focusing", "resample": "space"}[name]
+        dest = DEST / "controls"
+        dest.mkdir(exist_ok=True)
+        with TemporaryDirectory() as folder:
+            native = _lens(base, Path(folder))
+            zos.load(native)
+            if name == "aperture":
+                row = zos.system.LDE.GetSurfaceAt(1)
+                aperture = row.ApertureData
+                spec = aperture.CreateApertureTypeSettings(zos.zosapi().Editors.LDE.SurfaceApertureTypes.CircularAperture)
+                spec._S_CircularAperture.MaximumRadius = .43
+                if not aperture.ChangeApertureTypeSettings(spec):
+                    raise RuntimeError("OpticStudio refused the circular aperture")
+            if name == "resample":
+                pop = zos.system.LDE.GetSurfaceAt(1).PhysicalOpticsData
+                pop.ResampleAfterRefraction, pop.AutoResample = True, False
+                sampling = zos.zosapi().Editors.LDE.XYSampling
+                pop.XSampling, pop.YSampling = sampling.S64, sampling.S32
+                pop.XWidth, pop.YWidth = 3., 5.
+                saved = Path(folder) / "resample.zmx"
+                zos.system.SaveAs(str(saved))
+                _copy(saved, dest / saved.name)
+            run = zos.system.Analyses.New_Analysis(zos.zosapi().Analysis.AnalysisIDM.PhysicalOpticsPropagation)
+            out = Path(zos.app.POPDir) / f"rtc-{uuid4().hex}.zbf"
+            try:
+                cfg = run.GetSettings().__implementation__
+                if name != "default":
+                    _settings(zos, cfg, base)
+                cfg.SaveOutputBeam = True
+                cfg.OutputBeamFile = out.name
+                if name == "energy":
+                    cfg.EndSurface.SetSurfaceNumber(1)
+                    if not cfg.SaveTo(str(native.with_suffix(".CFG"))):
+                        raise RuntimeError("could not save POP settings")
+                    rows = []
+                    for t in sorted({1, 10, 20, 35, 40, 995, 999, *range(150, 901, 5)}):
+                        value = zos.operand("POPD", 1, 2, [1, 51, t/1000])
+                        rows.append([t/1000, value if math.isfinite(value) else None])
+                    _save(dest / "energy.json", {"case": base, "surface": 1, "code": 51, "fraction_radius": rows})
+                else:
+                    data = {"case": base, "surfaces": [], "aperture_radius": .43 if name == "aperture" else None}
+                    for surf in (range(1, 5) if name == "default" else (1,)):
+                        cfg.EndSurface.SetSurfaceNumber(surf)
+                        run_analysis(run, name)
+                        fname = f"{name}-{surf}.zbf"
+                        _copy(out, dest / fname)
+                        data["surfaces"].append({"surface": surf, "zbf": fname, "header": list(run.GetResults().HeaderData.Lines)})
+                    _save(dest / f"{name}.json", data)
+                print(f"[POP {name}] recorded", flush=True)
+            finally:
+                try:
+                    run.Close()
+                finally:
+                    out.unlink(missing_ok=True)
