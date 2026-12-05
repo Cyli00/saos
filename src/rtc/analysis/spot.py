@@ -10,7 +10,7 @@ import numpy as np
 
 from ..registry import register
 from ..trace import trace
-from .sampling import field_xy, reaches, selection
+from .sampling import field_xy, reaches, require_focal, require_uniform_pupil, selection
 
 
 @dataclass(frozen=True)
@@ -78,6 +78,8 @@ def working_f_numbers(system, hx, hy):
 def standard_spot(lens, *, field=0, wave=0, density=6, pattern="hexapolar", reference="chief",
                   surface=None, focus_mm=0., airy=False):
     """返回所选视场的点列。0 选全部视场或波长，默认六环、主光线参考；也支持 centroid、middle、vertex。"""
+    require_focal(lens)
+    require_uniform_pupil(lens)
     fields, systems = selection(lens, field, wave)
     density = operator.index(density)
     if not 3 <= density <= 512 or not np.isfinite(focus_mm):
@@ -129,15 +131,18 @@ def through_focus_spot(lens, delta_um=50., **settings):
     return [spot for offset in range(-2, 3) for spot in standard_spot(lens, focus_mm=offset * delta_um / 1000, **settings)]
 
 
-def full_field_spot(lens, exaggerate=1., **settings):
+def full_field_spot(lens, exaggerate=1., *, field=0, **settings):
     """以首个视场的参考点为原点，返回各视场光线的共同平面坐标（mm）。"""
     if not np.isfinite(exaggerate) or exaggerate <= 0:
         raise ValueError("exaggerate must be finite and positive")
-    spots = standard_spot(lens, **settings)
-    return {s.field: s.reference - spots[0].reference + exaggerate * (s.intercepts - s.reference) for s in spots}
+    spots = standard_spot(lens, field=field, **settings)
+    origin = spots[0] if spots[0].field == 1 else standard_spot(lens, field=1, **settings)[0]
+    return {s.field: s.reference - origin.reference + exaggerate * (s.intercepts - s.reference) for s in spots}
 
 
 def _rms(request, *, gaussian, centroid):
+    require_focal(request.lens)
+    require_uniform_pupil(request.lens)
     n = request.int1
     if not 1 <= n <= (20 if gaussian else 512):
         raise ValueError("pupil sampling out of range")
@@ -177,6 +182,7 @@ for _name in ("RSCE", "RSCH", "RSRE", "RSRH"):
 
 
 def _centroid(request, name):
+    require_uniform_pupil(request.lens)
     if name.startswith("CE"):
         f, pol, n = request.data[:3]
         if not f.is_integer():

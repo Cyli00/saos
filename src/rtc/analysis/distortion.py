@@ -8,14 +8,16 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..registry import register
-from .fieldcurve import _chief
+from .fieldcurve import _chief, smia_rectangles
 from .sampling import field_xy, selection
 
 
 def _scale(system):
     scale = np.asarray(system._field_scale())
-    if system.lens.field_type != "ANGLE" or np.any(scale == 0) or scale.max() >= 90:
-        raise NotImplementedError("grid distortion requires nonzero angular field scales below 90 degrees")
+    if system.lens.field_type != "ANGLE":
+        raise NotImplementedError("grid distortion requires angular fields")
+    if np.any(scale == 0) or scale.max() >= 90:
+        raise ValueError("grid distortion requires nonzero field scales below 90 degrees")
     return scale
 
 
@@ -77,14 +79,28 @@ def grid_distortion(lens, *, wave=None, ref_field=0, grid_number=5, aspect=1., f
     q = np.stack(np.meshgrid(u, u*aspect, indexing="ij"), axis=-1) + np.tan(np.radians(h*scale))
     shape = q.shape
     angles = np.degrees(np.arctan(q))
+    angles[limit, limit] = h*scale
     matrix = _matrix(s, h)
     actual, expected = _projection(s, h, angles.reshape(-1, 2)/scale, matrix)
     actual, expected = actual.reshape(shape), expected.reshape(shape)
-    heights = np.linalg.norm(actual[:, -1] - actual[:, 0], axis=1)
-    if heights[limit] == 0:
-        raise ValueError("zero center height for SMIA-TV")
     return GridDistortion(angles, expected, actual, matrix, _radial(actual, expected, False),
-                          100*((heights[0]+heights[-1])/(2*heights[limit])-1))
+                          float(smia_rectangles(s, h*scale, half, aspect)[0]))
+
+
+@register("SMIA", summary="SMIA-TV 畸变百分比；Int1 参考场，Int2 波长，Data1/2 全宽、全高", reconciled=True)
+def _smia(request):
+    s = request.system(request.int2)
+    scale = _scale(s)
+    x, y = request.data[:2]
+    if x == y == 0:
+        half = np.full(2, np.tan(np.radians(scale.max())) / np.sqrt(2))
+    elif 0 < x < 180 and y > 0:
+        half = np.tan(np.radians(x/2))*np.array([1., y/x])
+    else:
+        raise ValueError("SMIA requires positive field dimensions or two zeros")
+    # 操作数把参考视场的度数直接加到斜率网格上，宽度才取半角正切。
+    ref = _ref_field(s, request.int1)*scale
+    return float(smia_rectangles(s, ref, half[0], half[1]/half[0])[0])
 
 
 @register("ABCD", summary="网格畸变线性映射矩阵；Int1 参考场，Int2 波长，Data1=0…3")

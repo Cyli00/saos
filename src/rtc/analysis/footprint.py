@@ -9,7 +9,8 @@ import numpy as np
 
 from ..system import OpticalSystem
 from ..trace import trace
-from .sampling import reaches, selection
+from .sampling import reaches, require_uniform_pupil, selection
+from .spot import _grid
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class Footprint:
     minimum: np.ndarray
     maximum: np.ndarray
     max_radius: float
+    fraction: float | None
 
 
 def _disk(density):
@@ -35,10 +37,13 @@ def _disk(density):
     return x[inside], y[inside]
 
 
-def footprint(lens, *, surface=None, field=0, wave=None, density="ring", include_vignetted=False):
-    """默认画主波长、所有场点在像面上的最外圈。整数 density 为方格半宽；可保留渐晕交点。"""
+def footprint(lens, *, surface=None, field=0, wave=None, density="ring", include_vignetted=True):
+    """默认给主波长、所有场点在像面上的最外圈。整数 density 为方格半宽。所选面之前的截光始终剔除；
+    include_vignetted 为假时，剔除在所选面或后续面被遮挡的光线。"""
+    require_uniform_pupil(lens)
     fields, systems = selection(lens, field, lens.primary_wave if wave is None else wave)
     points, indices, waves, codes = [], [], [], []
+    launched = 0
     angles = np.radians(np.arange(360))
     for f, hx, hy in fields:
         for w, system in systems.items():
@@ -47,19 +52,22 @@ def footprint(lens, *, surface=None, field=0, wave=None, density="ring", include
                 px, py = np.cos(angles), np.sin(angles)
                 radii = np.sqrt(np.arange(100, -1, -1)/100.)
             else:
-                px, py = _disk(density)
+                px, py = _grid(operator.index(density), "square").T
+                launched += len(px)
                 radii = (1.,)
             pending = np.arange(len(px))
             for r in radii:
                 b = trace(system, r*px[pending], r*py[pending], hx, hy)
                 k = b.surface_index.index(surf)
                 ok = reaches(b, surf, False)
-                if not include_vignetted:
+                if include_vignetted:
                     ok &= (b.vig == 0) | (b.vig >= surf)
+                else:
+                    ok &= (b.vig == 0) & (b.error == 0)
                 points.append(np.column_stack((b.x[ok, k], b.y[ok, k])))
                 indices.append(np.full(ok.sum(), f))
                 waves.append(np.full(ok.sum(), w))
-                codes.append(np.where(b.vig[ok] <= surf, b.vig[ok], 0))
+                codes.append(b.vig[ok])
                 pending = pending[~ok]
                 if not pending.size:
                     break
@@ -67,7 +75,8 @@ def footprint(lens, *, surface=None, field=0, wave=None, density="ring", include
     if not len(xy):
         raise ValueError("no rays reach the footprint surface")
     return Footprint(xy, np.concatenate(indices), np.concatenate(waves), np.concatenate(codes),
-                     xy.min(axis=0), xy.max(axis=0), float(np.linalg.norm(xy, axis=1).max()))
+                     xy.min(axis=0), xy.max(axis=0), float(np.linalg.norm(xy, axis=1).max()),
+                     len(xy)/launched if launched else None)
 
 
 def vignetting_plot(lens, *, wave=None, density=10, intervals=20, scan="+y", remove_vignetting=True):

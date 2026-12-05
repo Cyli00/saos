@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -117,6 +118,48 @@ def test_field_curves(recorded):
                 np.testing.assert_allclose(values, series["y"][k], atol=1e-9, rtol=0, err_msg=f"{file.stem} {opts} {k}")
 
 
+@pytest.mark.parametrize("case", ["sequential", "iris", "reflective"])
+def test_coddington_focus_at_a_principal_meridian(case):
+    from rtc.analysis.fieldcurve import coddington_focus
+    from rtc.system import OpticalSystem
+    from rtc.trace import trace
+
+    system = OpticalSystem(zmx.parse(CASES / f"{case}.zmx"))
+    pupil = np.array([1e-5, -1e-5, 0., 0.])
+    for hx, hy in ((.6, 0.), (0., .6)):
+        rays = trace(system, pupil, np.roll(pupil, 2), hx, hy)
+        slopes = np.column_stack((rays.l[:, -1], rays.m[:, -1]))/rays.n[:, -1, None]
+        positions = np.column_stack((rays.x[:, -1], rays.y[:, -1])) - slopes*rays.z[:, -1, None]
+        ds = slopes[::2] - slopes[1::2]
+        focus = -((positions[::2]-positions[1::2])*ds).sum(axis=1)/(ds*ds).sum(axis=1)
+        np.testing.assert_allclose(coddington_focus(system, hx, hy)[0], focus[::-1] if hx else focus, atol=4e-9, rtol=0)
+
+
+def test_focus_steps_and_common_reference(recorded):
+    from rtc.analysis.spot import full_field_spot, through_focus_spot
+
+    _, file = recorded
+    data = json.loads((TRUTH / f"{file.stem}_focus.json").read_text(encoding="utf-8"))
+    lens = zmx.parse(file)
+    by_field = full_field_spot(lens)
+    spots_by_offset = {}
+    for spot in through_focus_spot(lens):
+        spots_by_offset.setdefault(spot.focus_mm, []).append(spot)
+    backend = RtcBackend(file, standalone=True)
+    for name, i, j, h, value in data["operands"]:
+        assert backend.operand(name, i, j, h) == pytest.approx(value, rel=1e-9, abs=1e-14)
+    for sample in data["samples"]:
+        measured = np.asarray([list(map(float, xy)) for xy in re.findall(r"Image coordinate\s*:\s*(\S+)\s+(\S+)", sample["text"])])
+        for s in spots_by_offset[sample["offset"]]:
+            row = s.field-1
+            np.testing.assert_allclose(s.reference, measured[row], atol=5e-8, rtol=0)
+            for key, radius in (("rms_radius", s.rms), ("geo_radius", s.geo)):
+                assert radius*1000 == pytest.approx(sample["spot"][key][row][0], abs=1e-9, rel=1e-9)
+            if s.focus_mm == 0:
+                np.testing.assert_allclose(by_field[s.field], s.intercepts-measured[0], rtol=0, atol=5e-8)
+                np.testing.assert_allclose(full_field_spot(lens, field=s.field)[s.field], by_field[s.field], atol=1e-12)
+
+
 def test_colour_curves_and_operands(recorded):
     from rtc.analysis.colour import chromatic_focal_shift, lateral_color, longitudinal_aberration
 
@@ -207,3 +250,46 @@ def test_grid_distortion_and_operands(recorded):
         np.testing.assert_allclose(g.percent.ravel(), [float(row[-1].rstrip("%")) for row in table], atol=5.01e-7, rtol=0)
         smia = float(re.search(r"SMIA TV distortion:\s*([-+0-9.eE]+)", a["text"])[1])
         assert g.smia_tv == pytest.approx(smia, abs=5.01e-5, rel=0)
+
+
+def test_footprint_surface_and_vignette_selection(recorded):
+    from rtc.analysis.footprint import footprint
+
+    _, path = recorded
+    lens = zmx.parse(path)
+    for row in json.loads((TRUTH / f"{path.stem}_footprints.json").read_text(encoding="utf-8")):
+        k, f, w, density, delete = row["settings"]
+        values = dict(re.findall(r"(?m)^([A-Za-z ]+?)\s*=\s*([-+0-9E.]+)", row["text"]))
+        spot = footprint(lens, surface=k, field=f, wave=w, density=("ring", 10, 15)[density], include_vignetted=not delete)
+        for i, axis in enumerate("XY"):
+            for metric, actual in (("Minimum", spot.minimum[i]), ("Maximum", spot.maximum[i])):
+                assert actual == pytest.approx(float(values[f"Ray {axis} {metric}"]), abs=5e-13, rel=5e-7)
+        assert spot.max_radius == pytest.approx(float(values["Maximum Radius"]), rel=5e-7)
+        if density:
+            assert spot.fraction*100 == pytest.approx(float(values["Percentage of rays through"]), abs=.005)
+
+
+@pytest.mark.parametrize("case", ["sequential", "iris", "reflective"])
+def test_smia_field_scans_and_reference_fields(case):
+    from rtc.analysis.distortion import grid_distortion
+    from rtc.analysis.fieldcurve import field_curvature_distortion
+
+    path = CASES / f"{case}.zmx"
+    backend = RtcBackend(path, standalone=True)
+    data = json.loads((TRUTH / f"{case}_auxiliary.json").read_text(encoding="utf-8"))
+    for name, i, j, h, value in data["operands"]:
+        assert backend.operand(name, i, j, h) == pytest.approx(value, rel=1e-9, abs=1e-10)
+    lens = zmx.parse(path)
+    for a in json.loads((TRUTH / f"{case}_scans.json").read_text(encoding="utf-8")):
+        opt = a["options"]
+        if a["analysis"] == "GridDistortion":
+            g = grid_distortion(lens, ref_field=opt["Field"], grid_number=opt["GridNumber"],
+                                aspect=opt["Aspect"], field_width=opt["FieldWidth"])
+            table = [line.split() for line in a["text"].splitlines() if re.match(r"\s*-?\d+\s+-?\d+\s+", line)]
+            np.testing.assert_allclose(g.percent.ravel(), [float(row[-1].rstrip("%")) for row in table], atol=5.1e-7, rtol=0)
+            assert g.smia_tv == pytest.approx(float(re.search(r"SMIA TV distortion:\s*([-+0-9.eE]+)", a["text"])[1]), abs=5e-5)
+        else:
+            scan = {"Plus_X": "+x", "Plus_Y": "+y", "Minus_X": "-x", "Minus_Y": "-y"}[opt.get("ScanType", "Plus_Y")]
+            curves = field_curvature_distortion(lens, distortion="smia_tv", aspect=opt["FieldAspectRatio"], scan=scan)
+            for curve, series in zip(curves, a["series"], strict=True):
+                np.testing.assert_allclose(curve.distortion, series["y"]["None"], atol=1e-9, rtol=0)

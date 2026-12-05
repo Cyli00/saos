@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 import numpy as np
@@ -10,6 +10,7 @@ import numpy as np
 from .. import firstorder, seidel
 from ..registry import register
 from ..system import paraxial_rays
+from ..trace import trace
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,9 @@ def _card(request):
     if not wave.is_integer() or direction not in (0, 1) or not item.is_integer() or not 0 <= item <= 11:
         raise ValueError("invalid CARD wavelength, orientation or data selector")
     points = cardinal_points(request.system(int(wave)), request.int1, request.int2, "x" if direction else "y")
-    return tuple(vars(points).values())[int(item)//2][int(item)%2]
+    pairs = (points.focal_length, points.focal_plane, points.principal_plane,
+             points.anti_principal_plane, points.nodal_plane, points.anti_nodal_plane)
+    return pairs[int(item)//2][int(item)%2]
 
 
 def _system_operand(request, name):
@@ -115,7 +118,35 @@ def _ray_operand(request, name):
 
 
 def _efl(request, axis):
-    return cardinal_points(request.system(), request.int1, request.int2, axis).focal_length[1]
+    s = request.system()
+    points = cardinal_points(s, request.int1, request.int2, axis)
+    last = next(it for it in s.items if it.index == request.int2)
+    return points.focal_length[1] / last.n_after
+
+
+@register("EFLA", summary="指定面与下一面在空气中的等效焦距；Int1 首面，Int2 波长", reconciled=True)
+def _efla(request):
+    s = request.system(request.int2)
+    k = [it.index for it in s.items].index(request.int1)
+    if k + 1 >= len(s.items):
+        raise ValueError("EFLA requires two successive surfaces")
+    front, back = s.items[k:k+2]
+    if front.surface.mirror:
+        return 0.
+    element = [replace(front, n_after=abs(front.n_after)), replace(back, n_after=-1. if back.surface.mirror else 1.)]
+    slope = paraxial_rays(element, 1., 0.)[-1][2]
+    return -1 / slope if slope else 1e8
+
+
+@register("BSER", summary="轴上主光线像高与主波长焦距之比；Int2 光线波长", reconciled=True)
+def _boresight(request):
+    if request.int1:
+        raise ValueError("BSER Int1 is unused")
+    s = request.system(request.int2)
+    b = trace(s, 0., 0.)
+    if b.error[0]:
+        raise ValueError("axial chief ray does not reach the image")
+    return np.hypot(b.x[0, -1], b.y[0, -1]) / firstorder.effl(request.system())
 
 
 @register("POWR", summary="单面近轴光焦度；Int1 面，Int2 波长", reconciled=True)
@@ -123,7 +154,17 @@ def _power(request):
     s = request.system(request.int2)
     k = [it.index for it in s.items].index(request.int1)
     it = s.items[k]
+    if it.type != "STANDARD":
+        raise NotImplementedError("POWR requires a standard surface")
     return (it.n_after - s.n_before(k))*it.shape.vertex_curvature("y")
+
+
+@register("YNIP", summary="近轴边缘光线高度、面前折射率与入射角的积；Int1 面、Int2 波长", reconciled=True)
+def _yni(request):
+    s = request.system(request.int2)
+    k = [it.index for it in s.items].index(request.int1)
+    h, u, _ = seidel.paraxial(s)[0][k]
+    return h*s.n_before(k)*(u + s.items[k].shape.vertex_curvature("y")*h)
 
 
 for _name in ("PMAG", "AMAG", "PIMH", "LINV", "ISNA", "OBSN"):

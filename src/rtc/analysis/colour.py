@@ -10,11 +10,12 @@ from .. import seidel
 from ..registry import register
 from ..system import OpticalSystem
 from ..trace import trace
-from .sampling import selection
+from .sampling import require_focal, selection
 from .spot import working_f_numbers
 
 
 def _focus(system, zone):
+    require_focal(system.lens)
     zone = np.asarray(zone, dtype=float)
     if np.any(~np.isfinite(zone)) or np.any((zone < 0) | (zone > 1)):
         raise ValueError("pupil zone must be in [0, 1]")
@@ -48,6 +49,7 @@ def chromatic_focal_shift(lens):
 
 def lateral_color(lens, *, all_wavelengths=False, real=True, show_airy=True):
     """返回相对场高、各波长对主波长的 y 向色差（µm）或最长减最短波长的色差，以及艾里半径（µm）。"""
+    require_focal(lens)
     _, systems = selection(lens, 0, 0)
     field = np.arange(101)/100.
     positions = {}
@@ -90,4 +92,5 @@ def _spch(request):
 
 @register("LACL", summary="最大视场的近轴垂轴色差（mm）；Int1/2 波长", reconciled=True)
 def _lacl(request):
+    require_focal(request.lens)
     return seidel.paraxial(request.system(request.int2))[1][-1][0] - seidel.paraxial(request.system(request.int1))[1][-1][0]

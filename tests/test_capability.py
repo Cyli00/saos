@@ -183,7 +183,7 @@ def test_settings_carried_unread_are_named_only_when_the_lens_changes_them(tmp_p
 SEIDEL = ["ASTI", "COMA", "DIST", "FCUR", "SPHA"]
 
 
-@pytest.mark.parametrize("path, refused", [(Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", SEIDEL)
+@pytest.mark.parametrize("path, refused", [(Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", sorted([*SEIDEL, "OSCD"]))
                                            for name in ("piA-r012", "piB-r007", "codex-r017")] + [(CASES / "sequential.zmx", [])])
 def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
     # 能力表按探针镜头判；双锥面、环面、理想透镜上 Seidel 各项会被拒，--lens 要当场说出来，measure 实际也拒
@@ -191,6 +191,6 @@ def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
 
     verdict = capability.lens(path)
     assert verdict["backend"] == "rtc" and verdict["operands_refused"] == refused
-    for op in SEIDEL:
+    for op in (*SEIDEL, "OSCD"):
         item = measure.run(path, [{"operand": {"type": op}}])["items"][0]
         assert (item["trust"] == "refused") == (op in refused), op

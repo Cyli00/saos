@@ -9,6 +9,20 @@ import numpy as np
 from ..system import OpticalSystem
 
 
+def require_focal(lens):
+    """要求像面数据以长度表示。FTYP 的第七个数为无焦像空间开关。"""
+    fields = lens.raw.get("FTYP", "").split()
+    if len(fields) > 7 and int(fields[7]):
+        raise NotImplementedError("afocal image-space analysis units are unsupported")
+
+
+def require_uniform_pupil(lens):
+    """要求均匀瞳照明；切趾会改变采样密度或光线权重。"""
+    terms = lens.raw.get("GFAC", "").split()
+    if len(terms) > 2 and int(terms[2]):
+        raise NotImplementedError("apodized pupil sampling is unsupported")
+
+
 def numbers(selected, count, label):
     """0 选全部，其余按 OpticStudio 从 1 起的编号选择。"""
     selected = operator.index(selected)

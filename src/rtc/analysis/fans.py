@@ -12,7 +12,7 @@ from .. import psf, seidel, zmx
 from ..system import OpticalSystem
 from ..registry import register
 from ..trace import trace
-from .sampling import reaches, selection
+from .sampling import reaches, require_focal, selection
 
 
 @dataclass(frozen=True)
@@ -72,6 +72,8 @@ def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y
     rays = operator.index(rays)
     if rays < 1:
         raise ValueError("rays must be positive")
+    if kind == "transverse":
+        require_focal(lens)
     if surface is not None:
         if kind == "pupil":
             raise ValueError("pupil fan is always evaluated at the stop")
@@ -139,12 +141,17 @@ def _single_ray(request, *, angular, component, at_surface=False, centroid=False
     if surface not in [it.index for it in system.items]:
         raise ValueError(f"invalid sequential surface {surface}")
     ray = trace(system, [px], [py], hx, hy)
-    chief = trace(request.system(), [0], [0], hx, hy)
-    if not (reaches(ray, surface, False)[0] and reaches(chief, surface, False)[0]):
-        raise ValueError(f"ray or chief ray does not reach surface {surface}")
-    data, ref = ray.at(surface), chief.at(surface)
+    if not reaches(ray, surface, False)[0]:
+        raise ValueError(f"ray does not reach surface {surface}")
+    data = ray.at(surface)
     keys = ("l", "m") if angular else ("x", "y")
-    x, y = (float(data[k][0] - (0. if centroid else ref[k][0])) for k in keys)
+    x, y = (float(data[k][0]) for k in keys)
+    if not centroid:
+        chief = trace(request.system(), [0], [0], hx, hy)
+        if not reaches(chief, surface, False)[0]:
+            raise ValueError(f"chief ray does not reach surface {surface}")
+        ref = chief.at(surface)
+        x, y = x - float(ref[keys[0]][0]), y - float(ref[keys[1]][0])
     return x if component == "x" else y if component == "y" else float(np.hypot(x, y))
 
 

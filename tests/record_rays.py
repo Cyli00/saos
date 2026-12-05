@@ -59,6 +59,7 @@ def _groups(zos, field, primary):
 
 def record(zos, names):
     from record_ray_energy import record_energy
+    from record_ray_power import record_power_maps
 
     if set(names) - set(NAMES):
         raise ValueError(f"unknown rays cases: {set(names) - set(NAMES)}")
@@ -135,8 +136,11 @@ def record(zos, names):
             record_energy(zos, lens, name, text_path)
             if name not in ("mixed", "non_sequential"):
                 _save(DEST / f"{name}_focus.json", _focus_series(zos, lens, text_path))
+                _save(DEST / f"{name}_footprints.json", _footprint_samples(zos, lens, folder))
             if name in ("sequential", "iris", "reflective"):
                 _save(DEST / f"{name}_auxiliary.json", _auxiliary(zos, lens))
+                _save(DEST / f"{name}_scans.json", _scan_options(zos, text_path))
+                record_power_maps(zos, lens, name, text_path)
                 _save(DEST / f"{name}_cardinal.json", _cardinal(zos, lens, name, folder))
                 if name == "sequential":
                     raw = case_variants.base(name)
@@ -153,6 +157,45 @@ def record(zos, names):
                 _save(DEST / "illumination_slits.json", _illumination_slits(zos, folder))
                 _save(DEST / "sequential_biocular.json", _biocular(zos, folder))
             print(f"{name}: {len(data['analyses'])} analyses, {len(data['operands'])} operands", flush=True)
+
+
+def _footprint_samples(zos, lens, folder):
+    analysis = zos.system.Analyses.New_Analysis(zos.zosapi().Analysis.AnalysisIDM.FootprintSettings)
+    rows = []
+    image = len(lens.surfaces)-1
+    options = [(surface, len(lens.fields), lens.primary_wave, density, delete)
+               for surface in sorted({1, image//2, image}) for density in (0, 1, 2) for delete in (0, 1)]
+    options.extend((image, field, wave, 0, 1) for field in range(1, len(lens.fields)+1)
+                   for wave in range(len(lens.active_wavelengths)+1))
+    try:
+        settings = analysis.GetSettings()
+        cfg = str(folder / "footprint.CFG")
+        settings.SaveTo(cfg)
+        for values in options:
+            for key, value in zip(("SURFACE", "FIELD", "WAVELENGTH", "RAYDENSITY", "DELETEVIGNETTED"), values):
+                settings.ModifySettings(cfg, "FOO_"+key, str(value))
+            settings.LoadFrom(cfg)
+            analysis.ApplyAndWaitForCompletion()
+            result = analysis.GetResults()
+            text_path = folder / "footprint.txt"
+            text_path.unlink(missing_ok=True)
+            result.GetTextFile(str(text_path))
+            rows.append({"settings": values, "text": _read_text_export(text_path)})
+    finally:
+        analysis.Close()
+    return rows
+
+
+def _scan_options(zos, text_path):
+    scans = [_analysis(zos, "FieldCurvatureAndDistortion", {"Distortion": "SMIA_TV", "FieldAspectRatio": aspect}, text_path)
+             for aspect in (1., .6)]
+    for field, number, width, aspect in ((2, 2, 2., 1.5), (1, 3, 6., .7)):
+        scans.append(_analysis(zos, "GridDistortion", {"Field": field, "GridNumber": number,
+                                                       "FieldWidth": width, "Aspect": aspect}, text_path))
+    for direction in ("Plus_X", "Minus_X", "Minus_Y"):
+        scans.append(_analysis(zos, "FieldCurvatureAndDistortion", {"Distortion": "SMIA_TV", "FieldAspectRatio": .6,
+                                                                     "ScanType": direction}, text_path))
+    return scans
 
 
 def _auxiliary(zos, lens):

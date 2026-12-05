@@ -9,7 +9,7 @@ import numpy as np
 
 from ..registry import register
 from ..trace import trace
-from .sampling import selection
+from .sampling import field_xy, selection
 
 
 @dataclass(frozen=True)
@@ -21,13 +21,27 @@ class FieldCurve:
     real_height: np.ndarray
     reference_height: np.ndarray
     distortion: np.ndarray
-    focal_length: float
+    focal_length: float | None
 
 
 def _chief(system, hx, hy):
     rays = trace(system, 0., 0., hx, hy)
     xy = np.column_stack((rays.x[:, -1], rays.y[:, -1]))
     return np.where(rays.error[:, None] == 0, xy, np.nan)
+
+
+def smia_rectangles(system, reference, half_width, aspect):
+    """在方向斜率平面上取矩形的六条主光线，返回各矩形的 SMIA-TV 百分比。"""
+    x, y = np.meshgrid([-1., 0., 1.], [-1., 1.], indexing="ij")
+    grid = np.stack((x, y*aspect), axis=-1)
+    width = np.atleast_1d(half_width)
+    q = reference + width[:, None, None, None]*grid
+    h = np.degrees(np.arctan(q)).reshape(-1, 2) / system._field_scale()
+    points = _chief(system, *h.T).reshape(-1, 3, 2, 2)
+    heights = np.linalg.norm(points[:, :, 1]-points[:, :, 0], axis=-1)
+    left, center, right = heights.T
+    return np.divide(100*((left+right)/2-center), center, out=np.zeros_like(center),
+                     where=(center != 0) & np.isfinite(heights).all(axis=1))
 
 
 def differential_focus(system, hx, hy):
@@ -87,15 +101,18 @@ def coddington_focus(system, hx, hy):
     return np.where(b.error[:, None] == 0, shifts, np.nan)
 
 
-def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_theta", method="differential", ignore_vignetting=True):
+def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_theta", method="differential",
+                               ignore_vignetting=True, aspect=1.):
     """按场角以 101 点扫描，返回每个波长的曲线。支持 F-tanθ、F-θ 及前缀 calibrated_ 的校准形式。
 
-    differential 与分析窗口相同；coddington 计算无穷小光束的焦移，免除前向差分的有限光瞳步长误差。
+    smia_tv 以视场 1 为参考、aspect 为高宽比。differential 与分析窗口相同；coddington 计算无穷小光束的焦移。
     """
     if scan not in ("+x", "-x", "+y", "-y") or method not in ("differential", "coddington"):
         raise ValueError("invalid scan or focus method")
-    if distortion not in ("f_theta", "f_tan_theta", "calibrated_f_theta", "calibrated_f_tan_theta"):
+    if distortion not in ("f_theta", "f_tan_theta", "calibrated_f_theta", "calibrated_f_tan_theta", "smia_tv"):
         raise ValueError("unknown distortion definition")
+    if not np.isfinite(aspect) or aspect <= 0:
+        raise ValueError("aspect ratio must be positive and finite")
     if lens.field_type != "ANGLE":
         raise NotImplementedError("field scan requires angular fields")
     clean = replace(lens, vignetting=[]) if ignore_vignetting else lens
@@ -115,13 +132,22 @@ def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_the
             q = np.tan(q)
         coords = _chief(system, hx, hy)
         height = np.linalg.norm(coords - _chief(system, 0., 0.), axis=1)
-        if distortion.startswith("calibrated"):
+        if distortion == "smia_tv":
+            focal = None
+            predicted = np.zeros_like(q)
+            width_angle = q/aspect if scan == "+y" else q
+            if np.any(width_angle >= np.pi/2) or 0 in system._field_scale():
+                raise ValueError("SMIA requires finite angular field slopes on both axes")
+            reference = np.asarray(field_xy(system, 1))*system._field_scale()
+            percent = smia_rectangles(system, reference, np.tan(width_angle), aspect)
+        elif distortion.startswith("calibrated"):
             focal = float(np.dot(q, height)/np.dot(q, q))
         else:
             probe = _chief(system, 0. if axis else sign*1e-5, sign*1e-5 if axis else 0.)
             focal = float(np.linalg.norm(probe - _chief(system, 0., 0.))/np.radians(scale*1e-5))
-        predicted = focal*q
-        percent = np.divide(100*(height-predicted), predicted, out=np.zeros_like(h), where=predicted != 0)
+        if focal is not None:
+            predicted = focal*q
+            percent = np.divide(100*(height-predicted), predicted, out=np.zeros_like(h), where=predicted != 0)
         if distortion.startswith("calibrated"):
             percent[0] = percent[1]
         if method == "coddington":
@@ -136,7 +162,10 @@ def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_the
 def _field_focus(request, axis):
     if request.int1:
         raise ValueError("Int1 is unused")
-    return differential_focus(request.system(request.int2), *request.data[:2])[0, axis]
+    focus = differential_focus(request.system(request.int2), *request.data[:2])[0, axis]
+    if not np.isfinite(focus):
+        raise ValueError("the differential rays have no finite focus")
+    return focus
 
 
 for _axis, _name in enumerate(("FCGS", "FCGT")):
