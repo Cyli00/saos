@@ -304,7 +304,8 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "beams"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "beams",
+                                         "modes"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     parser.add_argument("--codev", action="store_true", help="also cross-check sequential MTF on CODE V (wave only)")
     args = parser.parse_args(argv)
@@ -353,6 +354,10 @@ def main(argv: list[str] | None = None) -> int:
 
             record_beams.record(zos, args.variants)
             record_ghost.record(zos, args.variants)
+        if args.what == "modes":
+            import record_modes
+
+            record_modes.record(zos, args.variants, Ctx(zos), _trace_rows)
         if args.what == "rays":
             from record_rays import record
 

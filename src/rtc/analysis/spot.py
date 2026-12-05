@@ -8,14 +8,15 @@ from functools import partial
 
 import numpy as np
 
+from ..zmx import RADIANS_PER_UNIT
 from ..registry import register
 from ..trace import trace
-from .sampling import field_xy, reaches, require_focal, require_uniform_pupil, selection
+from .sampling import field_xy, reaches, selection
 
 
 @dataclass(frozen=True)
 class Spot:
-    """单个视场的点列；坐标、参考点、RMS/GEO 半径与艾里椭圆半轴均为 mm。"""
+    """单个视场的点列；坐标、参考点、RMS/GEO 半径与艾里椭圆半轴使用 unit 指定的单位。"""
 
     field: int
     focus_mm: float
@@ -25,6 +26,7 @@ class Spot:
     rms: float
     geo: float
     airy: tuple[float, float] | None
+    unit: str = "mm"
 
 
 def _grid(density, pattern):
@@ -50,11 +52,13 @@ def _grid(density, pattern):
     return np.column_stack((x[keep], y[keep])) / density
 
 
-def _hits(system, pupil, hx, hy, surf, *, apertures=True, focus=0.):
+def _hits(system, pupil, hx, hy, surf, *, apertures=True, focus=0., angular_unit=None):
     b = trace(system, np.r_[0., pupil[:, 0]], np.r_[0., pupil[:, 1]], hx, hy)
     k = b.surface_index.index(surf)
     mask = reaches(b, surf, apertures)[1:]
     pts = np.column_stack((b.x[:, k], b.y[:, k]))
+    if angular_unit:
+        pts = b.image_angles() / RADIANS_PER_UNIT[angular_unit]
     if focus:
         if system.items[k].shape.vertex_curvature("y") or system.items[k].surface.type != "STANDARD":
             raise NotImplementedError("through focus requires a planar standard image")
@@ -78,8 +82,13 @@ def working_f_numbers(system, hx, hy):
 def standard_spot(lens, *, field=0, wave=0, density=6, pattern="hexapolar", reference="chief",
                   surface=None, focus_mm=0., airy=False):
     """返回所选视场的点列。0 选全部视场或波长，默认六环、主光线参考；也支持 centroid、middle、vertex。"""
-    require_focal(lens)
-    require_uniform_pupil(lens)
+    unit = lens.afocal_unit
+    if unit and (airy or focus_mm or (surface is not None and surface != lens.surfaces[-1].index)):
+        raise NotImplementedError("afocal intermediate, through-focus or Airy spot")
+    if unit in ("radians", "milliradians"):
+        unit = "microradians"
+    if unit == "arcminutes":
+        unit = "arcseconds"
     fields, systems = selection(lens, field, wave)
     density = operator.index(density)
     if not 3 <= density <= 512 or not np.isfinite(focus_mm):
@@ -102,7 +111,7 @@ def standard_spot(lens, *, field=0, wave=0, density=6, pattern="hexapolar", refe
             if w not in pupils and s is not ref:
                 continue
             pupil = pupils[w] if w in pupils else np.empty((0, 2))
-            xy, center, _ = _hits(s, pupil, hx, hy, surface, focus=focus_mm)
+            xy, center, _ = _hits(s, s.equal_flux_pupil(pupil), hx, hy, surface, focus=focus_mm, angular_unit=unit)
             samples.append(xy)
             waves.append(np.full(len(xy), w, dtype=int))
             if s is ref:
@@ -122,7 +131,7 @@ def standard_spot(lens, *, field=0, wave=0, density=6, pattern="hexapolar", refe
             center = np.zeros(2)
         r2 = ((hits - center)**2).sum(axis=1)
         radii = tuple(1.22e-3 * ref.wavelength * a for a in working_f_numbers(ref, hx, hy)) if airy else None
-        result.append(Spot(f, focus_mm, hits, np.concatenate(waves), center, np.sqrt(r2.mean()), np.sqrt(r2.max()), radii))
+        result.append(Spot(f, focus_mm, hits, np.concatenate(waves), center, np.sqrt(r2.mean()), np.sqrt(r2.max()), radii, unit or "mm"))
     return result
 
 
@@ -141,8 +150,6 @@ def full_field_spot(lens, exaggerate=1., *, field=0, **settings):
 
 
 def _rms(request, *, gaussian, centroid):
-    require_focal(request.lens)
-    require_uniform_pupil(request.lens)
     n = request.int1
     if not 1 <= n <= (20 if gaussian else 512):
         raise ValueError("pupil sampling out of range")
@@ -160,9 +167,9 @@ def _rms(request, *, gaussian, centroid):
     center = None
     for w in ([reference_wave] if request.int2 else range(1, len(request.lens.active_wavelengths)+1)):
         system = request.system(w)
-        pts, chief, ok = _hits(system, pupil, hx, hy, system.items[-1].index, apertures=not gaussian)
+        pts, chief, ok = _hits(system, pupil, hx, hy, system.items[-1].index, apertures=not gaussian, angular_unit=request.lens.afocal_unit)
         coords.append(pts)
-        mass.append(weights[ok] * system.lens.active_wavelengths[w-1][1])
+        mass.append(weights[ok] * system.pupil_weight(*pupil[ok].T) * system.lens.active_wavelengths[w-1][1])
         if w == reference_wave:
             center = chief
     pts, weight = np.concatenate(coords), np.concatenate(mass)
@@ -177,12 +184,11 @@ def _rms(request, *, gaussian, centroid):
 
 
 for _name in ("RSCE", "RSCH", "RSRE", "RSRH"):
-    register(_name, summary="均方根光斑半径（mm）；Int1 环数或每象限取样，Int2 波长，Data1/2 归一化视场", reconciled=True)(
+    register(_name, summary="均方根光斑半径（有焦 mm，无焦用系统角度单位）；Int1 环数或每象限取样，Int2 波长，Data1/2 归一化视场", reconciled=True)(
         partial(_rms, gaussian=_name[2] == "C", centroid=_name[-1] == "E"))
 
 
 def _centroid(request, name):
-    require_uniform_pupil(request.lens)
     if name.startswith("CE"):
         f, pol, n = request.data[:3]
         if not f.is_integer():
@@ -206,8 +212,9 @@ def _centroid(request, name):
         valid = reaches(rays, surface)
         xy = np.column_stack((rays.l[:, k], rays.m[:, k]) if angular else (rays.x[:, k], rays.y[:, k]))
         weight = s.lens.active_wavelengths[w - 1][1]
-        mass += valid.sum() * weight
-        moment += xy[valid].sum(axis=0) * weight
+        weights = weight * s.pupil_weight(*pupil[valid].T)
+        mass += weights.sum()
+        moment += (xy[valid] * weights[:, None]).sum(axis=0)
     if mass <= 0:
         raise ValueError("no weighted rays reach the surface")
     mean = moment / mass

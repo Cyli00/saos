@@ -11,6 +11,7 @@ from . import geometry, zmx
 from .material import GlassCatalog, Medium, resolve
 
 _CATALOG: GlassCatalog | None = None
+AXIAL_PUPIL_PROBE_TYPES = frozenset({"STANDARD", "EVENASPH", "PARAXIAL", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "COORDBRK"})
 
 
 def catalog() -> GlassCatalog:
@@ -104,6 +105,16 @@ def stop_transfer(items, stop: int, axis: str = "y"):
 def na_pupil_radius(z_ep, object_distance: float, na: float):
     """OBNA 的入瞳半径：物点到入瞳的距离 × tanθ，物方 NA = sinθ（手册 §14.32，物方 n = 1）。"""
     return abs(z_ep + object_distance) * (na / np.sqrt(max(1e-300, 1.0 - na * na)))
+
+
+def conjugate_power(items, distance, z_ep, axis="y"):
+    """单位入瞳高度的近轴边缘光线在像方的负折合斜率，按给定物距追迹。"""
+    if np.isfinite(distance):
+        slope = 1 / (distance + z_ep)
+        height = distance * slope
+    else:
+        height, slope = 1., 0.
+    return -items[-2].n_after * paraxial_rays(items, height, slope, axis=axis)[-2][2]
 
 
 def fno_pupil_radius(items, f_number: float, axis: str = "y"):
@@ -257,7 +268,7 @@ class OpticalSystem:
             z += step
         self.image_z = z
         self._update_poses()
-        for name in ("_packed", "_entrance_pupil", "_exit_position", "_stop_radius", "_stop_hits", "_float_pupil_radius", "_fno_pupil_radius"):
+        for name in ("_packed", "_entrance_pupil", "_exit_position", "_exit_pupil", "_stop_radius", "_stop_hits", "_float_pupil_radius", "_fno_pupil_radius"):
             self.__dict__.pop(name, None)
         self.primary = None
 
@@ -314,24 +325,43 @@ class OpticalSystem:
         sx, sy = self._field_scale()
         if self.lens.field_type == "OP1":
             return hx * sx, hy * sy
-        if self.lens.field_type != "ANGLE":
-            raise NotImplementedError(f"视场类型 {self.lens.field_type} 未实现（有限物距只支持角度与物高视场）")
         z_ep, _ = self.primary_system().entrance_pupil()
         if not np.isfinite(z_ep):
-            raise NotImplementedError("入瞳在无穷远（物方远心）时角度视场没有物点定义")
+            raise NotImplementedError("angular field requires a finite pupil position")
+        tx, ty = self.field_slopes(hx, hy)
         span = z_ep + self.object_thickness
-        return -np.tan(np.radians(hx * sx)) * span, -np.tan(np.radians(hy * sy)) * span
+        return -tx * span, -ty * span
 
     def field_slopes(self, hx, hy):
-        """归一化视场 (hx, hy) → 物方主方向的斜率 (tan θx, tan θy)，可广播。
-
-        只支持角度视场（``FTYP`` 第 1 列 = 0）。径向归一化按最大视场半径缩放两个分量，
-        矩形归一化按 x、y 各自的最大值缩放（与 OpticStudio 的 Hx/Hy 定义一致）。
-        """
-        if self.lens.field_type != "ANGLE":
-            raise NotImplementedError(f"视场类型 {self.lens.field_type} 未实现（只支持角度视场）")
+        """主波长下穿过入瞳中心的物方斜率，输入为归一化视场。"""
         sx, sy = self._field_scale()
-        return np.tan(np.radians(np.asarray(hx, dtype=float) * sx)), np.tan(np.radians(np.asarray(hy, dtype=float) * sy))
+        return self._field_slopes_native(np.asarray(hx) * sx, np.asarray(hy) * sy)
+
+    def _field_slopes_native(self, x, y):
+        if self.lens.field_type in ("ANGLE", "OP4"):
+            if self.lens.field_type == "OP4" and (np.any(abs(x) >= 90) or np.any(abs(y) >= 90)):
+                raise NotImplementedError("backward theodolite fields")
+            return np.tan(np.radians(x)), np.tan(np.radians(y))
+        if self.lens.field_type == "OP2":
+            ref = self.primary_system()
+            ep = ref.entrance_pupil()[0]
+            return tuple(v * conjugate_power(ref.items, ref.object_thickness, ep, axis) for v, axis in ((x, "x"), (y, "y")))
+        if self.lens.field_type == "OP3":
+            from . import kernel
+
+            ref = self.primary_system()
+            if self.lens.ray_aiming or self.has_pose or np.any(self.lens.vignetting):
+                raise NotImplementedError("real image height requires a centred lens without aiming or vignetting factors")
+            x, y = np.broadcast_arrays(x, y)
+            xy, inverse = np.unique(np.column_stack((x.ravel(), y.ravel())), axis=0, return_inverse=True)
+            zero = np.zeros(len(xy))
+            ep = np.full_like(zero, ref.entrance_pupil()[0])
+            image = ref.packed()._replace(stop=len(ref.items) - 1)
+            tx, ty, ok = kernel.aim_directions(image, zero, zero, ep, zero, zero, *xy.T)
+            if not ok.all():
+                raise ValueError("real image height chief ray did not converge")
+            return tx[inverse].reshape(x.shape), ty[inverse].reshape(y.shape)
+        raise NotImplementedError(f"field slopes for {self.lens.field_type}")
 
     # ---- 近轴 ----
     def _paraxial(self, y: float, u: float, k0: int = 0, n: float | None = None, axis: str = "y"):
@@ -393,13 +423,8 @@ class OpticalSystem:
         if self.finite_object and self.lens.ray_aiming != 1:
             rx, ry = self._marginal_stop_hits()
             return px * rx, py * ry
-        if self.lens.aperture_type in ("EPD", "FNO") or self.allow_unverified:
-            semi = self.stop_radius()
-            return px * semi, py * semi
-        na = self.lens.aperture_value
-        bx = self.pupil_transfer("x")
-        by = self.pupil_transfer("y")
-        return -px * bx * na, -py * by * na
+        semi = self.stop_radius()
+        return px * semi, py * semi
 
     def stop_radius(self) -> float:
         """EPD / FNO 系统的光阑半径：主波长的轴上实际边缘光线在光阑面的高度（见 :meth:`aim_target`），算一次后缓存。"""
@@ -412,11 +437,12 @@ class OpticalSystem:
                 self._stop_radius = ref.stop_radius()
                 return self._stop_radius
             if self.finite_object or self.lens.ray_aiming == 1:
-                self.require_verified("有限物距或近轴瞄准的光阑半径")
+                if self.has_pose:
+                    self.require_verified("变换坐标后的有限物距或近轴瞄准光阑半径")
                 self._stop_radius = self._marginal_stop_height()
                 return self._stop_radius
             ref = self
-            h = self.pupil_radius() if self.lens.aperture_type == "FNO" else self.lens.aperture_value / 2.0
+            h = self.pupil_radius() if self.lens.aperture_type in ("FNO", "WFNO") else self.lens.aperture_value / 2.0
             _, y = stop_hits(ref, np.array([0.0]), np.array([h]), np.array([0.0]), np.array([[0.0, 0.0, 1.0]]))
             self._stop_radius = abs(float(y[0]))
         return self._stop_radius
@@ -453,16 +479,9 @@ class OpticalSystem:
 
         if self.lens.ray_aiming == 1:
             return self._paraxial_stop_height()
-        r = self.pupil_radius()
-        if not self.finite_object:
-            y0, z0, d = r, 0.0, np.array([0.0, 0.0, 1.0])
-        else:
-            z_ep, _ = self.entrance_pupil()
-            if not np.isfinite(z_ep):
-                raise NotImplementedError("入瞳在无穷远（物方远心）时没有边缘光线定义")
-            z0, y0 = -self.object_thickness, 0.0
-            d = np.array([0.0, r, z_ep - z0])
-            d = d / np.linalg.norm(d)
+        if self.finite_object:
+            return abs(self._marginal_stop_hits()[1])
+        z0, y0, d = 0., self.pupil_radius(), np.array([0., 0., 1.])
         _, y = stop_hits(self, np.array([0.0]), np.array([y0]), np.array([z0]), d[None, :])
         value = abs(float(y[0]))
         if not np.isfinite(value):
@@ -495,6 +514,8 @@ class OpticalSystem:
     def _find_entrance_pupil(self) -> tuple[float, float]:
         if self.stop is None:
             return 0.0, self.items[0].vertex_z
+        if self.lens.telecentric_object:
+            return 1e10, self.items[self.stop].vertex_z
         if self.consider_breaks:
             slope = np.tan(np.deg2rad(0.001))
             height = 0.0
@@ -526,19 +547,27 @@ class OpticalSystem:
         if not np.isfinite(ep):
             raise NotImplementedError("tilted system with an entrance pupil at infinity")
 
+        paired = self.has_pose or any(getattr(it.shape, "real_exit_pupil", False) for it in self.items)
+
         def rays(height):
+            if self.lens.ray_aiming and not paired:
+                from .trace import aimed_exit_probe
+
+                return aimed_exit_probe(self, height, 0., maximum)
             field = np.array([height, -height])
+            span = self.object_thickness + ep
+            if self.finite_object and span == 0:
+                raise NotImplementedError("exit pupil probe at an object coincident with the entrance pupil")
+            if not self.has_pose and self.lens.field_type != "OP1":
+                _, slopes = self._field_slopes_native(zero, field)
+            else:
+                slopes = -field / span if self.finite_object else np.tan(np.deg2rad(field))
             if self.finite_object:
                 z = np.full(2, -self.object_thickness)
-                y = field
-                span = self.object_thickness + ep
-                if span == 0:
-                    raise NotImplementedError("exit pupil probe at an object coincident with the entrance pupil")
-                slopes = -y / span
+                y = -span * slopes
             else:
                 z = np.full(2, ep)
                 y = zero
-                slopes = np.tan(np.deg2rad(field))
             d = np.column_stack((zero, slopes, np.ones(2)))
             d /= np.linalg.norm(d, axis=1)[:, None]
             start = (zero, y, z, d)
@@ -546,22 +575,26 @@ class OpticalSystem:
                 start = aim(self, *start, zero, zero)
             return _trace_block(self, zero, zero, start=start)
 
+        maximum = max((np.hypot(x, y) for x, y, _ in self.lens.fields), default=0.0)
         height = 0.01
         for _ in range(10):
             block = rays(height)
             directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
-            if not np.any(block.error) and directions[0] @ directions[1] >= 0.9999:
+            cosine = 1 - 2 * directions[0, :2] @ directions[0, :2] if len(directions) == 1 else directions[0] @ directions[1]
+            if not np.any(block.error) and cosine >= 0.9999:
                 break
             height *= 0.1
         else:
             raise NotImplementedError("exit pupil chief rays cannot be traced near the axis")
-        maximum = max((np.hypot(x, y) for x, y, _ in self.lens.fields), default=0.0)
         if 0 < maximum < height:
             block = rays(maximum)
             if np.any(block.error):
                 raise ValueError("exit pupil chief ray misses a surface")
             directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
         positions = np.column_stack((block.x[:, -1], block.y[:, -1], block.z[:, -1]))
+        if not paired:
+            m, n = directions[0, 1:]
+            return positions[0, 2] - positions[0, 1] * n / m if m else -np.inf
         parameters, _, rank, _ = np.linalg.lstsq(directions.T * [1.0, -1.0], positions[1] - positions[0], rcond=None)
         self._exit_position = positions[1, 2] + parameters[1] * directions[1, 2] if rank == 2 else -np.inf
         return self._exit_position
@@ -569,17 +602,12 @@ class OpticalSystem:
     def exit_pupil(self) -> tuple[float, float]:
         """出瞳：光阑被其后各面成像。返回 (相对像面的位置, 相对光阑半口径的放大率)。
 
-        非同轴镜头用轴旁主光线求位置，见 rtc.geometry；放大率仍是近轴值。
-        同轴 Binary 2 通过真实的轴旁主光线和 ±0.001 归一化瞳坐标求位置与直径；其余同轴镜头通常采用近轴定义。OpticStudio 的 EXPP、EXPD 不是纯近轴量（2026-11-05 实测）：
-        - EXPP，瞄准关：一条 0.01° 的实主光线，发向主波长的近轴入瞳中心，取它在像方与光轴的交点；11 组真值里 10 组差 ≤ 1.7e-13 mm。
-          面很强时角度降到 0.001°、0.0001°，随曲率和光线高度变，确切规则未定。
-        - EXPD，瞄准关：从光阑面高度 1e-3·R 平行出发的实光线在出瞳面上的高度比，再乘 2R。
-        - 瞄准开：EXPP 随最大视场变（iris 上 0.1° 偏 7.8e-6，10° 偏 1.0e-4），规则未定，iris_real 的用例因此标 xfail。
-        近轴定义与它的差距：真值变体的 EXPP 相对差 ≤ 3.9e-8（iris_real 4.0e-6），面很强的样例到 0.4%；EXPD ≤ 8.3e-8，到 0.8%。
-        不改用实光线的原因：强面的情形要先定出角度规则，固定用 0.01° 反而偏 2.8e-3 mm，比近轴差两个量级。
+        已对账的同轴面型用轴旁主光线与 Py=0.001 求位置、直径，探针忽略渐晕。Binary 2 用正负瞳高之差求直径。
+        其余面型保留近轴放大率；带位姿或指定双主光线探测的面型取两条主光线的最近处求位置。
         """
         if self.stop is None:
             return 0.0, 1.0
+        special_pupil = any(getattr(it.shape, "real_exit_pupil", False) for it in self.items)
         if not self.has_pose and any(it.surface.type == "BINARY_2" for it in self.items):
             from .trace import trace
 
@@ -594,6 +622,41 @@ class OpticalSystem:
             hits = block.y[:, -1] + block.m[:, -1]/block.n[:, -1] * (position-block.z[:, -1])
             diameter = abs(hits[1]-hits[0])/step
             return position, diameter/(2*self.stop_pupil_radius())
+        if not self.has_pose and all(it.type in AXIAL_PUPIL_PROBE_TYPES for it in self.items) and self.lens.field_type in ("ANGLE", "OP1", "OP4", "OP2", "OP3"):
+            if self.lens.ray_aiming and any(v for i, v in enumerate(self.lens.pupil_shift) if i not in (0, 3)):
+                raise NotImplementedError("transverse pupil shift or compression in exit pupil probes")
+            from .trace import _trace_block, launch
+
+            primary = self.primary_system()
+            if primary is not self:
+                return primary.exit_pupil()
+            if hasattr(self, "_exit_pupil"):
+                return self._exit_pupil
+            z = self._real_exit_position()
+            if not np.isfinite(z):
+                return z, float("inf")
+            px, py = np.zeros(1), np.array([0.001])
+            if self.lens.ray_aiming:
+                from .trace import aimed_exit_probe
+
+                block = aimed_exit_probe(self, 0., py[0], 0.)
+            elif self.lens.aperture_type == "CONE":
+                slope = py * np.tan(np.deg2rad(self.lens.aperture_value))
+                cosine = np.cos(np.arctan(slope))
+                # 真机出瞳探针从余弦反求正弦，极小锥角下的舍入进入 EXPD。
+                direction = np.column_stack((px, np.sqrt(1 - cosine*cosine), cosine))
+                start = px, px, np.full_like(px, -self.object_thickness), direction
+                block = _trace_block(self, px, py, start=start)
+            else:
+                block = _trace_block(self, px, py, start=launch(self, px, py))
+            if block.error[0] or block.n[0, -1] == 0:
+                raise NotImplementedError("exit pupil marginal probe cannot reach the image")
+            height = block.y[0, -1] + (z - block.z[0, -1]) * block.m[0, -1] / block.n[0, -1]
+            stop_radius = self.stop_pupil_radius()
+            if not stop_radius:
+                raise NotImplementedError("exit pupil magnification is undefined for zero stop radius")
+            self._exit_pupil = z, abs(height) / (py[0] * stop_radius)
+            return self._exit_pupil
         r1 = self._paraxial(1.0, 0.0, k0=self.stop)
         r2 = self._paraxial(0.0, 1.0, k0=self.stop)
         # 最后一面之后还有一段到像面（像面就是最后一项），用像面处的光线
@@ -601,7 +664,7 @@ class OpticalSystem:
         yB, uB = r2[-1][0], r2[-1][2]
         # 出瞳在过光阑中心的光线（B）与光轴的交点；放大率取光阑边缘出发的光线（A）在那里的高度。
         # 此前取 A、B 两条线的交点，与 OpticStudio 不符（piB 的 EXPP：旧 +0.2665，新 −0.226188 与 golden 一致）
-        real = self.has_pose or any(getattr(it.shape, "real_exit_pupil", False) for it in self.items)
+        real = self.has_pose or special_pupil
         if abs(uB) < 1e-300:
             return self._real_exit_position() if real else float("-inf"), float("inf")
         z = -yB / uB                  # 相对像面的偏移（负为在像面之前）
@@ -609,10 +672,10 @@ class OpticalSystem:
 
     # ---- 视场渐晕因子 ----
     def vignetting_factors(self, hx, hy) -> np.ndarray:
-        """视场渐晕：取曼哈顿距离最近的表内视场那一行，不插值。
+        """视场渐晕：取原生物理坐标下曼哈顿距离最近的表内视场，等距取首行。
 
         由 iris_vignetting、iris_set_vignetting 的 4 个表外视场反解所得；(0.26, 0.72)、(1, 0) 排除了欧氏距离。
-        距离相等时取哪一行没有样本，这里取表中靠前的一行。浮点与 AD 共用此映射。
+        矩形归一化视场 (0.5, 0) 到前两行等距，实测取第一行。浮点与 AD 共用此映射。
         """
         hx, hy = np.broadcast_arrays(np.atleast_1d(np.asarray(hx, float)),
                                      np.atleast_1d(np.asarray(hy, float)))
@@ -623,11 +686,10 @@ class OpticalSystem:
         if not rows or not np.any(rows):
             return out
         sx, sy = self._field_scale()
-        fields = np.asarray([(x / sx if sx else 0.0, y / sy if sy else 0.0)
-                             for x, y, _ in self.lens.fields], dtype=float)
+        fields = np.asarray([(x, y) for x, y, _ in self.lens.fields], dtype=float)
         factors = np.zeros((len(fields), 5))
         factors[:min(len(rows), len(fields))] = rows[:len(fields)]
-        points = np.column_stack([hx.ravel(), hy.ravel()])
+        points = np.column_stack([(hx * sx).ravel(), (hy * sy).ravel()])
         nearest = np.abs(points[:, None, :] - fields).sum(axis=2).argmin(axis=1)
         return factors[nearest].reshape(hx.shape + (5,))
 
@@ -650,6 +712,45 @@ class OpticalSystem:
         return qx * c - qy * s, qx * s + qy * c
 
     # ---- 孔径 ----
+    def angular_frequency_cutoff(self):
+        """无焦像空间中每系统角度单位的截止频率。"""
+        diameter = 2 * self.exit_pupil()[1] * self.stop_pupil_radius()
+        return diameter * zmx.RADIANS_PER_UNIT[self.lens.afocal_unit] / (.001 * self.wavelength)
+
+    def pupil_weight(self, px, py):
+        """切趾的相对功率，取应用视场渐晕前的归一化光瞳坐标。"""
+        rho2 = np.asarray(px)**2 + np.asarray(py)**2
+        if self.lens.apodization == "Uniform":
+            return np.ones_like(rho2, dtype=float)
+        if self.lens.apodization == "Gaussian":
+            return np.exp(-2 * self.lens.apodization_factor * rho2)
+        z, radius = self.pupil_reference()
+        return (1 + rho2 * (radius / (self.object_thickness + z))**2)**-1.5
+
+    def equal_flux_pupil(self, pupil):
+        """点列和几何 MTF 的等功率样点，用径向累积功率的逆函数变换单位圆。"""
+        kind = self.lens.apodization
+        if kind == "Uniform" or (kind == "Gaussian" and self.lens.apodization_factor == 0) or (kind == "CosineCubed" and self.lens.aperture_type == "CONE"):
+            return pupil
+        area = np.clip(np.sum(pupil*pupil, axis=1), 0., 1.)
+        if kind == "Gaussian":
+            rate = 2*self.lens.apodization_factor
+            if rate < 1.:
+                mapped = -np.log1p(area * np.expm1(-rate)) / rate
+            else:
+                with np.errstate(divide="ignore"):
+                    mapped = -np.logaddexp(np.log1p(-area), np.log(area)-rate) / rate
+        else:
+            z, radius = self.pupil_reference()
+            a = (radius / (self.object_thickness + z))**2
+            if not a:
+                # 无限物距的 cos³ 批量光线强度为一，点列和几何 MTF 的等通量样点却全部落在瞳心。
+                return np.zeros_like(pupil)
+            root = np.sqrt(1+a)
+            q = area * a / (root*(1+root))
+            mapped = q*(2-q) / (a*(1-q)**2)
+        return pupil * np.sqrt(np.maximum(mapped, 0.) / np.where(area, area, 1.))[:, None]
+
     def stop_semi_diameter(self) -> float:
         """光阑面的半口径（Float By Stop Size 用它定义孔径；文件里 DIAM 与浮动孔径同值）。"""
         if self.stop is None:
@@ -663,8 +764,8 @@ class OpticalSystem:
     def float_stop_pupil_radius(self) -> float:
         """Float By Stop Size 的入瞳半径 = 光阑半口径 / |A|，A 是第 1 面到光阑面的近轴横向传递系数。
 
-        这是当前近轴实现；尚未对齐 UpdatePupil 追迹标定分支。
-        旧案例相符不足以覆盖分支映射，缺口见 iris/mirror 计划第 8 节。
+        实测三类镜头共 38 个变体，含强正负光焦度与倾斜光阑，真机按近轴传递标定。
+        强球差镜头实际边缘光线超过光阑半径 24.88%，仍使用近轴直径。
         """
         if getattr(self, "_float_pupil_radius", None) is None:
             if self.stop is None:
@@ -702,6 +803,19 @@ class OpticalSystem:
                 self._fno_pupil_radius = float(fno_pupil_radius(self.items, self.lens.aperture_value))
             return self._fno_pupil_radius
         z_ep, _ = self.entrance_pupil()
+        if self.lens.aperture_type == "CONE":
+            span = self.object_thickness + z_ep
+            if not (np.isfinite(span) and span > 0 and 0 < self.lens.aperture_value < 90):
+                raise ValueError("object cone angle requires a positive pupil distance and a half angle between 0 and 90 degrees")
+            return span * np.tan(np.deg2rad(self.lens.aperture_value))
+        if self.lens.aperture_type == "WFNO":
+            ref = self.primary_system()
+            power = conjugate_power(ref.items, ref.object_thickness, ref.entrance_pupil()[0])
+            if not power:
+                raise NotImplementedError("paraxial working F/# is undefined for a parallel image cone")
+            return 0.5 / (self.lens.aperture_value * abs(power))
+        if self.lens.aperture_type != "OBNA":
+            raise NotImplementedError(f"system aperture {self.lens.aperture_type}")
         if not np.isfinite(z_ep):
             return float(self.lens.aperture_value)
         return na_pupil_radius(z_ep, self.object_thickness if self.finite_object else 0.0, self.lens.aperture_value)

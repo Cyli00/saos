@@ -141,30 +141,35 @@ def _fft(name, source, options):
             cutoffs = []
             shortest = min(system.wavelength for system, _ in waves)
             reference = waves[0][0].primary_system() if wave == 0 else waves[0][0]
-            for h in fields:
-                try:
-                    cutoffs.append(2*max(wavefront.marginal_na(reference, *h))/(.001*shortest))
-                except (ValueError, NotImplementedError):
-                    continue
+            if lens.afocal_unit:
+                shortest = min(um for um, weight in lens.active_wavelengths if weight > 0)
+                cutoffs.append(reference.angular_frequency_cutoff() * reference.wavelength / shortest)
+            else:
+                for h in fields:
+                    try:
+                        cutoffs.append(2*max(wavefront.marginal_na(reference, *h))/(.001*shortest))
+                    except (ValueError, NotImplementedError):
+                        continue
             if not cutoffs or max(cutoffs) <= 0:
                 raise NotImplementedError("no field has a finite positive cutoff frequency")
             cutoff = max(cutoffs)
             quantum = 10.**(np.floor(np.log10(cutoff))-1)
             top = cutoff if kind == "SquareWave" else np.ceil(cutoff/quantum)*quantum
         freq = np.linspace(0., top, 300)
-        dimension = "deg" if lens.field_type == "ANGLE" else "mm"
+        dimension = "deg" if lens.field_type in ("ANGLE", "OP4") else "mm"
         selected = [field] if field else range(1, len(fields)+1)
         curves = [("Diff. Limit", (0., 0.), False)] if limit else []
         for i in selected:
             x, y, _ = lens.fields[i-1]
             curves.append((f"Field: {x:.4f}, {y:.4f} ({dimension})", fields[i-1], True))
+        frequency_label = f"Angular Frequency in cycles per {lens.afocal_unit}" if lens.afocal_unit else "Spatial Frequency in cycles per mm"
         for label, h, aberrated in curves:
             try:
                 result = diffraction.mtf(waves, *h, freq, n, aberrated, kind=kind, display_top=top, polychromatic=wave == 0)
             except (ValueError, NotImplementedError, FloatingPointError) as exc:
                 out["problems"].append({"part": label, "kind": "computation", "message": str(exc)})
                 continue
-            out["series"].append({"description": label, "x_label": "Spatial Frequency in cycles per mm", "x": freq.tolist(),
+            out["series"].append({"description": label, "x_label": frequency_label, "x": freq.tolist(),
                                   "y": {dim.title(): result[dim].tolist() for dim in ("tangential", "sagittal")}})
         if out["problems"]:
             out["status"] = "partial" if out["series"] else "empty"

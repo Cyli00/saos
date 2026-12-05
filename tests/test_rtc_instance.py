@@ -114,7 +114,7 @@ def test_finite_object_marginal_ray_has_the_object_space_na():
     y1 = backend.operand("REAY", 1, 0, [0, 0, 0, 1])
     z1 = backend.operand("REAZ", 1, 0, [0, 0, 0, 1])
     assert y1 / math.hypot(y1, 50.0 + z1) == pytest.approx(0.1, rel=1e-12)
-    assert "object space NA aperture" in backend.unverified()
+    assert "object space NA aperture" not in backend.unverified()
 
 
 def test_quick_focus_moves_the_image_to_the_smallest_rms_spot():
@@ -170,7 +170,7 @@ def test_paths_without_opticstudio_truth_are_refused(raw, words):
     (_mirror_lens(ray_aiming="real"), "mirrors with real ray aiming"),
     (_mirror_lens(aperture={"type": "float_by_stop"}, ray_aiming="real",
                   surfaces=[{"radius": 40, "thickness": 5, "material": {"model": {"nd": 1.5, "vd": 60}}},
-                            {"radius": "inf", "thickness": 40, "stop": True, "semi_diameter": 2}]), "float by stop size"),
+                            {"radius": "inf", "thickness": 40, "stop": True, "semi_diameter": 2}]), "automatic pupil shift"),
 ])
 def test_real_aiming_on_a_stop_defined_aperture_or_a_mirror_is_built_and_labelled(raw, words):
     backend = _built(raw)
@@ -216,12 +216,12 @@ def test_live_view_says_where_the_numbers_come_from():
     assert z == pytest.approx(backend.sag(1, x, y))
 
 
-def test_copy_mode_still_refuses_settings_it_cannot_check(tmp_path):
+def test_copy_mode_replays_finite_object_na_without_aiming(tmp_path):
     backend = _built(_singlet())
     backend.save_as(tmp_path / "finite.zmx")
-    with pytest.raises(SaosError) as exc:
-        RtcBackend(tmp_path / "finite.zmx")
-    assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
+    copy = RtcBackend(tmp_path / "finite.zmx")
+    args = ("REAY", 2, 1, [0.0, 0.8, 0.3, -0.6])
+    assert copy.operand(*args) == pytest.approx(backend.operand(*args), abs=1e-12)
 
 
 def test_paraxial_conic_reads_as_opticstudio_does():
