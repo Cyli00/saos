@@ -5,9 +5,9 @@ Optimisers of the rtc instance: damped least squares with exact constraints, and
 （CTGT、MNCG、OPGT…，权重 > 0）不进残差，而是不等式约束 g ≥ 0，每步在线性化的约束下用有效集与拉格朗日乘子求解
     min ½‖J·d + r‖² + ½μ·dᵀD·d   s.t.  g_A + G_A·d = 0（A 为有效约束）,
 D 为 JᵀJ 的对角（Marquardt 缩放），μ 为阻尼。约束因此被精确满足，而不是像罚项那样以一点违背换残差下降。范围类边界行
-（MNCT 等）按面拆成各自的约束。雅可比为前向差分。接受准则：约束违背不增加时残差平方和下降，或约束违背明显减小。
+（MNCT 等）按面拆成各自的约束。雅可比优先用切向，缺少解析路径的分量用差分。接受准则：约束违背不增加时残差平方和下降，或约束违背明显减小。
 Local optimisation (after CODE V's AUT): target rows form the residual; boundary rows become inequality constraints
-held exactly through an active set with Lagrange multipliers in the linearised step. Forward-difference Jacobian.
+held exactly through an active set with Lagrange multipliers in the linearised step. Hybrid tangent Jacobian with a per-row difference fallback.
 
 Hammer：反复扰动当前最好解（有换料变量时同时随机换一面玻璃为目录里 n、V 最近的几种之一），再局部优化，更好就留下。
 全局搜索：从大幅扰动的多个起点各自局部优化，保留评价函数最小的 10 个。两者都只比较满足全部约束的解，直到时间用完或取消。
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 import numpy as np
@@ -47,6 +47,8 @@ class Point:
     merit: float
     labels: list[str] = field(default_factory=list)
     row_values: list[float | None] = field(default_factory=list)
+
+    actual: dict = field(default_factory=dict)
 
     @property
     def phi(self) -> float:
@@ -75,12 +77,15 @@ class Problem:
     """变量 + 评价函数行 + 后端：给出某组变量值下的残差、约束与评价函数值。
     Variables, merit rows and the backend: residuals, constraints and the merit value at given variable values."""
 
+    jacobian_method = "hybrid"
+
     def __init__(self, backend, rows: list[rtc_merit.Row], keys: list[str]):
         self.backend = backend
         self.rows = rows
         self.keys = list(keys)
         self.evaluator = rtc_merit.Evaluator(backend, rows)
         self.budget: Budget | None = None
+        self.differenced_rows: list[int] = []
         self.evaluations = 0
         self.steps = np.array([variable_step(backend, k) for k in self.keys])
         self.spans = np.array([variable_span(backend, k) for k in self.keys])
@@ -110,6 +115,8 @@ class Problem:
             raise
         self.evaluations += 1
         result = self.evaluator.evaluate()
+        if self.budget is not None:
+            self.budget.check()
         if not math.isfinite(result.merit):
             return None
         r, g, scale, labels = [], [], [], []
@@ -131,32 +138,84 @@ class Problem:
                 scale += [max(abs(lo), 1e-3), max(abs(hi), 1e-3)]
                 labels += ["model glass lower bound", "model glass upper bound"]
         return Point(np.array(x, dtype=float), np.array(r, dtype=float), np.array(g, dtype=float), np.array(scale, dtype=float),
-                     result.merit, labels, result.values)
+                     result.merit, labels, result.values, result.actual)
 
-    def jacobian(self, base: Point, *, effects: dict | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """前向差分；某一步追迹失败时改向后差分，两边都失败的列为 0。/ Forward differences; backward when a step fails."""
-        J = np.zeros((base.r.size, len(self.keys)))
-        G = np.zeros((base.g.size, len(self.keys)))
-        if effects is not None:
-            effects["rows"] = [[None] * len(self.keys) for _ in self.rows]
-            effects["merit"] = [None] * len(self.keys)
-        try:
-            for j, h in enumerate(self.steps):
-                for sign in (1.0, -1.0):
-                    x = base.x.copy()
-                    x[j] += sign * h
-                    p = self.measure(x)
-                    if p is not None and p.r.size == base.r.size and p.g.size == base.g.size:
-                        J[:, j] = (p.r - base.r) / (sign * h)
-                        G[:, j] = (p.g - base.g) / (sign * h)
-                        if effects is not None:
-                            effects["merit"][j] = float((p.merit - base.merit) / (sign * h))
-                            for i, (v, v0) in enumerate(zip(p.row_values, base.row_values)):
-                                if v is not None and v0 is not None:
-                                    effects["rows"][i][j] = float((v - v0) / (sign * h))
-                        break
-        finally:
+    def jacobian(self, base: Point, *, effects: dict | None = None, method=None) -> tuple[np.ndarray, np.ndarray]:
+        """按行合并解析切向与差分；difference 强制对所有变量作单边差分。"""
+        from saos.backend.rtc_derivatives import gradients
+
+        method = self.jacobian_method if method is None else method
+        if method not in ("hybrid", "difference"):
+            raise ValueError("Jacobian method must be hybrid or difference")
+        if not np.array_equal(self.values(), base.x):
             self.apply(base.x)
+        n = len(self.keys)
+        targets = self.targets()
+        weights = np.array([math.sqrt(self.rows[i - 1].weight) for i in targets])
+        raw = np.full((len(self.rows), n), np.nan)
+        G = np.full((len(base.g), n), np.nan)
+        if method == "hybrid":
+            gradients(self, base, raw, G)
+        J = raw[np.array(targets, dtype=int) - 1] * weights[:, None]
+        need_j, need_g = ~np.isfinite(J), ~np.isfinite(G)
+        need_raw = ~np.isfinite(raw)
+        fallback = {i for i, needed in zip(targets, need_j) if needed.any()}
+        fallback.update(int(label.split()[1]) for label, needed in zip(base.labels, need_g)
+                        if needed.any() and label.startswith("row "))
+        columns = need_j.any(axis=0) | need_g.any(axis=0)
+        if effects is not None:
+            for i, value in enumerate(base.row_values):
+                if value is not None and need_raw[i].any():
+                    columns |= need_raw[i]
+                    fallback.add(i + 1)
+        self.differenced_rows = sorted(fallback)
+        try:
+            for j in np.flatnonzero(columns):
+                if self.budget:
+                    self.budget.check()
+                def sample(delta, column=j):
+                    x = base.x.copy()
+                    x[column] += delta
+                    trial = self.measure(x)
+                    if trial is not None and trial.labels == base.labels:
+                        values = np.asarray(trial.row_values,dtype=float) if effects is not None else np.empty(0)
+                        return np.r_[trial.r,trial.g,values]
+                    return None
+
+                diff = None
+                if method == "hybrid":
+                    h = max(self.spans[j]*.01, self.steps[j]*100)
+                    stencil = [sample(offset*h) for offset in (-1.,-.5,.5,1.)]
+                    if all(v is not None for v in stencil):
+                        lo,midlo,midhi,hi = stencil
+                        diff = (8*(midhi-midlo)-(hi-lo))/(6*h)
+                if diff is None:
+                    values = np.asarray(base.row_values,dtype=float) if effects is not None else np.empty(0)
+                    for h in (self.steps[j],-self.steps[j]):
+                        trial = sample(h)
+                        if trial is not None:
+                            diff = (trial-np.r_[base.r,base.g,values])/h
+                            break
+                if diff is None:
+                    continue
+                residual, bounds, rows = np.split(diff, [len(J),len(J)+len(G)])
+                J[need_j[:,j],j] = residual[need_j[:,j]]
+                G[need_g[:,j],j] = bounds[need_g[:,j]]
+                if effects is not None:
+                    raw[need_raw[:,j],j] = rows[need_raw[:,j]]
+        finally:
+            if columns.any():
+                self.apply(base.x)
+        undefined = ~np.isfinite(J).all(axis=0) | ~np.isfinite(G).all(axis=0)
+        if undefined.any():
+            raise SaosError(ErrorCode.BACKEND_UNSUPPORTED, "no valid derivative samples for the merit or constraint rows",
+                            {"variables": [self.keys[j] for j in np.flatnonzero(undefined)], "differenced_rows": self.differenced_rows})
+        if effects is not None:
+            effects["rows"] = [[float(v) if np.isfinite(v) else None for v in row] for row in raw]
+            active = [i for i,r in enumerate(self.rows) if r.weight > 0 and r.type not in rtc_merit.INERT | {"CONF"}]
+            total = sum(self.rows[i].weight for i in active)
+            merit = sum(self.rows[i].weight * (base.row_values[i] - self.rows[i].target) * raw[i] for i in active)
+            effects["merit"] = (merit / (total * base.merit)).tolist() if total and base.merit else [0.] * n
         return J, G
 
 
@@ -278,7 +337,7 @@ def _kkt_step(H: np.ndarray, grad: np.ndarray, G: np.ndarray, g: np.ndarray, sca
 
 def local(problem: Problem, *, iterations: int | None = None, deadline: float | None = None,
           should_cancel: Callable[[], bool] | None = None, on_progress: Callable[[dict[str, Any]], None] | None = None,
-          start: np.ndarray | None = None, diagnostics: bool = False) -> dict[str, Any]:
+          start: np.ndarray | None = None, diagnostics: bool = False, escape=None) -> dict[str, Any]:
     """带精确约束的阻尼最小二乘。iterations 为 None 时跑到收敛；deadline 为 time.monotonic() 的截止时刻。
     结束时后端里是找到的最好解。Damped least squares with exact constraints; the backend holds the best point at the end."""
     started = time.monotonic()
@@ -301,14 +360,24 @@ def local(problem: Problem, *, iterations: int | None = None, deadline: float | 
     problem.budget = budget
     final_diagnostics = None
     differentiated = None
+    escape_height = None
     try:
         while iterations is None or it < iterations:
             budget.check()
             it += 1
             J, G = problem.jacobian(point)
             differentiated = point
+            residual = point.r
+            if escape is not None:
+                centers, minimum_height = escape
+                if escape_height is None:
+                    escape_height = max(minimum_height, np.linalg.norm(J * problem.spans))
+                extra, deriv = escape_residual(point.x, centers, problem.spans, escape_height)
+                residual = np.r_[residual, extra]
+                J = np.vstack((J, deriv))
+            objective = point if escape is None else replace(point, r=residual)
             H = J.T @ J
-            grad = J.T @ point.r
+            grad = J.T @ residual
             diag = np.diag(H).copy()
             floor = 1e-12 * (float(diag.max()) if diag.size and diag.max() > 0 else 1.0)
             D = np.diag(np.maximum(diag, floor))
@@ -318,7 +387,11 @@ def local(problem: Problem, *, iterations: int | None = None, deadline: float | 
                 restore = 1.0 if point.feasible else 1.0 / (1.0 + mu)
                 d, active_try, _ = _kkt_step(H + mu * D, grad, G, point.g, point.scale, active, restore)
                 trial = problem.measure(point.x + d)
-                if trial is not None and _better(trial, point):
+                candidate = trial
+                if trial is not None and escape is not None:
+                    penalty, _ = escape_residual(trial.x, centers, problem.spans, escape_height)
+                    candidate = replace(trial, r=np.r_[trial.r,penalty])
+                if candidate is not None and _better(candidate, objective):
                     accepted, active = trial, active_try
                     mu = max(mu / 3.0, 1e-12)
                     break
@@ -327,7 +400,7 @@ def local(problem: Problem, *, iterations: int | None = None, deadline: float | 
                 # 加大阻尼也找不到更好的点：在当前点收敛
                 converged = point.feasible
                 break
-            gain = (point.phi - accepted.phi) / max(point.phi, 1e-300)
+            gain = (objective.phi - candidate.phi) / max(objective.phi, 1e-300)
             point = accepted
             calm = calm + 1 if gain < 1e-10 and point.feasible else 0
             if on_progress is not None:
@@ -352,6 +425,66 @@ def local(problem: Problem, *, iterations: int | None = None, deadline: float | 
         problem.apply(point.x)
     return {"initial": initial, "final": point, "constraint_diagnostics": final_diagnostics, "iterations": it, "converged": converged, "stopped_by": stopped_by,
             "elapsed_s": round(time.monotonic() - started, 3)}
+
+
+def orthogonal_sampling(problem, *, iterations=None, deadline=None, should_cancel=None, on_progress=None, diagnostics=False):
+    """在按变量尺度归一的正交方向上离散采样；每轮以接受的合位移更新正交基。"""
+    started = time.monotonic()
+    budget = Budget(None, should_cancel)
+    budget.seconds = None if deadline is None else deadline - budget.started
+    x = problem.values()
+    initial = point = problem.measure(x)
+    if point is None:
+        problem.apply(x)
+        raise SaosError(ErrorCode.BAD_ARGS, "cannot evaluate the starting merit function")
+    n = len(x)
+    directions = np.eye(n)
+    step = 1.
+    cycles = 0
+    converged = False
+    problem.budget = budget
+    try:
+        while iterations is None or cycles < iterations:
+            budget.check()
+            cycles += 1
+            start = point
+            for direction in directions.T:
+                origin = point
+                dx = direction * problem.spans * step
+                samples = [problem.measure(origin.x + sign*dx) for sign in (-1., 1.)]
+                candidates = [p for p in samples if p is not None]
+                if all(p is not None and p.feasible for p in samples) and origin.feasible:
+                    left, right = samples
+                    curve = left.phi + right.phi - 2*origin.phi
+                    if curve > 0:
+                        t = np.clip((left.phi-right.phi)/(2*curve), -4., 4.)
+                        if abs(t) > 1e-12 and abs(abs(t)-1) > 1e-12:
+                            trial = problem.measure(origin.x + t*dx)
+                            if trial is not None:
+                                candidates.append(trial)
+                for trial in candidates:
+                    if _better(trial, point):
+                        point = trial
+            displacement = (point.x-start.x)/problem.spans
+            length = np.linalg.norm(displacement)
+            if length:
+                pivot = np.argmax(np.abs(directions.T @ displacement))
+                directions, _ = np.linalg.qr(np.column_stack((displacement/length,np.delete(directions,pivot,axis=1))))
+            step = min(16., max(.25*step, 1.5*length)) if length else step*.25
+            problem.apply(point.x)
+            if on_progress:
+                on_progress({"merit":point.merit, "iteration":cycles, "violation":point.violation,
+                             "elapsed_s":round(time.monotonic()-started,1)})
+            if step <= 1e-7:
+                converged = point.feasible
+                break
+    except Stop:
+        pass
+    finally:
+        problem.budget = None
+        problem.apply(point.x)
+    return {"initial":initial, "final":point, "iterations":cycles, "converged":converged,
+            "constraint_diagnostics":{"unavailable":"derivative-free method"}, "algorithm":"od", "stopped_by":budget.stopped_by, "elapsed_s":round(time.monotonic()-started,3)}
 
 
 def _better(trial: Point, point: Point) -> bool:
@@ -385,8 +518,8 @@ def summary(run: dict[str, Any], problem: Problem) -> dict[str, Any]:
         "succeeded": bool(improved and run["stopped_by"] is None and final.feasible),
         "solver_succeeded": final.feasible, "improved": improved, "converged": run["converged"],
         "stopped_by": run["stopped_by"], "elapsed_s": run["elapsed_s"], "iterations": run["iterations"],
-        "evaluations": problem.evaluations, "algorithm": "dls",
-        "constraint_handling": "exact (active set, Lagrange multipliers)",
+        "evaluations": problem.evaluations, "algorithm": run.get("algorithm", "dls"), "differenced_rows": problem.differenced_rows,
+        "constraint_handling": "feasibility-first sampling" if run.get("algorithm") == "od" else "exact (active set, Lagrange multipliers)",
         "constraint_diagnostics": run.get("constraint_diagnostics") or {"unavailable": run.get("stopped_by")},
         "violation": {"before": initial.violation, "after": final.violation, "violated_after": violated[:20]},
     }
@@ -401,14 +534,28 @@ class Candidate:
     glasses: dict[int, str]
 
 
+def escape_residual(x, centers, spans, height):
+    """已访问局部解处的高斯残差及梯度，距离按各变量的扰动尺度归一。"""
+    displacement = (x-centers)/spans
+    residual = height*np.exp(-.5*np.sum(displacement**2,axis=1))
+    return residual,-residual[:,None]*displacement/spans
+
+
 def _local_task(problem: Problem, x0: np.ndarray, glasses: dict[int, str], iterations: int, seconds: float,
-                should_cancel: Callable[[], bool] | None = None) -> dict[str, Any] | None:
+                should_cancel: Callable[[], bool] | None = None, centers=(), height=1.) -> dict[str, Any] | None:
     """从 x0、换好的玻璃出发跑一次局部优化；起点算不出（BAD_ARGS）或换料不受支持时返回 None。主进程与 worker 共用。
     One local run from x0 with the given glasses; None when the start cannot be computed or the substitution is refused."""
     try:
         for s, name in glasses.items():
             problem.backend.set_param(f"{s}.material", name)
-        run = local(problem, iterations=iterations, deadline=time.monotonic() + seconds, should_cancel=should_cancel, start=x0)
+        deadline = time.monotonic() + seconds
+        if len(centers):
+            excursion = local(problem, iterations=max(1, iterations//2), deadline=deadline, should_cancel=should_cancel,
+                              start=x0, escape=(centers,height))
+            if excursion["stopped_by"]:
+                return {"x": x0, "merit": math.inf, "feasible": False, "stopped_by": excursion["stopped_by"]}
+            x0 = excursion["final"].x
+        run = local(problem, iterations=iterations, deadline=deadline, should_cancel=should_cancel, start=x0)
     except SaosError as exc:
         if exc.code not in (ErrorCode.BAD_ARGS, ErrorCode.BACKEND_UNSUPPORTED):
             raise
@@ -431,10 +578,10 @@ def _worker_init(blob: bytes) -> None:
     _WORKER = pickle.loads(blob)
 
 
-def _worker_task(x0: np.ndarray, glasses: dict[int, str], iterations: int, seconds: float) -> dict[str, Any] | None:
+def _worker_task(x0: np.ndarray, glasses: dict[int, str], iterations: int, seconds: float, centers=(), height=1.) -> dict[str, Any] | None:
     # SaosError 的构造参数跨进程 pickle 不回来，换成文字由主进程再抛
     try:
-        return _local_task(_WORKER, x0, glasses, iterations, seconds)
+        return _local_task(_WORKER, x0, glasses, iterations, seconds, centers=centers, height=height)
     except SaosError as exc:
         return {"error": f"{exc.code}: {exc}"}
 
@@ -443,18 +590,18 @@ def search(problem: Problem, kind: str, *, max_seconds: float, substitutes: dict
            should_cancel: Callable[[], bool] | None = None, on_progress: Callable[[dict[str, Any]], None] | None = None,
            seed: int | None = None, local_iterations: int = 40, rel: float | None = None,
            checkpoint_s: float | None = None, workers: int = 1) -> dict[str, Any]:
-    """Hammer（kind="hammer"）或全局搜索（kind="global"），到 max_seconds 或取消为止。substitutes 为 {面: 可换的牌号}。
+    """Hammer（hammer）、多起点全局搜索（global）或逃逸函数搜索（escape），到 max_seconds 或取消为止。substitutes 为 {面: 可换的牌号}。
     每隔 checkpoint_s（默认 budget.checkpoint_interval）记一个检查点（最好的 merit 与它出现的时刻 best_at_s）；给了 rel 时，
     两个检查点之间有新系统试完、而最好的 merit 相对下降不到 rel，就提前停（stopped_by="stalled"）。
     workers > 1 时，第一次局部优化之后的候选在 spawn 进程池里并行试（每个 worker 一份 pickle 的 Problem，内核单线程），
     每个候选从提交时的最好解扰动出发；结果到达的顺序不定，同一个 seed 不再能复现。
     返回 best（后端已是这个解）、kept（全局搜索最好的若干个）、checkpoints 与统计。
-    Hammer or global search until max_seconds or a cancel; substitutes maps surfaces to replaceable glasses. A checkpoint
+    Hammer, multi-start or escape-function search until max_seconds or a cancel; substitutes maps surfaces to replaceable glasses. A checkpoint
     every checkpoint_s records the best merit and when it was found; with rel, the run stops early when systems finished
     since the last checkpoint gained less than rel relative to it. With workers > 1 the candidates after the first local
     run are tried in a spawned process pool; results arrive in any order, so a seed no longer reproduces the run."""
-    if kind not in ("hammer", "global"):
-        raise SaosError(ErrorCode.BAD_ARGS, "kind must be hammer or global")
+    if kind not in ("hammer", "global", "escape"):
+        raise SaosError(ErrorCode.BAD_ARGS, "kind must be hammer, global or escape")
     seed = int(time.time_ns() % (2**32)) if seed is None else int(seed)
     rng = np.random.default_rng(seed)
     started = time.monotonic()
@@ -473,9 +620,16 @@ def search(problem: Problem, kind: str, *, max_seconds: float, substitutes: dict
                     "best_at_s": best_at_s}]
     stopped_by = first["stopped_by"]
 
+    visited = kept.copy() if kind == "escape" else []
+
+    def hills(glasses):
+        return np.asarray([c.x for c in visited if c.glasses == glasses]) if kind == "escape" else ()
+
+    height = max(np.linalg.norm(first["initial"].r), 1e-8)
+
     def propose() -> tuple[np.ndarray, dict[int, str]]:
-        base = best if kind == "hammer" or not kept else Candidate(math.inf, start_x, dict(start_glass))
-        sigma = 0.5 if kind == "hammer" else 2.0
+        base = best if kind != "global" or not kept else Candidate(math.inf, start_x, dict(start_glass))
+        sigma = {"hammer": .5, "escape": .35, "global": 2.}[kind]
         x0 = _keep_signs(problem, base.x, base.x + sigma * problem.spans * rng.standard_normal(len(problem.keys)))
         glasses = dict(base.glasses)
         if substitutes and (kind == "global" or rng.random() < 0.5):
@@ -495,6 +649,11 @@ def search(problem: Problem, kind: str, *, max_seconds: float, substitutes: dict
             found = Candidate(run["merit"], np.asarray(run["x"]).copy(), dict(glasses))
             if found.merit < best.merit * (1 - 1e-12):
                 best, best_at_s = found, elapsed
+            if kind == "escape":
+                same = [c for c in visited if c.glasses == glasses and np.max(np.abs((c.x-found.x)/problem.spans)) <= .01]
+                if not same or found.merit < min(c.merit for c in same):
+                    visited[:] = [c for c in visited if all(c is not old for old in same)] + [found]
+                    kept = sorted(visited, key=lambda c:c.merit)[:SEARCH_KEEP]
             if kind == "global":
                 kept = sorted(kept + [found], key=lambda c: c.merit)[:SEARCH_KEEP]
         reason = run["stopped_by"] if run is not None else None
@@ -530,7 +689,7 @@ def search(problem: Problem, kind: str, *, max_seconds: float, substitutes: dict
                 stopped_by = halted()
                 while stopped_by is None and len(pending) < workers:
                     x0, glasses = propose()
-                    job = pool.apply_async(_worker_task, (x0, glasses, local_iterations, deadline - time.monotonic()))
+                    job = pool.apply_async(_worker_task, (x0, glasses, local_iterations, deadline - time.monotonic(), hills(glasses), height))
                     pending.append((job, glasses))
                 done = [item for item in pending if item[0].ready()]
                 if not done:
@@ -542,7 +701,7 @@ def search(problem: Problem, kind: str, *, max_seconds: float, substitutes: dict
             stopped_by = halted()
             if stopped_by is None:
                 x0, glasses = propose()
-                run = _local_task(problem, x0, glasses, local_iterations, deadline - time.monotonic(), should_cancel)
+                run = _local_task(problem, x0, glasses, local_iterations, deadline - time.monotonic(), should_cancel, hills(glasses), height)
                 stopped_by = take(run, glasses)
     finally:
         if pool is not None:

@@ -18,7 +18,7 @@ Output protocol (help itself is plain text):
   Numbers carry trust: measured (OpticStudio), reconciled (rtc, only paths
     compared with OpticStudio), unreconciled (rtc, through a path or operand that
     computed_by lists as unverified or operands_unverified) or refused (no number).
-    lens operand, lens analysis, metrics get, opt merit/local/hammer/global and exec
+    lens operand, lens analysis, metrics get, opt merit/local/hammer/global/escape and exec
     give one per result with computed_by; check, round and measure give one per item,
     check and round also one for the whole evaluation. A number from operands alone
     (lens operand, an operand check, measure's operand items) is graded by
@@ -39,7 +39,7 @@ Error codes
 """
 
 CONVENTIONS = """Long operations
-  Use --detach for exec, check, round, opt local/hammer/global when computation
+  Use --detach for exec, check, round, opt local/hammer/global/escape when computation
   may outlast your caller's time limit. A detached client writes the request to
   runs/NNN-<op>.request.json and the response to runs/NNN-<op>.json in the job
   (<op> like opt-hammer, script-exec; the result's follow names the file).
@@ -126,7 +126,7 @@ Before load/unload/build replace the lens, the agent's unsaved edits require
 lens save or --discard. Archived rounds cannot be overwritten. The workflow
 window (saos ui) shows the current lens.
 """,
-    "opt": 'Configure and run optimization on the loaded job lens, on the backend computing it.\nlocal/hammer/global require the current demand to be confirmed and free of\nblocking questions. Model approval is required to record rounds. Geometry and\nmaterial changes require saving before worker scans; model glass is exploratory\nand cannot be delivered. Optimization keeps the best reached system in memory.\n',
+    "opt": 'Configure and run optimization on the loaded job lens, on the backend computing it.\nlocal/hammer/global/escape require the current demand to be confirmed and free of\nblocking questions. Model approval is required to record rounds. Geometry and\nmaterial changes require saving before worker scans; model glass is exploratory\nand cannot be delivered. Optimization keeps the best reached system in memory.\n',
     "demand": """Validate and confirm sources/demand.yaml locally, without the daemon.
 Format: demand.example.yaml in the saos skill (saos skill gives its folder); shortfall and stop rules: saos round --help.
 Each bound needs a source; confirmation records the user's actual approval and
@@ -550,11 +550,13 @@ Common errors
 
 for _name, _purpose, _details in (
     ("local", "Run local optimisation once the demand is confirmed (a model, once approved, must match).",
-     "Algorithms: auto/dls/od. Auto selects DLS for sequential systems, OD for NSC; rtc has dls only and answers od with BACKEND_UNSUPPORTED. Cycles: auto/1/5/10/50; on rtc they count iterations and auto stops at convergence or 200. "
+     "Algorithms: auto/dls/od. Auto selects DLS for sequential systems, OD for NSC; rtc defaults to DLS and supports derivative-free orthogonal sampling with od. Cycles: auto/1/5/10/50; on rtc they count iterations and auto stops at convergence or 200. "
      "On rtc boundary rows are exact constraints, not penalties: read constraints, violation.after and violated_after. A violated start takes damped restoration steps; "
      "a start where a weighted row cannot be computed is refused with the failing rows. Cancellation or an exception restores the last accepted point."),
     ("hammer", "Run Hammer once the demand is confirmed (a model, once approved, must match).",
      "Requires --max-seconds. Material substitution uses opt vary --param material --mode substitute. On rtc, hammer archives what it finds to lenses/hammer/NNN/; on OpticStudio it writes no files, so keep the result with lens save."),
+    ("escape", "Search for distinct local solutions on rtc with repulsive residuals at previous solutions.",
+     "Requires --max-seconds. Each candidate is polished on the original merit before ranking. Archives up to ten feasible systems under lenses/escape/NNN/."),
     ("global", "Run global search once the demand is confirmed (a model, once approved, must match).",
      "Requires --max-seconds. The ten best systems are archived under lenses/global/NNN/. Do not run it next to existing GLOPT_* files on OpticStudio."),
 ):
@@ -741,7 +743,7 @@ Expert search classes (saos.ctx.experts)
   <CTX AsphereExpert GlassExpert>
   Neither saves the lens or records a round. Keep a result with ctx.save_as(name) or
   saos lens save, never system.Save(): their temporary snapshots move OpticStudio's
-  SystemFile, and opt hammer/global refuse until the lens is saved.
+  SystemFile, and opt hammer/global/escape refuse until the lens is saved.
 
 The rtc instance
   uv run saos backends answers what rtc takes and computes as JSON, for the whole table
@@ -1013,7 +1015,7 @@ def configure(parser, path: str = "", *, commands=None, groups=None) -> None:
                 current.epilog = topic_help(key)
             elif key in formats:
                 current.epilog = _operands(formats[key])
-            elif key in ("opt local", "opt hammer", "opt global"):
+            elif key in ("opt local", "opt hammer", "opt global", "opt escape"):
                 current.epilog = "Prerequisites and operation\n  " + details
             else:
                 current.epilog = "Results and files\n  " + details + "\n\nCommon errors\n  " + errors + "."

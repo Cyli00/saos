@@ -75,10 +75,12 @@ def main() -> None:
     parser.add_argument("--hammer", type=float, help="另跑这么多秒的 Hammer，比较 --workers 各档的系统吞吐")
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 4, 8], help="Hammer 的进程数，每档各跑一次")
     parser.add_argument("--output", type=Path, help="把结果写成 JSON")
+    parser.add_argument("--jacobian", choices=("hybrid","difference"), default="hybrid")
     args = parser.parse_args()
 
     backend = build(args.case, args.asphere, args.rings, args.arms)
     problem = backend._problem()
+    problem.jacobian_method = args.jacobian
     x = problem.values()
     base = problem.measure(x)  # 预热：numba 编译与缓存
     problem.jacobian(base)
@@ -99,6 +101,7 @@ def main() -> None:
         jacobian_s = (time.perf_counter() - started) / args.repeat
         per_jacobian = {k: t.seconds / args.repeat for k, t in timers.items()}
         started = time.perf_counter()
+        eval_before = problem.evaluations
         run = rtc_optim.local(problem, iterations=1)
         iteration_s = time.perf_counter() - started
     finally:
@@ -113,7 +116,8 @@ def main() -> None:
         "measure_ms": ms(measure_s), "measure_split_ms": {k: ms(v) for k, v in per_measure.items()},
         "jacobian_ms": ms(jacobian_s), "jacobian_split_ms": {k: ms(v) for k, v in per_jacobian.items()},
         "jacobian_over_measure": round(jacobian_s / measure_s, 2),
-        "one_iteration_ms": ms(iteration_s), "iteration_evaluations": problem.evaluations,
+        "one_iteration_ms": ms(iteration_s), "iteration_evaluations": problem.evaluations - eval_before,
+        "jacobian_method": args.jacobian, "differenced_rows": problem.differenced_rows,
         "accepted": run["iterations"] >= 1 and run["final"].phi < run["initial"].phi,
     }
     if args.hammer:

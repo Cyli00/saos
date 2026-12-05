@@ -2101,18 +2101,19 @@ class RtcBackend(Backend):
                  "contribution": result.contributions[k], **({"error": result.failed[k]} if k in result.failed else {})}
                 for k, r in enumerate(self.merit) if r.type != "BLNK"]
 
-    def merit_jacobian(self) -> dict[str, Any]:
-        """当前镜头处评价函数对各变量的雅可比，局部优化每一步用的就是它（前向差分，步长见 steps）。
+    def merit_jacobian(self, *, method: str = "hybrid") -> dict[str, Any]:
+        """当前镜头处评价函数对各变量的雅可比，局部优化每一步用的就是它（切向与逐行差分回退，可用 difference 强制前向差分）。
         residuals[i] = √权重·(值 − 目标)，对应 rows[i] 行；jacobian[i][j] = ∂residuals[i]/∂variables[j]。边界类行不进残差，
         在 constraints 里：values ≥ 0 为满足，jacobian 同样按变量排列。镜头算完后回到原值。
-        The Jacobian of the merit function at the current lens, the one each local-optimisation step uses (forward
-        differences with the steps given). residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
+        The Jacobian of the merit function at the current lens, the one each local-optimisation step uses. method="difference" requests forward differences. differenced_rows lists the one-based fallback rows. residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
         jacobian[i][j] = d residuals[i] / d variables[j]. Boundary rows are constraints (values >= 0 when met) with their
         own Jacobian. variable_effects gives the change of every raw row value and the merit per unit variable.
         Singular values use the unscaled residual Jacobian; condition_number is null for a deficient column rank.
         The lens is back at its values afterwards."""
         from saos.backend import rtc_optim
 
+        if method not in ("hybrid", "difference"):
+            raise SaosError(ErrorCode.BAD_ARGS, "Jacobian method must be hybrid or difference")
         problem = self._problem()
         dirty = self._dirty
         base = problem.measure(problem.values())
@@ -2121,11 +2122,11 @@ class RtcBackend(Backend):
                             "misses or is totally internally reflected)", {"rows_failed": rtc_optim._failed_rows(problem)})
         effects = {}
         try:
-            jacobian, constraints = problem.jacobian(base, effects=effects)
+            jacobian, constraints = problem.jacobian(base, effects=effects, method=method)
         finally:
             self._dirty = dirty
         return {"variables": list(problem.keys), "steps": [float(v) for v in problem.steps], "rows": problem.targets(),
-                "variable_effects": effects, **rtc_optim.spectrum(jacobian),
+                "differenced_rows": problem.differenced_rows, "variable_effects": effects, **rtc_optim.spectrum(jacobian),
                 "residuals": [float(v) for v in base.r], "jacobian": jacobian.tolist(), "merit": float(base.merit),
                 "constraints": {"labels": list(base.labels), "values": [float(v) for v in base.g], "jacobian": constraints.tolist()},
                 "evaluations": problem.evaluations, "backend": "rtc"}
@@ -2143,9 +2144,9 @@ class RtcBackend(Backend):
 
     def optimize(self, cycles: str, cores: int | None = None, *, max_seconds: float | None = None,
                  on_progress=None, should_cancel=None, algorithm: str | None = None) -> dict[str, Any]:
-        """带精确约束的阻尼最小二乘（rtc_optim.local）；cycles 换成迭代次数（auto 到收敛，至多 CYCLES["auto"] 次）。
+        """默认用带精确约束的阻尼最小二乘，od 沿正交方向采样；cycles 换成迭代次数（auto 到收敛，至多 CYCLES["auto"] 次）。
         结果字段同 ZosBackend.optimize，另有约束数、违背量和是否收敛。cores 不用（单线程）。
-        Damped least squares with exact constraints; cycles become iterations. Result fields as ZosBackend.optimize plus
+        Damped least squares with exact constraints or derivative-free orthogonal sampling (od). Cycles count iterations. Result fields as ZosBackend.optimize plus
         constraint counts, violation and convergence. constraint_diagnostics gives tight bounds and endpoint multipliers
         for half the squared weighted residual norm, plus the norm of its stationarity residual. cores is unused (single thread)."""
         import time
@@ -2155,11 +2156,12 @@ class RtcBackend(Backend):
         self._designing("local optimisation")
         if cycles not in CYCLES:
             raise SaosError(ErrorCode.BAD_ARGS, f"cycles must be one of {list(CYCLES)}")
-        if algorithm not in (None, "auto", "dls"):
-            raise _unsupported(f"rtc optimises with damped least squares only (dls), got {algorithm!r}")
+        if algorithm not in (None, "auto", "dls", "od"):
+            raise SaosError(ErrorCode.BAD_ARGS, f"algorithm must be auto, dls or od, got {algorithm!r}")
         problem = self._problem()
         deadline = time.monotonic() + float(max_seconds) if max_seconds is not None else None
-        run = rtc_optim.local(problem, iterations=CYCLES[cycles], deadline=deadline, should_cancel=should_cancel, on_progress=on_progress, diagnostics=True)
+        solver = rtc_optim.orthogonal_sampling if algorithm == "od" else rtc_optim.local
+        run = solver(problem, iterations=CYCLES[cycles], deadline=deadline, should_cancel=should_cancel, on_progress=on_progress, diagnostics=True)
         return {**rtc_optim.summary(run, problem), "backend": "rtc"}
 
     def optimize_search(self, kind: str, cores: int | None = None, *, max_seconds: float,
@@ -2189,7 +2191,7 @@ class RtcBackend(Backend):
                "substitutes": {str(s): len(names) for s, names in self._substitutes().items()}, "backend": "rtc"}
         if not found:
             out["note"] = "no solution met every constraint; the lens is back at its start"
-        if kind == "global":
+        if kind in ("global", "escape"):
             out["best_merits"] = [c.merit for c in result["kept"]]
         out["materials_changed"] = [{"surface": i, "before": a, "after": b, "status": self.glass_status(b, list(lens.catalogs))}
                                     for i, (a, b) in enumerate(zip(before, (self._material_text(s) for s in lens.surfaces)))
@@ -2202,13 +2204,13 @@ class RtcBackend(Backend):
             return
         best = result["best"]
         folder, stem = self.path.parent, self.path.stem
-        chosen = result["kept"] if kind == "global" else ([best] if math.isfinite(best.merit) else [])
+        chosen = result["kept"] if kind in ("global", "escape") else ([best] if math.isfinite(best.merit) else [])
         try:
             for k, candidate in enumerate(chosen):
                 for s, name in candidate.glasses.items():
                     self.set_param(f"{s}.material", name)
                 problem.apply(candidate.x)
-                self._write(folder / (f"GLOPT_{k:04d}.zmx" if kind == "global" else f"{stem}_{k:04d}_HAMMER.zmx"))
+                self._write(folder / (f"GLOPT_{k:04d}.zmx" if kind in ("global", "escape") else f"{stem}_{k:04d}_HAMMER.zmx"))
         finally:
             for s, name in best.glasses.items():
                 self.set_param(f"{s}.material", name)

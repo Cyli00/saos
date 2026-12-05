@@ -398,13 +398,15 @@ def test_wavefront_evaluation_uses_one_trace_per_wavelength(monkeypatch):
 
 @needs_glass
 @pytest.mark.parametrize("stop", ["cancel", "timeout", "error"])
-def test_optimisation_restores_the_accepted_point_when_interrupted_during_differences(monkeypatch, stop):
+@pytest.mark.parametrize("jacobian", ["hybrid", "difference"])
+def test_optimisation_restores_the_accepted_point_when_an_evaluation_is_interrupted(monkeypatch, stop, jacobian):
     import time
     import numpy as np
     from saos.backend import rtc_optim
 
     backend = _designed()
     problem = backend._problem()
+    problem.jacobian_method = jacobian
     initial = problem.values()
     evaluate = problem.evaluator.evaluate
     measurements = []

@@ -10,7 +10,7 @@ Build and change it by [merit.md](merit.md).
 
 ## Optimisers
 
-`opt local` optimises locally. `opt hammer` and `opt global` run until the budget, then cancel and leave the best system in the editor. What each does on rtc and on OpticStudio, and its result fields: their `--help`. Where your own `saos.search` loops run: [scripting.md](scripting.md#choose-where-a-loop-runs).
+`opt local` optimises locally. `opt hammer` and `opt global` run until the budget, then cancel and leave the best system in the editor. When numerical noise stalls DLS, rtc can sample orthogonal directions with OD. When repeated starts return to the same basin, rtc also offers `opt escape`. What each does on rtc and on OpticStudio, and its result fields: their `--help`. Where your own `saos.search` loops run: [scripting.md](scripting.md#choose-where-a-loop-runs).
 
 Rounds on rtc carry `trust` `reconciled` or `unreconciled`; judge and stop on both ([SKILL.md](../SKILL.md#what-a-number-can-decide)), and delivery re-measures the delivered round ([delivery.md](delivery.md#re-measure-on-opticstudio)).
 
