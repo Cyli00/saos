@@ -41,6 +41,7 @@ BOUNDARY = {
     "PMGT": ("PMVA", ">"), "PMLT": ("PMVA", "<"),
     "OPGT": ("OPVA", ">"), "OPLT": ("OPVA", "<"),
     "ABGT": ("ABSO", ">"), "ABLT": ("ABSO", "<"),
+    "MCOG": ("MCOV", ">"), "MCOL": ("MCOV", "<"),
     **{name: (name, direction) for name, direction in lens_data.BOUNDARIES.items()},
     **{name: (name, direction) for name, direction in coating_operands.BOUNDARIES.items()},
 }
@@ -99,7 +100,7 @@ def _padded(values: list[float]) -> list[float]:
 
 def from_specs(specs: list[dict[str, Any]]) -> list[Row]:
     """saos.ctx.rows.compile_rows 的结果 → 行。/ compile_rows output → rows."""
-    return [Row(s["type"], _padded(s["params"]), float(s["target"]), float(s["weight"])) for s in specs]
+    return [Row("BLNK") if s["type"] == "OOFF" else Row(s["type"], _padded(s["params"]), float(s["target"]), float(s["weight"])) for s in specs]
 
 
 def from_lens(lens) -> list[Row]:
@@ -107,6 +108,9 @@ def from_lens(lens) -> list[Row]:
     out = []
     for k, raw in enumerate(lens.mfe, 1):
         op = raw.op.upper()
+        if op == "OOFF":
+            out.append(Row("BLNK"))
+            continue
         if op == "BLNK":
             out.append(Row("BLNK", comment=raw.raw[4:].strip()))
             continue
@@ -140,7 +144,7 @@ def merit_operands() -> frozenset[str]:
     """rtc 的评价函数能算的全部操作数。/ Every operand rtc's merit function computes."""
     from saos.backend.rtc import RAY_OPERANDS, SYSTEM_OPERANDS
 
-    return INERT | CONTROL | {"CONF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
+    return INERT | CONTROL | {"CONF", "MCOV", "OOFF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
 
 
 def unsupported(message: str, rows: list[int] | None = None) -> SaosError:
@@ -352,6 +356,8 @@ class Evaluator:
                     actual[k] = found
                     clip = min if direction == ">" else max
                     values[k] = r.target + sum(clip(0.0, v - r.target) for _, v in found)
+                elif r.type == "MCOV":
+                    values[k] = self._mce(r)[1]
                 elif r.type in LENS_DATA:
                     values[k] = self._lens_data(r.type, r)
                 elif r.type in ARITHMETIC:
@@ -522,7 +528,19 @@ class Evaluator:
             return float(backend.get_param(f"{surface}.conic"))
         return float(backend.get_param(f"{surface}.par{r.int2}"))
 
+    def _mce(self, r):
+        data = self.backend.configurations()
+        keys = self.backend.lens.row_keys()
+        row = min(max(1, r.int1), len(keys))
+        config = min(max(1, r.int2), data["count"])
+        record = next((op for op in data["operands"] if op["row"] == row), None)
+        if record is None or isinstance(record["values"][config-1], str):
+            raise unsupported(f"{r.type} requires a numeric multi-configuration operand at row {row}")
+        return f"config.{config}.{row}", float(record["values"][config-1])
+
     def _actual(self, how: str, r: Row, values) -> list[tuple[str, float]]:
+        if how == "MCOV":
+            return [self._mce(r)]
         if how in ray_operands.BOUNDS:
             wave = r.data[4]
             if not wave.is_integer():

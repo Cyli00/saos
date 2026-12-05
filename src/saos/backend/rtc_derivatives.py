@@ -424,6 +424,21 @@ class Prescription:
                     z += seeded(s.params.get(j, 0.0), self.cell(i, f"par{j}")) * h ** (2 * j)
         return z
 
+    def mce_cell(self, label):
+        _, cfg, row = label.split(".")
+        lens = self.backend.lens
+        keys = lens.row_keys()
+        op, surface, par = keys[int(row)-1]
+        cell = lens.cell(op, surface, int(cfg), par)
+        scale = 1.
+        while cell.solve_code == 2:
+            scale *= cell.pickup_terms[0]
+            cell = lens.pickup_cell(cell)
+        if cell.solve_code > 2:
+            raise NotImplementedError
+        key = f"config.{cell.config}.{keys.index((cell.op, cell.surface, cell.param))+1}"
+        return np.array([scale if v == key else 0. for v in self.problem.keys])
+
     def component(self, kind, i, row):
         name = FIELDS.get(kind) or ("par" + str(row.int2) if kind == "PMVA" else None)
         if name or kind in lens_data.CENTER_RANGE:
@@ -1006,6 +1021,8 @@ def segment_gradients(p, segment, base, raw, components):
                         d = raw[r.int1 - 1]
                         if how == "ABSO":
                             d = np.sign(base.row_values[r.int1-1])*d
+                    elif how == "MCOV":
+                        d = p.mce_cell(label)
                     elif op in ray_operands.BOUNDS:
                         d = rtc_ray_jacobian.gradient(p, r, surface=int(label.split()[-1]))
                     elif label.startswith("surface "):
@@ -1015,6 +1032,9 @@ def segment_gradients(p, segment, base, raw, components):
                     components[i, j] = d
                     if value < r.target if direction == ">" else value > r.target:
                         grad += d
+            elif op == "MCOV":
+                label, _ = problem.evaluator._mce(r)
+                grad = p.mce_cell(label)
             elif op in merit.LENS_DATA or op in ("ETVA", "TTVA", "DMVA", "SSAG"):
                 grad = p.component(op, r.int1, r)
             elif op in merit.ARITHMETIC:
