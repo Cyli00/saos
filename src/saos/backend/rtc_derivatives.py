@@ -424,6 +424,21 @@ class Prescription:
                     z += seeded(s.params.get(j, 0.0), self.cell(i, f"par{j}")) * h ** (2 * j)
         return z
 
+    def mce_cell(self, label):
+        _, cfg, row = label.split(".")
+        lens = self.backend.lens
+        keys = lens.row_keys()
+        op, surface, par = keys[int(row)-1]
+        cell = lens.cell(op, surface, int(cfg), par)
+        scale = 1.
+        while cell.solve_code == 2:
+            scale *= cell.pickup_terms[0]
+            cell = lens.pickup_cell(cell)
+        if cell.solve_code > 2:
+            raise NotImplementedError
+        key = f"config.{cell.config}.{keys.index((cell.op, cell.surface, cell.param))+1}"
+        return np.array([scale if v == key else 0. for v in self.problem.keys])
+
     def component(self, kind, i, row):
         name = FIELDS.get(kind) or ("par" + str(row.int2) if kind == "PMVA" else None)
         if name or kind in lens_data.CENTER_RANGE:
@@ -989,6 +1004,8 @@ def group_values(rows, group, lookup, key_of):
 
 
 def segment_gradients(p, segment, base, raw, components):
+    from rtc.analysis import ray_operands
+    from saos.backend import rtc_ray_jacobian
     problem = p.problem
     rows, key_of = problem.rows, problem.evaluator._key
     try:
@@ -1009,8 +1026,14 @@ def segment_gradients(p, segment, base, raw, components):
                 how, direction = merit.BOUNDARY[op]
                 grad = p.zero.copy()
                 for j, (label, value) in enumerate(base.actual.get(i, [])):
-                    if how == "OPVA":
+                    if how in ("OPVA", "ABSO"):
                         d = raw[r.int1 - 1]
+                        if how == "ABSO":
+                            d = np.sign(base.row_values[r.int1-1])*d
+                    elif how == "MCOV":
+                        d = p.mce_cell(label)
+                    elif op in ray_operands.BOUNDS:
+                        d = rtc_ray_jacobian.gradient(p, r, surface=int(label.split()[-1]))
                     elif label.startswith("surface "):
                         d = p.component(how, int(label.split()[-1]), r)
                     else:
@@ -1018,20 +1041,22 @@ def segment_gradients(p, segment, base, raw, components):
                     components[i, j] = d
                     if value < r.target if direction == ">" else value > r.target:
                         grad += d
+            elif op == "MCOV":
+                label, _ = problem.evaluator._mce(r)
+                grad = p.mce_cell(label)
             elif op in merit.LENS_DATA or op in ("ETVA", "TTVA", "DMVA", "SSAG"):
                 grad = p.component(op, r.int1, r)
             elif op in merit.ARITHMETIC:
-                a = r.int1 - 1
-                b = r.int2 - 1
-                x = seeded(base.row_values[a], raw[a])
-                if op == "OPVA":
-                    grad = raw[a]
-                elif op == "ABSO":
-                    grad = np.sign(base.row_values[a]) * raw[a]
-                elif op == "SQRT":
-                    grad = tangent(np.sqrt(x))
-                else:
-                    grad = tangent(merit.BINARY[op](x, seeded(base.row_values[b], raw[b])))
+                value = merit.rtc_math.evaluate(r, base.row_values,
+                                                lambda j: seeded(base.row_values[j], raw[j]))
+                grad = tangent(value)
+            elif (op in ray_operands.HIT or op in ray_operands.FAN or op in ray_operands.NORMAL
+                  or op in ("PLEN", "WLEN", "MXAI", "MNAI")):
+                grad = rtc_ray_jacobian.gradient(p, r)
+            elif op in ("GPRX", "GPRY", "GPSX", "GPSY", "GAOI", "GPIM"):
+                from .rtc_ghost_jacobian import ghost_gradient
+
+                grad = ghost_gradient(p, r)
             elif op == "TTHI":
                 lo, hi = sorted([r.int1, r.int2])
                 grad = sum((p.cell(k, "thickness") for k in range(lo, hi + 1)), p.zero)
@@ -1130,6 +1155,8 @@ def segment_gradients(p, segment, base, raw, components):
 
 
 def gradients(problem, base, raw, G):
+    if problem.evaluator.stateful:
+        return
     backend = problem.backend
     start = backend.config
     components = {}

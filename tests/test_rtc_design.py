@@ -295,14 +295,14 @@ def test_the_delivered_round_is_the_achieved_one_with_the_smallest_shortfall():
 
 
 @needs_glass
-@pytest.mark.parametrize("op, expected", [("SUMM", 3.0), ("DIFF", 3.0), ("PROD", 0.0), ("DIVI", None)])
+@pytest.mark.parametrize("op, expected", [("SUMM", 3.0), ("DIFF", 3.0), ("PROD", 0.0), ("DIVI", 1e13)])
 def test_arithmetic_with_a_zero_second_operand(op, expected):
     backend = _loaded()
     backend.merit_clear()
     backend.merit_append([{"type": "CONS", "target": 3.0}, {"type": "CONS", "target": 0.0}, {"type": op, "params": [1, 2]}])
     row = backend.merit_rows()[2]
     assert row["value"] == expected
-    assert ("error" in row) == (op == "DIVI")
+    assert "error" not in row
 
 
 @needs_glass

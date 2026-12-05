@@ -15,31 +15,40 @@ when met and their actual value otherwise.
 
 from __future__ import annotations
 
+import copy
 import math
-import operator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
-from rtc import coating_operands, lens_data
+from rtc import coating_operands, lens_data, registry
+from rtc.analysis import ray_operands
+from saos.backend import rtc_math
 from saos.protocol import ErrorCode, SaosError
 
 # 不参与评价函数值的行
 INERT = frozenset({"BLNK", "DMFS", "USYM"})
+STATE = frozenset({"IMSF", "FDMO", "FDRE", "PRIM"})
+CONTROL = frozenset({"ENDX", "GOTO", "SKIS", "SKIN"})
 # 边界类：(实际值的取法, 方向)；方向 ">" 为下限、"<" 为上限
+VALUE_BOUNDS = {prefix+"VA" for prefix in (*[f"P{i}" for i in range(1, 9)], *[f"I{i}" for i in range(1, 7)], "TC", "XD")
+                if prefix+"VA" in registry.OPERANDS.table()}
 BOUNDARY = {
+    **{name: (name, direction) for name, direction in ray_operands.BOUNDS.items()},
+    **{name[:2]+suffix: (name, direction) for name in VALUE_BOUNDS for suffix, direction in (("GT", ">"), ("LT", "<"))},
     "CTGT": ("CTVA", ">"), "CTLT": ("CTVA", "<"),
     "CVGT": ("CVVA", ">"), "CVLT": ("CVVA", "<"),
     "COGT": ("COVA", ">"), "COLT": ("COVA", "<"),
     "PMGT": ("PMVA", ">"), "PMLT": ("PMVA", "<"),
     "OPGT": ("OPVA", ">"), "OPLT": ("OPVA", "<"),
+    "ABGT": ("ABSO", ">"), "ABLT": ("ABSO", "<"),
+    "MCOG": ("MCOV", ">"), "MCOL": ("MCOV", "<"),
     **{name: (name, direction) for name, direction in lens_data.BOUNDARIES.items()},
     **{name: (name, direction) for name, direction in coating_operands.BOUNDARIES.items()},
 }
 LENS_DATA = frozenset({"CTVA", "CVVA", "COVA", "PMVA"})
-ARITHMETIC = frozenset({"OPVA", "SUMM", "DIFF", "PROD", "DIVI", "ABSO", "SQRT", "CONS"})
-BINARY = {"SUMM": operator.add, "DIFF": operator.sub, "PROD": operator.mul, "DIVI": operator.truediv}
+ARITHMETIC = rtc_math.ARITHMETIC
 # 相对主光线（逐条有定义）与相对质心（按同组行求质心）的像差行
 CHIEF_ABERRATIONS = frozenset({"TRAR", "TRAX", "TRAY", "ANAR", "ANAX", "ANAY", "OPDC"})
 ANGULAR_GROUPS = frozenset({"ANAC", "ANCX", "ANCY"})
@@ -93,7 +102,7 @@ def _padded(values: list[float]) -> list[float]:
 
 def from_specs(specs: list[dict[str, Any]]) -> list[Row]:
     """saos.ctx.rows.compile_rows 的结果 → 行。/ compile_rows output → rows."""
-    return [Row(s["type"], _padded(s["params"]), float(s["target"]), float(s["weight"])) for s in specs]
+    return [Row("BLNK") if s["type"] == "OOFF" else Row(s["type"], _padded(s["params"]), float(s["target"]), float(s["weight"])) for s in specs]
 
 
 def from_lens(lens) -> list[Row]:
@@ -101,6 +110,9 @@ def from_lens(lens) -> list[Row]:
     out = []
     for k, raw in enumerate(lens.mfe, 1):
         op = raw.op.upper()
+        if op == "OOFF":
+            out.append(Row("BLNK"))
+            continue
         if op == "BLNK":
             out.append(Row("BLNK", comment=raw.raw[4:].strip()))
             continue
@@ -134,7 +146,7 @@ def merit_operands() -> frozenset[str]:
     """rtc 的评价函数能算的全部操作数。/ Every operand rtc's merit function computes."""
     from saos.backend.rtc import RAY_OPERANDS, SYSTEM_OPERANDS
 
-    return INERT | {"CONF", "ASBL", "SABR"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
+    return INERT | CONTROL | STATE | {"CONF", "MCOV", "OOFF", "ASBL", "SABR"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | (SYSTEM_OPERANDS - {"CEHX", "CEHY"}) | {"TTHI", "TOTR"}
 
 
 def unsupported(message: str, rows: list[int] | None = None) -> SaosError:
@@ -153,6 +165,7 @@ class Result:
     failed: dict[int, str]
     merit: float
     contributions: list[float]
+    hidden: set[int]
 
 
 @dataclass
@@ -166,18 +179,59 @@ class Segment:
     batches: dict[int, tuple[np.ndarray, ...]]
 
 
+def _execution_rows(backend, rows):
+    if not any(r.type in CONTROL for r in rows):
+        return rows
+    from rtc.sizing import NON_ROTATIONAL_TYPES
+
+    effective = list(rows)
+    config = backend.config
+    k = 0
+    while k < len(rows):
+        row = rows[k]
+        k += 1
+        if row.type == "CONF":
+            config = row.int1
+        if row.type not in CONTROL:
+            continue
+        effective[k-1] = Row("BLNK")
+        stop = len(rows)
+        if row.type in ("SKIS", "SKIN"):
+            surfaces = backend.lens.configured(config).surfaces
+            asymmetric = any(s.has_pose or s.type in NON_ROTATIONAL_TYPES or s.ap_dx or s.ap_dy for s in surfaces)
+            if (row.type == "SKIS") == asymmetric:
+                continue
+        ended = row.type == "ENDX"
+        if not ended:
+            if row.int1 <= k:
+                raise unsupported(f"row {k} {row.type} requires a forward destination")
+            stop = min(row.int1, len(rows))-1
+        for j in range(k, stop):
+            effective[j] = Row("CONS", target=0. if ended else rows[j].target)
+        k = max(k, stop)
+    return effective
+
+
 class Evaluator:
     """在 RtcBackend 上逐行求值；CONF 行切换后面各行的结构，结束时回到原结构。
     Evaluates rows on an RtcBackend; a CONF row switches the configuration of the rows after it."""
 
     def __init__(self, backend, rows: list[Row]):
-        self.check(rows)
-        self.backend = backend
-        self.rows = rows
+        self.backend = self.source = backend
+        self.controls = [i for i, row in enumerate(rows) if row.type in CONTROL]
+        rows = self.rows = self.execution_rows(backend, rows)
+        self.stateful = any(r.type in STATE for r in rows)
+        self.virtual_stop = False
+        self.hidden = {i for i, r in enumerate(rows) if r.type == "IMSF"} if self.stateful else set()
+        # 选择中间面时原生逐行贡献仍读该行的目标和权重，总 merit 只计恢复原像面的行。
+        self.image_weights = {i: rows[i] for i in self.hidden if rows[i].int1 and rows[i].target and rows[i].weight}
+        if self.stateful:
+            rows = self.rows = [replace(r, weight=0.) if r.type in STATE and (r.type != "IMSF" or r.int1)
+                                else r for r in rows]
         self.segments = []
         lo = 0
         for k in range(len(rows) + 1):
-            if k == len(rows) or rows[k].type == "CONF":
+            if k == len(rows) or rows[k].type == "CONF" or rows[k].type in STATE:
                 self.segments.append(self._compile(rows, lo, k))
                 lo = k + 1
 
@@ -209,28 +263,36 @@ class Evaluator:
 
     # 每次求值前检查一遍能不能算，免得优化跑到一半才发现
     @staticmethod
-    def check(rows: list[Row]) -> None:
+    def execution_rows(backend, rows: list[Row]) -> list[Row]:
+        rows = _execution_rows(backend, rows)
         known = merit_operands()
         bad = [k for k, r in enumerate(rows, 1) if r.type not in known]
         if bad:
             names = sorted({rows[k - 1].type for k in bad})
-            raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}); it has {sorted(known - INERT)}. "
+            details = ". ".join(f"{n}: {reason}" for n in names if (reason := registry.unreconciled_reason(n)))
+            raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}). {details}. "
                               "Replace those rows, or run this merit function on an OpticStudio instance", bad)
         for k, r in enumerate(rows, 1):
+            if r.type in {"MTHA", "MTHN", "MTHS", "MTHT", "MTHX"}:
+                field, freq, pol, all_configs, pitch = r.data[:5]
+                if not (r.int1 in (1, 2) and r.int2 > 0 and field in (1, 2)
+                        and 0 <= freq <= 25 and pol == all_configs == pitch == 0):
+                    raise unsupported(f"row {k} {r.type}: strict merit replay covers monochromatic fields 1–2, "
+                                      "32/64 sampling, default image delta and 0–25 cycles/mm", [k])
             if r.type in {"ANAR", "ANAX", "ANAY", "TRAD", "TRAE"}:
                 if r.int1 != 0 or r.int2 < 0:
                     raise unsupported(f"row {k} {r.type} requires Int1 = 0 and a nonnegative wavelength number", [k])
             elif r.type in ABERRATIONS and (r.int1 != 0 or r.int2 < 1):
                 raise unsupported(f"row {k} {r.type}: rtc computes these rows with Int1 = 0 and one wavelength (Int2 ≥ 1); rebuild the "
                                   "rows with saos opt merit wizard on the rtc instance", [k])
-            if r.type in BOUNDARY and BOUNDARY[r.type][0] == "OPVA" or r.type in ("OPVA", "ABSO", "SQRT"):
-                refs = [r.int1]
-            elif r.type in ("SUMM", "DIFF", "PROD", "DIVI"):
-                refs = [r.int1, r.int2]
+            if r.type in BOUNDARY and BOUNDARY[r.type][0] in ("OPVA", "ABSO"):
+                refs = (r.int1,)
             else:
-                refs = []
+                refs = rtc_math.references(r) if r.type in ARITHMETIC else ()
             if any(not 1 <= ref < k for ref in refs):
                 raise SaosError(ErrorCode.BAD_ARGS, f"row {k} {r.type} refers to rows {refs}; it may only refer to rows before it")
+
+        return rows
 
     def evaluate(self) -> Result:
         rows = self.rows
@@ -240,21 +302,107 @@ class Evaluator:
         actual: dict[int, list[tuple[str, float]]] = {}
         failed: dict[int, str] = {}
         tolerance = {}
+        worker = copy.copy(self) if self.stateful else self
+        image, fields, primary = None, {}, False
         try:
             for segment in self.segments:
-                self._segment(rows, segment, values, actual, failed, tolerance)
+                # PRIM 在这些原生 MFE 行中保留处方的主波长；手册所述动态换波长不适用于它们。
+                if primary:
+                    for r in rows[segment.lo:segment.hi]:
+                        if r.type not in ARITHMETIC | INERT | LENS_DATA | {"REAY", "REAX", "EFFL", "WFNO", "WLEN", "MCOV", "TOTR"}:
+                            raise unsupported(f"PRIM followed by {r.type}: temporary primary wavelength has not been reconciled")
+                if fields and any(r.type in ("CENX", "CENY") for r in rows[segment.lo:segment.hi]):
+                    raise unsupported("FDMO with a field-number centroid has an unreconciled native pupil sampling rule")
+                worker._segment(rows, segment, values, actual, failed, tolerance)
                 if segment.hi < len(rows):
-                    values[segment.hi] = 0.0
-                    backend.select_configuration(rows[segment.hi].int1)
+                    marker = rows[segment.hi]
+                    if marker.type == "CONF":
+                        values[segment.hi] = 0.0
+                        backend.select_configuration(marker.int1)
+                        image, fields, primary = None, {}, False
+                        worker.backend, worker.virtual_stop = backend, False
+                    elif marker.type == "PRIM":
+                        if not 0 <= marker.int2 <= len(backend.lens.active_wavelengths):
+                            raise unsupported(f"PRIM wavelength {marker.int2} is outside the prescription")
+                        primary = marker.int2 != backend.lens.primary_wave
+                        values[segment.hi] = 0.
+                    else:
+                        if marker.type == "IMSF":
+                            image = marker
+                            values[segment.hi] = 0.
+                        elif marker.type == "FDRE":
+                            if not 1 <= marker.int1 <= len(backend.lens.fields):
+                                raise unsupported(f"FDRE field {marker.int1} is outside the prescription")
+                            fields.pop(marker.int1, None)
+                        else:
+                            fields[marker.int1] = marker.data
+                        worker.backend, worker.virtual_stop = self._state_backend(image, fields)
         finally:
             backend.select_configuration(start)
         merit, contributions = merit_value(rows, values)
-        return Result(values, actual, failed, merit, contributions)
+        if self.image_weights:
+            contribution_rows = list(rows)
+            for i, original in self.image_weights.items():
+                contribution_rows[i] = original
+            _, contributions = merit_value(contribution_rows, values)
+        if any(rows[i].type == "ASIN" and (arg := values[rows[i].int1-1]) is not None and abs(arg) > 1.
+               for i in failed):
+            merit = 9e9
+        for i in self.controls:
+            if self.rows[i].type == "BLNK":
+                values[i] = None
+        return Result(values, actual, failed, merit, contributions, self.hidden)
+
+    def _state_backend(self, marker, fields):
+        from rtc.analysis.fans import intermediate_image
+
+        original = self.source
+        if fields:
+            trial = copy.copy(original)
+            trial.lens = copy.deepcopy(original.lens)
+            trial._systems, trial._view = {}, None
+            sx, sy = original._system(original.lens.primary_wave)._field_scale()
+            for number, data in fields.items():
+                if not 1 <= number <= len(trial.lens.fields):
+                    raise unsupported(f"FDMO field {number} is outside the prescription")
+                if trial.lens.vignetting and any(trial.lens.vignetting[number-1]):
+                    raise unsupported("FDMO replacing pre-existing field vignetting factors is not reconciled")
+                trial.lens.fields[number-1] = data[0]*sx, data[1]*sy, trial.lens.fields[number-1][2]
+            if trial._system(trial.lens.primary_wave)._field_scale() != (sx, sy):
+                raise unsupported("FDMO that changes the field normalization extent is not reconciled")
+            original = trial
+        if marker is None:
+            return original, False
+        if marker.int2 not in (0, 1):
+            raise unsupported("IMSF Refocus must be 0 or 1")
+        if marker.int1 in (0, original.surface_count()-1):
+            return original, False
+        system = original._system(original.lens.primary_wave)
+        if not 1 <= marker.int1 < original.surface_count():
+            raise unsupported(f"IMSF surface {marker.int1} is outside the prescription")
+        virtual_stop = system.stop is not None and marker.int1 < system.items[system.stop].index
+        if system.lens.field_type in ("OP2", "OP3"):
+            raise unsupported("IMSF with image-height fields requires converting the original chief rays to object fields")
+        trial = copy.copy(original)
+        try:
+            trial.lens = intermediate_image(system, marker.int1, refocus=bool(marker.int2))
+        except (ValueError, NotImplementedError) as exc:
+            raise unsupported(f"IMSF: {exc}") from exc
+        trial.config, trial._systems, trial._view = 1, {}, None
+        return trial, virtual_stop
 
     def _segment(self, rows, segment, values, actual, failed, tolerance) -> None:
         """一个结构内的一段行：先把光线类行按 (波长, 视场) 合并追迹，再逐行求值。"""
         from saos.backend.rtc import RAY_OPERANDS
 
+        if self.virtual_stop:
+            rows = list(rows)
+            for k in range(segment.lo, segment.hi):
+                r = rows[k]
+                if r.type in RAY_OPERANDS and r.int1 >= 1:
+                    rows[k] = replace(r, params=[r.int1+1, *r.params[1:]])
+                elif r.type not in ARITHMETIC | INERT | {"TOTR", "EFFL", "WFNO", "WLEN", "MCOV"}:
+                    raise unsupported(f"IMSF before the stop: surface numbering for {r.type} is not reconciled")
         traces = self._traces(segment)
         zernike_end = segment.lo
         trad_y = 0.0
@@ -334,12 +482,18 @@ class Evaluator:
                     actual[k] = found
                     clip = min if direction == ">" else max
                     values[k] = r.target + sum(clip(0.0, v - r.target) for _, v in found)
+                elif r.type == "MCOV":
+                    values[k] = self._mce(r)[1]
                 elif r.type in LENS_DATA:
                     values[k] = self._lens_data(r.type, r)
                 elif r.type in ARITHMETIC:
-                    values[k] = self._arithmetic(r, values)
+                    values[k] = float(rtc_math.evaluate(r, values))
                 else:
                     values[k] = float(self.backend.operand(r.type, r.int1, r.int2, r.data))
+                    if r.type in ("DXDX", "DXDY", "DYDX", "DYDY") and 0 < abs(values[k]) < .01:
+                        # 原生 ±0.001 瞳坐标差分与 rtc 最差相差 8.44e-12 镜头单位，接近零时相对精度不足。
+                        raise unsupported(f"row {k+1} {r.type}: ray-fan slope falls below the measured "
+                                          "0.01 lens-unit range for 1e-9 relative accuracy", [k+1])
             except SaosError as exc:
                 if exc.code == ErrorCode.BACKEND_UNSUPPORTED:
                     raise
@@ -504,14 +658,35 @@ class Evaluator:
             return float(backend.get_param(f"{surface}.conic"))
         return float(backend.get_param(f"{surface}.par{r.int2}"))
 
+    def _mce(self, r):
+        data = self.source.configurations()
+        keys = self.source.lens.row_keys()
+        row = min(max(1, r.int1), len(keys))
+        config = min(max(1, r.int2), data["count"])
+        record = next((op for op in data["operands"] if op["row"] == row), None)
+        if record is None or isinstance(record["values"][config-1], str):
+            raise unsupported(f"{r.type} requires a numeric multi-configuration operand at row {row}")
+        return f"config.{config}.{row}", float(record["values"][config-1])
+
     def _actual(self, how: str, r: Row, values) -> list[tuple[str, float]]:
+        if how == "MCOV":
+            return [self._mce(r)]
+        if how in ray_operands.BOUNDS:
+            wave = r.data[4]
+            if not wave.is_integer():
+                raise ValueError("wavelength number must be an integer")
+            system = self.backend._system(int(wave) or self.backend.lens.primary_wave)
+            found = ray_operands.angle_bounds(system, how, r.int1, r.int2, r.data)
+            return [(f"surface {index}", value) for index, value in found]
+        if how in VALUE_BOUNDS:
+            return [(f"surface {r.int1}", self.backend.operand(how, r.int1, r.int2, r.data))]
         if how in LENS_DATA:
             return [(f"surface {r.int1}", self._lens_data(how, r))]
-        if how == "OPVA":
+        if how in ("OPVA", "ABSO"):
             v = values[r.int1 - 1]
             if v is None:
                 raise ValueError(f"row {r.int1} has no value")
-            return [(f"row {r.int1}", float(v))]
+            return [(f"row {r.int1}", abs(v) if how == "ABSO" else float(v))]
         if how == "ZTHI":
             return [("configurations", self.backend.operand("ZTHI", r.int1, r.int2, r.data))]
         try:
@@ -521,26 +696,6 @@ class Evaluator:
         except NotImplementedError as exc:
             raise unsupported(f"{how}: {exc}") from exc
         return [(f"surface {i}", value) for i, value in actual]
-
-    @staticmethod
-    def _arithmetic(r: Row, values) -> float:
-        if r.type == "CONS":
-            return r.target
-
-        def v(n: int) -> float:
-            value = values[n - 1]
-            if value is None:
-                raise ValueError(f"row {n} has no value")
-            return float(value)
-
-        if r.type == "OPVA":
-            return v(r.int1)
-        if r.type == "ABSO":
-            return abs(v(r.int1))
-        if r.type == "SQRT":
-            return math.sqrt(v(r.int1))
-        a, b = v(r.int1), v(r.int2)
-        return BINARY[r.type](a, b)
 
 
 def _groups(rows, lo, hi) -> dict[int, list[int]]:

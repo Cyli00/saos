@@ -9,6 +9,7 @@
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
     uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
+    uv run python tests/record_truth.py operands [enum|layouts|math|ray|ghost|extra|state|surface_modes|huygens] → tests/fixtures/rtc/operands/
     uv run python tests/record_truth.py beams2 [ghost|skew|fiber] [--codev] → tests/fixtures/rtc/beams2/
     uv run python tests/record_truth.py pop [sequential|focusing|space|polarized|sources|controls] [--codev] → tests/fixtures/rtc/pop/
     uv run python tests/record_truth.py desens [sequential|iris] [--codev] → tests/fixtures/rtc/desens/
@@ -315,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils",
                                          "beams", "beams2", "modes", "surfaces2", "grin", "optim2", "toler", "pop", "gaps",
-                                         "desens"])
+                                         "desens", "operands"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     parser.add_argument("--codev", action="store_true", help="also record the CODE V cross-check (wave, utils, beams2, optim2, toler, pop or desens)")
     args = parser.parse_args(argv)
@@ -326,6 +327,17 @@ def main(argv: list[str] | None = None) -> int:
 
         if unknown := set(args.variants) - set(desens_truth.NAMES):
             parser.error(f"unknown desens cases: {sorted(unknown)}")
+    if args.what == "operands":
+        import record_operand_truth
+
+        if unknown := set(args.variants).difference(record_operand_truth.NAMES):
+            parser.error(f"unknown operand groups: {sorted(unknown)}")
+        native_groups = list(dict.fromkeys(args.variants or record_operand_truth.NAMES))
+        if "enum" in native_groups:
+            record_operand_truth.record_enum()
+            native_groups.remove("enum")
+        if not native_groups:
+            return 0
     if args.what == "pop":
         import record_pop
 
@@ -397,6 +409,8 @@ def main(argv: list[str] | None = None) -> int:
             for name in args.variants or desens_truth.NAMES:
                 with tempfile.TemporaryDirectory() as folder:
                     desens_truth.record(zos, name, folder)
+        if args.what == "operands":
+            record_operand_truth.record(zos, native_groups)
         if args.what == "toler":
             if raw := groups & {"wizard", "perturb"}:
                 toler_truth.record(zos, [*sorted(raw), *cases])

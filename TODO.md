@@ -1,4 +1,5 @@
 # TODO
+- 评价函数剩余逐行缺口与实测原因见 `tests/fixtures/rtc/operands/coverage.json`。补齐 GRIN 六点局部折射率、方波 MTF 的采样与插值、高频 Huygens MTF、近零 PSF 质心、参数化面曲率及保存的分析设置。偏心或非圆孔的自动鬼像渐晕及带位姿的鬼瞳倍率仍需核对。
 - 单模光纤：补齐两轴均截去瞳采样边缘、带位姿处方的非零重叠、浸没或弯曲接收面，以及离轴、反向或虚出瞳球面参考的 Huygens 耦合。补测大于 256 的入瞳采样；有限源瞄准与视场渐晕因子的源功率归一化仍待测。
 - POP：追查不等腰导引束和宽束穿过曲面后的整体相位。顺序镜头 .5/.3 mm 两轴独立传播时记录到 0.0247 rad；5 mm 圆束、50 mm 窗口记录到 0.000862 rad。核对暗像元相位、其峰谷值及近零交叉矩。扩展离轴、反射与跨面光线传递，读取原生 CFG 并对账 ZMM 随机权重与外部 DLL。
 - 鬼像：24.1 公开接口未能导出 Ghost Focus Generator 原表或 GH 镜头。已用独立光线测得斜率、F 数和 EFL 大小，单反射点列与 MakeDoublePass 的六环采样对齐；仍需核对原表自身的列约定与采样。混合镜头 GPIM 导致真机退出。无镀膜辐照度已用 GAOI/RAID 和实际交点复核，镀膜双反射通量已对到独立展开镜头的 CODA。
@@ -25,7 +26,7 @@
 - 起型子 agent 实验（2026-11-13 暂缓，起型仍由主会话做）：当时的子 agent 草稿（只读检索、一阶/三阶估算、`opus` + `effort: high`）已按用户要求删除，重启时重写。评测方案已定：取 `work/` 里 ar-glasses-camera、lll-nightvision-obj、ar-glasses-telephoto、fiber-air 四份需求单复制成新任务，对照组主会话自己起型、实验组委托子 agent，之后同一优化预算、autonomous、只在 rtc 上跑，每格 3 次共 24 次；主量是最后一轮 `shortfall`（unreconciled 单列），另比 reach gate 是否通过、起型耗时与 token。重启前要先补工具隔离：frontmatter 的 `tools` 只能整件开关，按命令收窄要靠 frontmatter 的 `PreToolUse` hook；专利检索现在只能 `python -c` 调、hook 审查不了，需要一个只读的检索/缩放 CLI；草稿没给 Write 却要求写处方，`saos measure` 也不收处方。`effort` 会被环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 覆盖。
 - 通用接口计划（2026-11-13）原定验收里没达成、本轮不做的：
   - ctx 方法的 docstring 没有逐个写齐参数与单位、返回结构、后端差别、错误码四项（例：`ctx.op` 缺返回结构和单位）。
-  - `saos backends` 的能力表没有拿 `tests/rtc/omnibus.py` 的全覆盖案例核对；预测为 `refused` 的操作数只测了 MTHA 一个。
+  - `saos backends` 的能力表没有拿 `tests/rtc/omnibus.py` 的全覆盖案例核对；预测为 `refused` 的操作数只测了 MSWA 一个。
   - 原要求技能里点名后端的行数明显下降，2026-11-13 计数反而由 57 增至 61。
   - 没有用 `non_sequential`、`mixed`、`reflective` 三个案例逐节走查阶段 1–2 的文字。
   - `saos measure` 只收操作数和度量目录项，追迹和点列没有无状态入口（脚本仍走 `exec`，分析走 `lens analysis`）。

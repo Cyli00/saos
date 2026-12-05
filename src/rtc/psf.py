@@ -85,7 +85,7 @@ def opd_rays(system: OpticalSystem, px, py, hx: float = 0.0, hy: float = 0.0, *,
     return opd[1:], ok[1:]
 
 
-def _incoming_path(system: OpticalSystem, block, hx: float, hy: float) -> np.ndarray:
+def incoming_path(system: OpticalSystem, block, hx: float, hy: float) -> np.ndarray:
     """发射处到第 1 面交点的光程（mm）。RayBlock.opl 与 PLEN 一样从第 1 面计起，这一段要另补：
     无穷远物取交点在入射方向上的投影（同一入射等相位面），有限物距按每条光线首面交点相对物点的 z 取有符号距离。
     漏掉它时，第 1 面弯曲的镜头 OPD 差几百个波（sequential 案例对 OpticStudio OPDC 实测差 346–1092 个波）。"""
@@ -126,7 +126,7 @@ def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
     """从同一视场、包含主光线的追迹结果计算 OPD（mm），复用光程和像面交点。``hx``、``hy`` 必须是 block 的视场。
     include_vignetted=True 时也返回穿过遮挡后到达像面的几何光程差（对应逐条 OPDC）。
 
-    参考球见 :func:`reference_sphere`；光程含发射处到第 1 面的一段（:func:`_incoming_path`）。
+    参考球见 :func:`reference_sphere`；光程含发射处到第 1 面的一段（:func:`incoming_path`）。
     ``reference`` 给出别的系统的参考球时用它，OPD 仍相对本批的主光线：OpticStudio 的 OPDC/OPDM/OPDX 在非主波长上
     用的是主波长的参考球，球心和半径都取主波长（2026-11-10 真机：用本波长的参考球差 1.2e-2 个波，换成主波长后差 1e-10）。
     无穷远物、角度视场下与 OpticStudio OPDC 逐条对过（tests/rtc/test_case_truth.py，1e-5 个波以内）；
@@ -136,7 +136,7 @@ def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
     if int(block.error[chief_index]) != 0 or (block.vig[chief_index] and not obscured_reference):
         raise ValueError("主光线追不到像面或被拦截，没有参考球面")
     C, R, root_sign = reference_sphere(system, block, chief_index) if reference is None else reference
-    incoming = _incoming_path(system, block, hx, hy)
+    incoming = incoming_path(system, block, hx, hy)
     sign = system.items[-1].sign
     n_img = abs(system.items[-1].n_after)
 

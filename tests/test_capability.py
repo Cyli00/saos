@@ -88,8 +88,8 @@ def test_operand_statuses_follow_the_rule_computed_by_uses(table):
     backend.operand("DIST", 0, 0, [])
     assert "DIST" in operands["unreconciled"] and backend.provenance()["operands_unverified"] == ["DIST"]
     with pytest.raises(SaosError) as err:
-        backend.operand("MTHA", 0, 1, [])
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTHA" not in operands["reconciled"] + operands["unreconciled"]
+        backend.operand("MSWA", 0, 1, [])
+    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MSWA" not in operands["reconciled"] + operands["unreconciled"]
     merit = table["rtc"]["merit_operands"]
     assert {"TRAC", "OPDX"} <= set(merit["unreconciled"]) and "MNEG" in merit["reconciled"] and "BLNK" not in merit["unreconciled"]
 
@@ -145,12 +145,12 @@ def test_a_merit_row_rtc_lacks_is_named(tmp_path):
     backend.merit_add([{"type": "EFFL", "int1": 0, "int2": 1, "target": 50, "weight": 1}])
     path = tmp_path / "probe.zmx"
     backend.save_as(path)
-    # 把存盘的评价函数行换成 rtc 不算的操作数，相当于一份在 OpticStudio 里写了 MTHA 的镜头
+    # 把存盘的评价函数行换成 rtc 不算的操作数，相当于一份在 OpticStudio 里写了 MSWA 的镜头
     text = path.read_bytes().decode("utf-16")
     assert text.count("EFFL") == 1
-    path.write_bytes(text.replace("EFFL", "MTHA").encode("utf-16"))
+    path.write_bytes(text.replace("EFFL", "MSWA").encode("utf-16"))
     verdict = capability.lens(path)
-    assert verdict["backend"] == "rtc" and verdict["merit_refused"] == ["MTHA"]
+    assert verdict["backend"] == "rtc" and verdict["merit_refused"] == ["MSWA"]
 
 
 def test_the_command_answers_without_a_daemon(capsys, tmp_path):
@@ -197,7 +197,7 @@ ROTATIONAL_OPERANDS = ["ASTI", "COMA", "DIST", "FCUR", "OSCD", "POWF", "POWP", "
 
 @pytest.mark.parametrize("path, refused", [
     (Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", sorted(ROTATIONAL_OPERANDS + ["FICP", "POPD", "POPI"] + extra))
-    for name, extra in (("piA-r012", ["CODA"]), ("piB-r007", ["FICL"]), ("codex-r017", ["CODA"]))
+    for name, extra in (("piA-r012", ["CODA"]), ("piB-r007", ["FICL", "GAOI", "GPIM", "GPRT", "GPRX", "GPRY"]), ("codex-r017", ["CODA"]))
 ] + [(CASES / "sequential.zmx", ["FICP"])])
 def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
     # 能力表按探针镜头判；双锥面、环面、理想透镜上 Seidel 各项会被拒，--lens 要当场说出来，measure 实际也拒

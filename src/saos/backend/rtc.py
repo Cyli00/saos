@@ -2169,7 +2169,7 @@ class RtcBackend(Backend):
         if isinstance(start_at, bool) or not isinstance(start_at, int) or not 1 <= start_at <= len(self.merit) + 1:
             raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard start_at must be 1–{len(self.merit) + 1}, got {start_at!r}")
         rows = self.merit[:start_at - 1] + rtc_merit.wizard_rows(lens, settings, glasses=self.glasses)
-        rtc_merit.Evaluator.check(rows)
+        rtc_merit.Evaluator.execution_rows(self, rows)
         self.merit, self._dirty = rows, True
         return len(self.merit)
 
@@ -2190,7 +2190,7 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"merit rows: {exc}") from exc
         added = rtc_merit.from_specs(specs)
         merged = self.merit[:position] + added + self.merit[position:]
-        rtc_merit.Evaluator.check(merged)
+        rtc_merit.Evaluator.execution_rows(self, merged)
         self.merit, self._dirty = merged, True
         return list(range(position + 1, position + 1 + len(added)))
 
@@ -2206,7 +2206,8 @@ class RtcBackend(Backend):
         if not self.merit:
             return []
         result = self._evaluate_merit()
-        return [{"row": k + 1, "type": r.type, "target": r.target, "weight": r.weight, "value": result.values[k],
+        return [{"row": k + 1, "type": r.type, "target": r.target, "weight": r.weight,
+                 "value": None if k in result.hidden else result.values[k],
                  "contribution": result.contributions[k], **({"error": result.failed[k]} if k in result.failed else {})}
                 for k, r in enumerate(self.merit) if r.type != "BLNK"]
 

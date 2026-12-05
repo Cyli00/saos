@@ -81,9 +81,9 @@ class Problem:
 
     def __init__(self, backend, rows: list[rtc_merit.Row], keys: list[str]):
         self.backend = backend
-        self.rows = rows
         self.keys = list(keys)
         self.evaluator = rtc_merit.Evaluator(backend, rows)
+        self.rows = self.evaluator.rows
         self.budget: Budget | None = None
         self.differenced_rows: list[int] = []
         self.evaluations = 0
@@ -117,7 +117,7 @@ class Problem:
         result = self.evaluator.evaluate()
         if self.budget is not None:
             self.budget.check()
-        if not math.isfinite(result.merit):
+        if not math.isfinite(result.merit) or any(self.rows[i].type == "ASIN" for i in result.failed):
             return None
         r, g, scale, labels = [], [], [], []
         for k, row in enumerate(self.rows):
