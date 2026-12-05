@@ -219,6 +219,8 @@ def psf_fft(system: OpticalSystem, n: int = 64, pad: int = 2, kind: str = "squar
 
 def _huygens_setup(system: OpticalSystem, n: int, kind: str):
     """出瞳采样：返回 (opd_mm, mask, P, C, R)。"""
+    if system.lens.afocal_unit:
+        raise NotImplementedError("afocal Huygens image sampling")
     if system.has_pose:
         raise NotImplementedError("Huygens pupil sampling for tilted or decentred systems")
     opd, mask, px, py = opd_map(system, n=n, kind=kind, wavefront=False)

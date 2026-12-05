@@ -139,3 +139,17 @@ def test_afocal_fans_spot_and_angular_frequency(name):
     system = OpticalSystem(lens, lens.active_wavelengths[1][0])
     _, _, step = psf.otf_fft(system, 0, 1, n=32)
     assert 31*step == pytest.approx(data["operands"]["EXPD"] / (.001*system.wavelength) * zmx.RADIANS_PER_UNIT[lens.afocal_unit], rel=1e-9)
+
+
+@pytest.mark.parametrize("unit", ["radians", "degrees", "arcminutes"])
+def test_afocal_geometric_energy_and_mtf(unit):
+    from rtc.analysis.energy import geometric_encircled_energy, geometric_mtf_curve
+
+    data = read(f"afocal-{unit}")
+    lens = zmx.parse_text(data["zmx"])
+    geometry = data["afocal"]["geometry"]
+    for compute, kind, columns in [(geometric_encircled_energy, "GeometricEncircledEnergy", ["Fraction"]),
+                                   (geometric_mtf_curve, "GeometricMtf", ["Sagittal", "Tangential"])]:
+        axis, values = compute(lens, field=3, wave=2, sample_size=32, diffraction_limit=False)
+        np.testing.assert_allclose(axis, geometry[kind]["x"], rtol=1e-12)
+        np.testing.assert_allclose(np.atleast_2d(values[3]), [geometry[kind]["y"][k] for k in columns], atol=1e-12, rtol=0.)

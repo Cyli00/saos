@@ -54,6 +54,10 @@ def afocal_samples(analyses):
             "mtf": {"x_label": mtf["x_label"], "x": mtf["x"][::30], "y": {k: v[::30] for k, v in mtf["y"].items()}}}
 
 
+def afocal_geometry(analyses):
+    return {name: {"x": result["series"][0]["x"], "y": result["series"][0]["y"]} for name, result in analyses.items()}
+
+
 def variants():
     for aperture, field, aiming in product(("entrance_pupil_diameter", "object_na", "float_by_stop"),
                                           ("angle", "object_height"), ("off", "paraxial", "real")):
@@ -146,6 +150,11 @@ def record(zos, names, ctx, trace_rows):
             with tempfile.TemporaryDirectory() as folder:
                 analyses = {k: zos.analysis(k, {"Field": 3, "Wavelength": 2, **v}, Path(folder) / f"{k}.txt") for k, v in AFOCAL_ANALYSES.items()}
             truth["afocal"] = afocal_samples(analyses)
+            if cases[name]["afocal"]["units"] in ("radians", "degrees", "arcminutes"):
+                opts = {"GeometricMtf": {"MultiplyByDiffractionLimit": False}, "GeometricEncircledEnergy": {"ShowDiffractionLimit": False}}
+                with tempfile.TemporaryDirectory() as folder:
+                    truth["afocal"]["geometry"] = afocal_geometry({k: zos.analysis(k, {"Field": 3, "Wavelength": 2, "SampleSize": "S_32x32", **v},
+                                                                                 Path(folder) / f"{k}.txt") for k, v in opts.items()})
         if name in ("uniform", "gaussian", "cosine_cubed"):
             with tempfile.TemporaryDirectory() as folder:
                 truth["photometry"] = record_apodization(zos, ctx.surface(-1), Path(folder) / "analysis.txt")

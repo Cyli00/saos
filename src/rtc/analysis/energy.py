@@ -12,6 +12,7 @@ from scipy.special import j0, j1
 
 from ..registry import register
 from ..trace import trace
+from ..zmx import RADIANS_PER_UNIT
 from .sampling import field_xy, reaches, require_focal, selection
 from .spot import _grid, _hits, working_f_numbers
 
@@ -48,17 +49,21 @@ def _energy_nodes(distances, mass, limit):
 
 
 def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="encircled",
-                               reference="centroid", max_radius_um=0., diffraction_limit=True,
+                               reference="centroid", max_radius_um=0., max_angle=0., diffraction_limit=True,
                                experimental=False):
-    """返回距离（µm）和各视场能量比例，支持 encircled、ensquared、x、y 以及 chief、centroid、vertex。
+    """返回距离（有焦用 µm，无焦用系统角度单位）和各视场能量比例，支持 encircled、ensquared、x、y 以及 chief、centroid、vertex。
     单色或非等权多色的衍射修正可显式选择 experimental=True；极低能量处与窗口的最大相对差为 6.51e−6。
     """
-    require_focal(lens)
+    if lens.afocal_unit and (diffraction_limit or reference != "centroid" or shape != "encircled"):
+        raise NotImplementedError("afocal energy requires encircled centroid sampling without diffraction scaling")
+    if (lens.afocal_unit and max_radius_um) or (not lens.afocal_unit and max_angle):
+        raise ValueError("use max_angle for afocal energy and max_radius_um for focal energy")
+    limit = max_angle if lens.afocal_unit else max_radius_um
     pupil = _grid(_sampling(sample_size), "square")
     if shape not in ("encircled", "ensquared", "x", "y") or reference not in ("chief", "centroid", "vertex"):
         raise ValueError("unknown energy shape or reference")
-    if not np.isfinite(max_radius_um) or max_radius_um < 0:
-        raise ValueError("max_radius_um must be finite and non-negative")
+    if not np.isfinite(limit) or limit < 0:
+        raise ValueError("maximum radius must be finite and non-negative")
     if diffraction_limit and shape != "encircled":
         raise NotImplementedError("diffraction scaling for ensquared and line energy has not been reconciled")
     if diffraction_limit and (wave or len({wt for _, wt in lens.active_wavelengths}) > 1) and not experimental:
@@ -73,7 +78,7 @@ def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="
             wt = sys.lens.active_wavelengths[w-1][1]
             if wt < 0 or not np.isfinite(wt):
                 raise ValueError("wavelength weights must be finite and nonnegative")
-            hits, ray, valid = _hits(sys, pupil, hx, hy, sys.items[-1].index)
+            hits, ray, valid = _hits(sys, pupil, hx, hy, sys.items[-1].index, angular_unit=lens.afocal_unit)
             if w == (wave or sys.lens.primary_wave):
                 chief = ray
             if wt:
@@ -87,15 +92,16 @@ def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="
             raise ValueError("no weighted rays reach the image")
         xy, mass = np.concatenate(points), np.concatenate(masses)
         centroid = np.average(xy, weights=mass, axis=0)
-        center = {"centroid": centroid, "vertex": np.zeros(2), "chief": chief}[reference]
+        center = {"centroid": chief if lens.afocal_unit else centroid, "vertex": np.zeros(2), "chief": chief}[reference]
         if center is None:
             raise ValueError("chief ray lost")
-        distances = _radius((xy - center) * 1000., shape)
-        if not max_radius_um:
-            extent = max(extent, _radius((xy - centroid) * 1000., shape).max())
+        scale = 1. if lens.afocal_unit else 1000.
+        distances = _radius((xy - center) * scale, shape)
+        if not limit:
+            extent = max(extent, distances.max() if lens.afocal_unit else _radius((xy - centroid) * scale, shape).max())
         samples[f] = (distances, mass, products, wave_weights)
 
-    limit = max_radius_um or _scale_to_fit(extent)
+    limit = limit or _scale_to_fit(extent)
     axis = np.arange(396) * (limit / 396.)
     energy = {}
     for f, (distances, mass, products, wave_weights) in samples.items():
@@ -117,6 +123,9 @@ def _pupil_grids(systems, size):
 
 
 def _cutoff(system, hx, hy):
+    if system.lens.afocal_unit:
+        diameter = 2 * system.exit_pupil()[1] * system.stop_pupil_radius()
+        return diameter * RADIANS_PER_UNIT[system.lens.afocal_unit] / (system.wavelength * .001)
     c = trace(system, 0., 0., hx, hy)
     if c.error[0]:
         raise ValueError("chief ray lost")
@@ -136,7 +145,10 @@ def _field_mtf(systems, grids, hx, hy, frequency, diffraction, freeze=False):
             for j, item in enumerate(sys.items):
                 if not item.surface.aperture_code and item.semi:
                     valid &= np.hypot(block.x[:, j], block.y[:, j]) <= item.semi + 1e-12
-        hits = np.column_stack((block.x[valid, -1], block.y[valid, -1]))
+        if sys.lens.afocal_unit:
+            hits = block.image_angles()[valid] / RADIANS_PER_UNIT[sys.lens.afocal_unit]
+        else:
+            hits = np.column_stack((block.x[valid, -1], block.y[valid, -1]))
         count += len(hits)
         if diffraction:
             u = np.minimum(1., frequency[:, None] / _cutoff(sys, hx, hy))
@@ -150,8 +162,9 @@ def _field_mtf(systems, grids, hx, hy, frequency, diffraction, freeze=False):
 
 
 def geometric_mtf(lens, frequency, *, field=0, wave=0, sample_size=64, diffraction_limit=True):
-    """在指定频率（cycles/mm）追迹，按场点返回 (S, T)。默认乘各波长的圆孔衍射 MTF。"""
-    require_focal(lens)
+    """在指定频率（有焦为 cycles/mm，无焦为每系统角度单位的周期数）追迹，按场点返回 (S, T)。默认乘各波长的圆孔衍射 MTF。"""
+    if lens.afocal_unit and diffraction_limit:
+        raise NotImplementedError("afocal geometric MTF diffraction scaling")
     if not np.isfinite(frequency) or frequency < 0:
         raise ValueError("frequency must be finite and non-negative")
     fields, systems = selection(lens, field, wave)
@@ -171,8 +184,9 @@ def _display_mtf(nodes, values, axis):
 
 
 def geometric_mtf_curve(lens, *, field=0, wave=0, sample_size=64, max_frequency=0., diffraction_limit=True):
-    """返回频率轴（cycles/mm）和每个视场的 (S, T) 曲线，默认将 60 个物理节点插值到 300 点。"""
-    require_focal(lens)
+    """返回频率轴（有焦为 cycles/mm，无焦为每系统角度单位的周期数）和每个视场的 (S, T) 曲线，默认将 60 个物理节点插值到 300 点。"""
+    if lens.afocal_unit and diffraction_limit:
+        raise NotImplementedError("afocal geometric MTF diffraction scaling")
     if not np.isfinite(max_frequency) or max_frequency < 0:
         raise ValueError("max_frequency must be finite and non-negative")
     fields, systems = selection(lens, field, wave)
@@ -181,8 +195,11 @@ def geometric_mtf_curve(lens, *, field=0, wave=0, sample_size=64, max_frequency=
         all_fields, primary = selection(lens, 0, lens.primary_wave)
         system = primary[lens.primary_wave]
         shortest = min(um for um, wt in system.lens.active_wavelengths if wt > 0)
-        fastest = min(min(working_f_numbers(system, hx, hy)) for _, hx, hy in all_fields)
-        cutoff = 1000. / (shortest * fastest)
+        if lens.afocal_unit:
+            cutoff = _cutoff(system, 0., 0.) * system.wavelength / shortest
+        else:
+            fastest = min(min(working_f_numbers(system, hx, hy)) for _, hx, hy in all_fields)
+            cutoff = 1000. / (shortest * fastest)
         step = 10. ** (np.floor(np.log10(cutoff)) - 1)
         max_frequency = step*np.ceil(cutoff/step)
     nodes = np.linspace(0., max_frequency, 60)
