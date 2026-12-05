@@ -23,7 +23,7 @@ import numpy as np
 from numba import config as _numba_config
 from numba import njit, prange, set_num_threads
 
-from . import alternate, freeform, grid_surface, polynomial_normal, ray_matrix, ruled_grating, sampled, surface_series
+from . import alternate, freeform, grid_surface, grin, grin_integrator, polynomial_normal, ray_matrix, ruled_grating, sampled, surface_series
 from .surface_layout import ROW
 
 # 求交方式：平面（PARAXIAL、Fresnel）、闭式（STANDARD）、闭式初值加 Newton（EVENASPH）、括号保护 Newton（其余）
@@ -390,6 +390,42 @@ def _rotate(pose, x, y, z):
 
 
 @njit(**_JIT)
+def _profile_seed(profile, j, start, end, lvar, lcol, lmult):
+    p = profile.astype(np.complex128)
+    for link in range(start, end):
+        if lvar[link] == j and lcol[link] < 0:
+            p[-lcol[link]] += 1e-24j*lmult[link]
+    return p
+
+
+@njit(**_JIT)
+def _grin_arrival(p, controlled, X, Y, Z, L, M, N, T, dn, row,
+                  pose, dposes, k, ptr, lvar, lcol, lmult):
+    axial = -pose[2, 3]
+    ray = grin_integrator.propagate(p, X, Y, Z, L, M, N, axial, controlled, row[CY], row[KY])
+    n = grin.index_gradient(p, ray[0], ray[1], ray[2])[0]
+    for j in range(T.shape[0]):
+        h = 1e-24j
+        seed = _profile_seed(p, j, ptr[k-1], ptr[k], lvar, lcol, lmult)
+        dc = dk = 0.
+        for link in range(ptr[k], ptr[k+1]):
+            if lvar[link] == j:
+                if lcol[link] == CY:
+                    dc += lmult[link]
+                if lcol[link] == KY:
+                    dk += lmult[link]
+        dz = -dposes[k, j, 2, 3] if dposes.size else 0.
+        r = grin_integrator.propagate(seed, X+h*T[j, 0], Y+h*T[j, 1], Z+h*T[j, 2],
+                                      L+h*T[j, 3], M+h*T[j, 4], N+h*T[j, 5], axial+h*dz,
+                                      controlled, row[CY]+h*dc, row[KY]+h*dk)
+        T[j, 6] += r[6].imag*1e24
+        for q in range(6):
+            T[j, q] = r[q].imag*1e24
+        dn[j] = grin.index_gradient(seed, r[0], r[1], r[2])[0].imag*1e24
+    return ray[0], ray[1], ray[2], ray[3], ray[4], ray[5], ray[6], n
+
+
+@njit(**_JIT)
 def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar, lcol, lmult, i, out, out_t, slot):
     """从第 0 面走到第 last 面。T 是 (P, 7) 的切向，原地更新。
 
@@ -407,6 +443,9 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
     wavefront = isinstance(rows, tuple) and out.shape[2] > TANGENT
     wave_correction = 0.
     c_phase = lam / (2.0 * math.pi)
+    has_grin = len(system) == 13
+    dn_cur = np.zeros(P) if has_grin else T[:0, 0]
+    dn_next = np.zeros(P) if has_grin else T[:0, 0]
     n_cur = n0
     opl = 0.0
     error = 0
@@ -418,9 +457,20 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
         else:
             row = rows[k]
         kind = mode[k]
-        if len(system) == 12:
-            poses, dposes = system[10:]
+        if len(system) >= 12:
+            poses, dposes = system[10:12]
             pose = poses[k]
+            if has_grin:
+                profiles, controlled = system[12]
+                dn_cur[:] = 0.
+                if k > 0 and profiles[k-1, 0] != 0.:
+                    X, Y, Z, L, M, N, path, n_cur = _grin_arrival(
+                        profiles[k-1], controlled, X, Y, Z, L, M, N, T, dn_cur, row,
+                        pose, dposes, k, ptr, lvar, lcol, lmult)
+                    if not math.isfinite(path):
+                        return math.nan, math.nan, index[k], vig
+                    opl += path
+                    n_cur *= sign[k-1]
             for j in range(P):
                 dx, dy, dz = _rotate(pose, T[j, 0], T[j, 1], T[j, 2])
                 dl, dm, dn = _rotate(pose, T[j, 3], T[j, 4], T[j, 5])
@@ -471,7 +521,7 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             X += t * L
             Y += t * M
             zl += t * N
-        Z = zl if len(system) == 12 else zl + vz[k]
+        Z = zl if len(system) >= 12 else zl + vz[k]
         if isinstance(rows, tuple) and kind == CHEBYSHEV and (abs(X) > row[surface_series.OFFSET_X] or abs(Y) > row[surface_series.OFFSET_Y]):
             if i >= 0:
                 out[i, k, 0], out[i, k, 1], out[i, k, 2] = X, Y, zl
@@ -518,6 +568,8 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                         egx[j] += factor * projection * gx
                         egy[j] += factor * projection * gy
                     if isinstance(rows, tuple) and kind == ABCD:
+                        continue
+                    if has_grin and col < 0:
                         continue
                     if col == FOCAL:
                         ef[j] += scale
@@ -588,6 +640,18 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             if not math.isfinite(zx) or not math.isfinite(zy):
                 return math.nan, math.nan, index[k], vig
         n2 = nafter[k]
+        if has_grin:
+            profiles, controlled = system[12]
+            dn_next[:] = 0.
+            if profiles[k, 0] != 0.:
+                p = profiles[k]
+                n2 = grin.index_gradient(p, X, Y, zl)[0]*sign[k]
+                if not math.isfinite(n2) or n2 == 0.:
+                    return math.nan, math.nan, index[k], vig
+                for j in range(P):
+                    seed = _profile_seed(p, j, ptr[k], ptr[k+1], lvar, lcol, lmult)
+                    dn_next[j] = grin.index_gradient(seed, X+1e-24j*T[j, 0], Y+1e-24j*T[j, 1],
+                                                     zl+1e-24j*T[j, 2])[0].imag*1e24
         if isinstance(rows, tuple) and kind == ABCD:
             X, Y, L, M, N = ray_matrix.apply(row, X, Y, L, M, N, n_cur, n2, T, ptr[k], ptr[k+1], lvar, lcol, lmult)
         if isinstance(rows, tuple) and kind == RETRO and mirror[k]:
@@ -691,6 +755,10 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     dny = f * (-dzy / w + zy * dw / (w * w))
                     dnz = -f * dw / (w * w)
                     dAx, dAy, dAz = n1 * T[j, 3], n1 * T[j, 4], n1 * T[j, 5]
+                    if has_grin:
+                        dAx += dn_cur[j]*L
+                        dAy += dn_cur[j]*M
+                        dAz += dn_cur[j]*N
                     if diffractive:
                         if shear:
                             dx += shear*(T[j, 3]-L*T[j, 5]/N)/N
@@ -712,10 +780,17 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     dR = 0.0
                     if R > 0.0:
                         dR = (an * dan - Ax * dAx - Ay * dAy - Az * dAz) / R
+                        if has_grin:
+                            dR += n_out*dn_next[j]/R
                     ds = -dan + root * dR
                     T[j, 3] = (dAx + ds * nx + sk * dnx) / n_out
                     T[j, 4] = (dAy + ds * ny + sk * dny) / n_out
                     T[j, 5] = (dAz + ds * nz + sk * dnz) / n_out
+                    if has_grin:
+                        f_index = dn_next[j]/(n_out*n_out)
+                        T[j, 3] -= (Ax+sk*nx)*f_index
+                        T[j, 4] -= (Ay+sk*ny)*f_index
+                        T[j, 5] -= (Az+sk*nz)*f_index
             L = (Ax + sk * nx) / n_out
             M = (Ay + sk * ny) / n_out
             N = (Az + sk * nz) / n_out
@@ -989,6 +1064,9 @@ class Packed(NamedTuple):
     poses: np.ndarray | None = None
     pose_derivatives: np.ndarray | None = None
 
+    profiles: np.ndarray | None = None
+    error_controlled: bool = False
+
     def local_surface(self, k, *, diffraction=True):
         """单面局部追迹仍使用同一步，供混合实光线与近轴光线传递使用。"""
         span = slice(k, k+1)
@@ -1009,7 +1087,8 @@ class Packed(NamedTuple):
         common = (self.mode, self.P, self.AP, self.vz, self.nafter, self.mirror, self.sign, self.index, self.n0, self.wavelength_mm)
         if self.poses is None:
             return common
-        return common + (self.poses, _NO_POSE_DERIVATIVES if self.pose_derivatives is None else self.pose_derivatives)
+        posed = common + (self.poses, _NO_POSE_DERIVATIVES if self.pose_derivatives is None else self.pose_derivatives)
+        return posed if self.profiles is None else posed + ((self.profiles, self.error_controlled),)
 
 
 class Tangents(NamedTuple):

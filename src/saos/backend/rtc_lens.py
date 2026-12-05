@@ -18,7 +18,7 @@ from rtc.sizing import (
     auto_semi_diameters as auto_semi_diameters,
 )
 
-from rtc import solves, zmx
+from rtc import grin, solves, zmx
 from saos.protocol import ErrorCode, SaosError
 
 # 处方面型（小写去分隔符）→ .zmx 的 TYPE
@@ -32,6 +32,7 @@ TYPES = {
     "coordinatebreak": "COORDBRK",
 }
 SURFACE_TYPES = {
+    **{kind: ("Gradium" if i == 8 else f"Gradient{i}") for kind, i in grin.KINDS.items()},
     "ALTERNAT": "AlternateEven",
     "ALTERNAO": "AlternateOdd",
     "RETROREF": "RetroReflect",
@@ -116,6 +117,12 @@ PARAM_DEFAULTS["CHEBYSHV"] = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
 PARAM_DEFAULTS["DGRATING"] = {2: 1.0}
 for kind in ("HOLOGRM1", "HOLOGRM2"):
     PARAM_DEFAULTS[kind] = {3: -100.0, 6: -100.0, 7: 0.5876, 8: 1.0}
+for kind, i in grin.KINDS.items():
+    PARAM_DEFAULTS[kind] = {1: 1.}
+    if i == 12:
+        PARAM_DEFAULTS[kind][3] = 1.5
+    elif i not in (6, 8, 9):
+        PARAM_DEFAULTS[kind][2] = 1.5
 TYPES.update({name.lower(): kind for kind, name in SURFACE_TYPES.items()})
 PLANE_TYPES = ("GRID_PHA", "ABCDSURF", "RETROREF", "BINARY_4", "ZONEPLAT", "CUSPLINE", "XCUSPLIN", "PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
 NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")

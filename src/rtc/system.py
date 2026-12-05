@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import geometry, zmx
+from . import geometry, grin, zmx
 from .material import GlassCatalog, Medium, resolve
 
 _CATALOG: GlassCatalog | None = None
@@ -83,6 +83,18 @@ def _paraxial_slope(it, height, slope, n, axis):
     return (n * slope - height * power) / it.n_after
 
 
+def _grin_translate(previous, height, slope, axis):
+    a, b, c, d = previous.shape.paraxial_matrix(previous.thickness, axis)
+    return a*height+b*slope, c*height+d*slope
+
+
+def _grin_scale(item, x, y, slope2):
+    from .dual import sqrt
+
+    ratio = abs(item.n_after)/item.shape.paraxial_index(x, y, 0.)
+    return ratio/sqrt(1.+slope2*(1.-ratio*ratio))
+
+
 def paraxial_rays(items, y, u, n: float = 1.0, axis: str = "y"):
     """逐面近轴追迹，返回 [(y_at, u_before, u_after)]，y_at 是该面顶点处的光线高度。float 和 Dual 都可以。
 
@@ -91,11 +103,19 @@ def paraxial_rays(items, y, u, n: float = 1.0, axis: str = "y"):
     rows = []
     for k, it in enumerate(items):
         if k > 0:
-            y = y + u * items[k - 1].thickness
+            prev = items[k-1]
+            if prev.type in grin.KINDS:
+                y, u = _grin_translate(prev, y, u, axis)
+                n = prev.sign*prev.shape.paraxial_index(0., 0., prev.thickness)
+            else:
+                y = y + u * prev.thickness
         if it.type == "ABCDSURF":
             y, ua = it.shape.paraxial(y, u, n, it.n_after, axis)
         else:
             ua = _paraxial_slope(it, y, u, n, axis)
+        if it.type in grin.KINDS:
+            xh, yh = (y, 0.) if axis == "x" else (0., y)
+            ua = ua*_grin_scale(it, xh, yh, ua*ua)
         n = it.n_after
         rows.append((y, u, ua))
         u = ua
@@ -149,6 +169,8 @@ class OpticalSystem:
     ``sag_normals=True`` 在 Grid Sag 双线性模式、Polynomial 和 Q Freeform 的实光线中使用求交面的梯度，
     默认采用 OpticStudio 的法线。该计算选项只属于本次追迹，处方仍可用原生格式交换。
 
+    ``grin_integration="native"`` 依处方步长推进。选 ``"error_controlled"`` 时，按局部误差自适应细分。
+
     ``media``：调用方持有的介质缓存，同一镜头环境与玻璃库下跨多次重建复用，
     改参数后重建系统时不必重算折射率。``primary``：同一结构主波长下的系统，非主波长系统借它取光阑半径。
     """
@@ -156,9 +178,12 @@ class OpticalSystem:
     def __init__(self, lens: zmx.Lens, wavelength_um: float | None = None, config: int | None = None,
                  aim_scale: tuple[float, float] | None = None, glasses: GlassCatalog | None = None,
                  media: dict | None = None, primary: "OpticalSystem | None" = None, allow_unverified: bool = False,
-                 *, sag_normals: bool = False):
+                 *, sag_normals: bool = False, grin_integration: str = "native"):
         # 只按手册定义实现、尚未与 OpticStudio 逐条对账的路径（有限物距发射、物高视场、按实光线定的 OBNA 光阑半径）
         # 默认拒绝；调用方显式打开时照算，结果须标 unverified
+        if grin_integration not in ("native", "error_controlled"):
+            raise ValueError("grin_integration must be native or error_controlled")
+        self.grin_integration = grin_integration
         self.sag_normals = sag_normals
         self.allow_unverified = bool(allow_unverified)
         # 调用方可以给自己的玻璃库（例如 OpticStudio 实际使用的 Glasscat 目录）；默认用进程内共享的那份
@@ -185,7 +210,15 @@ class OpticalSystem:
         for s in sorted(lens.surfaces, key=lambda s: s.index):
             if s.index == 0:
                 continue
-            medium, n_material = self._medium(s.material, s.local_environment)
+            shape = geometry.make(s, sag_normals=sag_normals)
+            if s.type in grin.KINDS:
+                shape.profile = grin.profile(s, self.wavelength, self.glasses.folder, lens.gradium_file)
+                n_material = grin.index_gradient(shape.profile, 0., 0., 0.)[0]
+                if not np.isfinite(n_material) or n_material <= 0:
+                    raise ValueError(f"surface {s.index}: invalid GRIN index at the vertex")
+                medium = None
+            else:
+                medium, n_material = self._medium(s.material, s.local_environment)
             reflect = bool(getattr(medium, "reflect", False))
             if s.type == "COORDBRK":
                 if s.before or s.after or s.reverse_after:
@@ -203,7 +236,7 @@ class OpticalSystem:
             item = Item(
                 index=s.index,
                 surface=s,
-                shape=geometry.make(s, sag_normals=sag_normals),
+                shape=shape,
                 thickness=lens.thickness(s.index, self.config),
                 n_after=n_after,
                 semi=s.semi_diameter,
@@ -225,6 +258,12 @@ class OpticalSystem:
             if np.isfinite(item.thickness):
                 z += item.thickness
         self._update_poses()
+        for front, back in zip(self.items, self.items[1:]):
+            if front.type in grin.KINDS:
+                pose = back.relative_pose
+                if (back.shape.mode != geometry.kernel.CONIC or not np.allclose(pose[:3, :3], np.eye(3), rtol=0., atol=1e-15)
+                        or np.any(pose[:2, 3] != 0.)):
+                    raise NotImplementedError(f"surface {front.index}: GRIN exit requires an aligned conic surface")
         self.image_z = z
         self.stop = next((i for i, it in enumerate(self.items) if it.is_stop), None)
 
@@ -311,7 +350,8 @@ class OpticalSystem:
                     row.value = lens.surface(row.surface).thickness
             self.primary = OpticalSystem(lens, wavelength_um=wavelength, config=self.config,
                                          aim_scale=self.aim_scale, glasses=self.glasses,
-                                         media=self._media, allow_unverified=self.allow_unverified, sag_normals=self.sag_normals)
+                                         media=self._media, allow_unverified=self.allow_unverified, sag_normals=self.sag_normals,
+                                         grin_integration=self.grin_integration)
         return self.primary
 
     def n_before(self, k: int) -> float:
@@ -398,6 +438,13 @@ class OpticalSystem:
         direction = np.array([*slopes, 1.0], dtype=dtype)
         rows = []
         for k, it in enumerate(self.items if last is None else self.items[:last + 1]):
+            n = self.n_before(k)
+            if k and self.items[k-1].type in grin.KINDS:
+                prev = self.items[k-1]
+                for j, axis in enumerate(("x", "y")):
+                    point[j], direction[j] = _grin_translate(prev, point[j], direction[j]/direction[2], axis)
+                point[2], direction[2] = prev.thickness, 1.
+                n = prev.sign*prev.shape.paraxial_index(0., 0., prev.thickness)
             frame = it.relative_pose
             rotation = frame[:3, :3].T
             point = rotation @ (point - frame[:3, 3])
@@ -419,7 +466,9 @@ class OpticalSystem:
             direction /= direction[2]
             point -= point[2] * direction
             for j, axis in enumerate(("x", "y")):
-                direction[j] = _paraxial_slope(it, point[j], direction[j], self.n_before(k), axis)
+                direction[j] = _paraxial_slope(it, point[j], direction[j], n, axis)
+            if it.type in grin.KINDS:
+                direction[:2] *= _grin_scale(it, point[0], point[1], direction[0]**2 + direction[1]**2)
             rows.append((point[0], point[1], direction[0], direction[1]))
         return rows
 
@@ -599,14 +648,22 @@ class OpticalSystem:
             return _trace_block(self, zero, zero, start=start)
 
         maximum = max((np.hypot(x, y) for x, y, _ in self.lens.fields), default=0.0)
-        height = 0.01
-        for _ in range(10):
+        gradient = any(it.type in grin.KINDS for it in self.items)
+        height = 0.0001 if gradient else 0.01
+        for attempt in range(10):
             block = rays(height)
             directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
             cosine = 1 - 2 * directions[0, :2] @ directions[0, :2] if len(directions) == 1 else directions[0] @ directions[1]
-            if not np.any(block.error) and cosine >= 0.9999:
-                break
-            height *= 0.1
+            if gradient:
+                if np.any(block.error):
+                    raise ValueError("GRIN exit pupil chief ray misses a surface")
+                if cosine < 0.9999 or attempt == 2:
+                    break
+                height *= 10.
+            else:
+                if not np.any(block.error) and cosine >= 0.9999:
+                    break
+                height *= 0.1
         else:
             raise NotImplementedError("exit pupil chief rays cannot be traced near the axis")
         if 0 < maximum < height:
@@ -631,6 +688,27 @@ class OpticalSystem:
         if self.stop is None:
             return 0.0, 1.0
         special_pupil = any(getattr(it.shape, "real_exit_pupil", False) for it in self.items)
+        if any(it.type in grin.KINDS for it in self.items):
+            from .trace import trace
+
+            primary = self.primary_system()
+            if primary is not self:
+                return primary.exit_pupil()
+            if hasattr(self, "_exit_pupil"):
+                return self._exit_pupil
+            position = self._real_exit_position()
+            if not np.isfinite(position):
+                return position, float("inf")
+            step = .001
+            block = trace(self, [0., 0.], [step, 0.])
+            if np.any(block.error) or np.any(block.n[:, -1] == 0):
+                raise ValueError("GRIN exit pupil sampling rays missed the image")
+            travel = (position-block.z[:, -1])/block.n[:, -1]
+            x = block.x[:, -1] + block.l[:, -1]*travel
+            y = block.y[:, -1] + block.m[:, -1]*travel
+            radius = np.hypot(x[0]-x[1], y[0]-y[1])/step
+            self._exit_pupil = position, radius/self.stop_pupil_radius()
+            return self._exit_pupil
         if not self.has_pose and any(it.surface.type == "BINARY_2" for it in self.items):
             from .trace import trace
 

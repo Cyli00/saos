@@ -1,6 +1,8 @@
 """梯度折射率、局部空间导数与按工作波长打包的原生介质系数。"""
 
 
+from pathlib import PureWindowsPath
+
 import numpy as np
 from numba import njit
 
@@ -24,6 +26,19 @@ def _poly(p, first, count, stride, x):
 
 
 @njit(**_JIT)
+def _add_powers(n, p, first, count, stride, x):
+    derivative = 0.*n
+    lower = 1. + derivative
+    power = x
+    for j in range(count):
+        coefficient = p[first+j*stride]
+        n += coefficient*power
+        derivative += (j+1)*coefficient*lower
+        lower, power = power, power*x
+    return n, derivative
+
+
+@njit(**_JIT)
 def analytic_gradient(p, x, y, z):
     """给定入口局部坐标，返回折射率和三个偏导；同一表达式传播复数切向。"""
     kind = int(p[0].real)
@@ -39,11 +54,11 @@ def analytic_gradient(p, x, y, z):
             n += p[4]*r
             g += p[4]/r
         nx, ny = x*g, y*g
-    elif kind in (2, 3, 5, 6, 9):
+    elif kind in (2, 3, 6, 9):
         if kind in (6, 9):
             n, g = _poly(p, RADIAL, 5, 1, r2)
         else:
-            count = 6 if kind == 2 else (3 if kind == 3 else 2)
+            count = 6 if kind == 2 else 3
             g, dg = _poly(p, 3, count, 1, r2)
             n += r2*g
             g += r2*dg
@@ -51,14 +66,17 @@ def analytic_gradient(p, x, y, z):
             n = np.sqrt(n)
             g /= 2.*n
         nx, ny = 2.*x*g, 2.*y*g
-        if kind in (3, 5):
-            first = 6 if kind == 3 else 5
-            a, b = _poly(p, first, 9-first, 1, z)
+        if kind == 3:
+            a, b = _poly(p, 6, 3, 1, z)
             n += z*a
             nz = a+z*b
     elif kind == 4:
         n += x*(p[3]+x*p[4])+y*(p[5]+y*p[6])+z*(p[7]+z*p[8])
         nx, ny, nz = p[3]+2*x*p[4], p[5]+2*y*p[6], p[7]+2*z*p[8]
+    elif kind == 5:
+        n, g = _add_powers(n, p, 3, 2, 1, r2)
+        n, nz = _add_powers(n, p, 5, 4, 1, z)
+        nx, ny = 2.*x*g, 2.*y*g
     elif kind == 7:
         radius = p[3]
         if radius.real == 0. and p[CURVATURE].real != 0.:
@@ -89,29 +107,22 @@ def analytic_gradient(p, x, y, z):
         nx, ny, nz = a*slope*tx, a*slope*ty, a*slope*tz
     elif kind == 10:
         u = -y if y.real < 0. else y
-        a, b = _poly(p, 3, 6, 1, u)
-        n += u*a
-        ny = -(a+u*b) if y.real < 0. else a+u*b
+        n, d = _add_powers(n, p, 3, 6, 1, u)
+        ny = -d if y.real < 0. else d
     elif kind == 12:
         order = int(p[2].real)
-        n = p[3]+zero
-        for i, u in enumerate((x, y, z)):
-            a, b = _poly(p, 4+i, order, 3, u)
-            n += u*a
-            if i == 0:
-                nx = a+u*b
-            elif i == 1:
-                ny = a+u*b
-            else:
-                nz = a+u*b
+        n, nx = _add_powers(p[3]+zero, p, 4, order, 3, x)
+        n, ny = _add_powers(n, p, 5, order, 3, y)
+        n, nz = _add_powers(n, p, 6, order, 3, z)
     if p[SPECTRAL].real != 0.:
         n2, derivative = n*n, 2.*n
         for j in range(3):
-            a, da = _poly(p, SELLMEIER+8*j, 8, 1, n)
-            b, db = _poly(p, SELLMEIER+24+8*j, 8, 1, n)
+            k = SELLMEIER+8*j
+            a, da = _add_powers(p[k]+zero, p, k+1, 7, 1, n)
+            b, db = _add_powers(p[k+24]+zero, p, k+25, 7, 1, n)
             den = p[WAVE2]-b
             factor = (p[WAVE2]-p[REF2])/den
-            n2 += a*factor
+            n2 += a*(p[WAVE2]-p[REF2])/den
             derivative += factor*(da+a*db/den)
         n = np.sqrt(n2)
         factor = derivative/(2.*n)
@@ -132,7 +143,13 @@ def index_gradient(p, x, y, z):
 
 
 def _records(folder, filename, name, length):
+    if PureWindowsPath(filename).name != filename:
+        raise MaterialUnsupported(f"invalid GRIN catalog filename {filename!r}")
     path = folder / filename
+    if not path.is_file() and folder.is_dir():
+        path = next((f for f in folder.iterdir() if f.name.upper() == filename.upper()), path)
+    if path.is_file() and path.stat().st_size > 4*1024*1024:
+        raise MaterialUnsupported(f"oversized GRIN catalog {path}")
     try:
         lines = [line.split() for line in decode_text(path.read_bytes()).splitlines() if line.strip()]
     except OSError as exc:

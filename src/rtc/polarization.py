@@ -140,7 +140,7 @@ def propagate(system, block, start, *, catalog=None, polarization=None):
     if units is None:
         raise NotImplementedError(f"polarization length unit {system.lens.units}")
     for k, item in enumerate(items):
-        if item.type in {"PARAXIAL", "BINARY_2", "FRESNELS", "NONSEQCO"}:
+        if hasattr(item.shape, "profile_kind") or item.type in {"PARAXIAL", "BINARY_2", "FRESNELS", "NONSEQCO"}:
             raise NotImplementedError(f"polarization propagation for {item.type}")
         if item.surface.coating_pickups:
             raise NotImplementedError("coating layer pickups")

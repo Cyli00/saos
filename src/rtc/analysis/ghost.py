@@ -10,7 +10,7 @@ from itertools import combinations
 
 import numpy as np
 
-from .. import seidel, zmx
+from .. import grin, seidel, zmx
 from ..material import Mirror
 from ..system import OpticalSystem, paraxial_rays
 from ..trace import trace
@@ -81,6 +81,9 @@ def ghost_path(system, first, second=None, *, physical_media=False):
     if second is not None:
         turns.append(len(visits))
         visits.extend((i, 1) for i in range(second + int(physical_media), image + 1))
+
+    if any(system.items[i-1].type in grin.KINDS for i, _ in visits):
+        raise NotImplementedError("ghost ray reversal through a gradient-index medium")
 
     lens = copy.deepcopy(system.lens)
     lens.mce, lens.mfe = [], []

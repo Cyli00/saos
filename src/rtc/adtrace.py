@@ -126,7 +126,8 @@ def system_with_variables(system: OpticalSystem, variables: list[Variable], thet
             row.value = lens.surface(row.surface).thickness
     return OpticalSystem(lens, wavelength_um=system.wavelength, config=system.config,
                          aim_scale=system.aim_scale, glasses=system.glasses, media=system._media,
-                         allow_unverified=system.allow_unverified, sag_normals=system.sag_normals)
+                         allow_unverified=system.allow_unverified, sag_normals=system.sag_normals,
+                         grin_integration=system.grin_integration)
 
 
 def thickness_sensitivity(system: OpticalSystem, variables: list[Variable], theta) -> np.ndarray:
@@ -146,6 +147,46 @@ def thickness_sensitivity(system: OpticalSystem, variables: list[Variable], thet
         with np.errstate(invalid="ignore"):
             out[:, j] = np.nan_to_num(np.array([it.thickness for it in changed.items], dtype=float) - base)
     return out
+
+
+class _GradientTangents(geometry.Gradient):
+    """以同一个介质剖面和近轴探针传播入口折射率与传递矩阵的切向。"""
+
+    def __init__(self, surface, item, variables, k):
+        from .grin_paraxial import paraxial_profile
+
+        super().__init__(surface)
+        self.profile = item.shape.profile
+        self.seeds = np.tile(self.profile, (len(variables), 1)).astype(complex)
+        for j, var in enumerate(variables):
+            if var.item == k:
+                for col, scale in item.shape.links(var.field, var.param):
+                    if col < 0:
+                        self.seeds[j, -col] += 1e-24j*scale
+        self.paraxial_seeds = [paraxial_profile(row) for row in self.seeds]
+
+    @staticmethod
+    def _seed(value, j):
+        if isinstance(value, D.Dual):
+            return value.v+1e-24j*(value.d[j] if len(value.d) else 0.)
+        return value+0j
+
+    def paraxial_index(self, x, y, z):
+        from .grin import analytic_gradient
+
+        coords = (x, y, z)
+        value = super().paraxial_index(*(getattr(v, "v", v) for v in coords))
+        deriv = [analytic_gradient(row, *(self._seed(v, j) for v in coords))[0].imag*1e24
+                 for j, row in enumerate(self.paraxial_seeds)]
+        return D.Dual(value, np.asarray(deriv))
+
+    def paraxial_matrix(self, thickness, axis):
+        from .grin_paraxial import transfer
+
+        values = super().paraxial_matrix(float(getattr(thickness, "v", thickness)), axis)
+        derivatives = np.array([np.imag(transfer(row, self._seed(thickness, j), axis))*1e24
+                                for j, row in enumerate(self.paraxial_seeds)]).reshape(-1, 4)
+        return tuple(D.Dual(v, derivatives[:, i]) for i, v in enumerate(values))
 
 
 def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickness: np.ndarray):
@@ -168,8 +209,15 @@ def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickne
         if it.type == "GRID_SAG":
             local = [(field, pa, val) for (i, field, pa), val in tang.items() if i == k]
             shape = geometry.GridSag(it.surface, local)
+        n_after = it.n_after
+        if isinstance(shape, geometry.Gradient):
+            shape = _GradientTangents(surf, it, variables, k)
+            from .grin import analytic_gradient
+
+            dn = np.array([analytic_gradient(seed, 0j, 0j, 0j)[0].imag*1e24 for seed in shape.seeds])
+            n_after = D.Dual(n_after, it.sign*dn)
         shape.sag_normals = it.shape.sag_normals
-        items.append(replace(it, surface=surf, shape=shape, thickness=thick, focal=focal,
+        items.append(replace(it, surface=surf, shape=shape, thickness=thick, focal=focal, n_after=n_after,
                              semi=tang.get((k, "semi_diameter", 0), it.semi)))
     return items
 
@@ -380,7 +428,17 @@ def _seeded_surface(item, var):
     elif var.field in ("curvature", "conic"):
         setattr(s, var.field, getattr(s, var.field) + 1e-30j)
     focal = s.params.get(1) if item.type == "PARAXIAL" else None
-    return replace(item, surface=s, shape=geometry.make(s, sag_normals=item.shape.sag_normals), focal=focal)
+    shape = geometry.make(s, sag_normals=item.shape.sag_normals)
+    n_after = item.n_after
+    if isinstance(shape, geometry.Gradient):
+        from .grin import analytic_gradient
+
+        shape.profile = item.shape.profile.astype(complex)
+        for col, scale in item.shape.links(var.field, var.param):
+            if col < 0:
+                shape.profile[-col] += 1e-30j*scale
+        n_after = item.sign*analytic_gradient(shape.profile, 0j, 0j, 0j)[0]
+    return replace(item, surface=s, shape=shape, n_after=n_after, focal=focal)
 
 
 def _posed_pupil(primary, variables, thickness, reference):

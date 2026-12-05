@@ -21,9 +21,9 @@ def _advance(p, x, y, z, px, py, pz, h, field):
     nc, nx, ny, nz = field(
         p, x+h*px+h2/2.*bx, y+h*py+h2/2.*by, z+h*pz+h2/2.*bz)
     sixth = h/6.
-    x += h*px+h2/6.*(ax+2.*bx)
-    y += h*py+h2/6.*(ay+2.*by)
-    z += h*pz+h2/6.*(az+2.*bz)
+    x += h*(px+sixth*(ax+2.*bx))
+    y += h*(py+sixth*(ay+2.*by))
+    z += h*(pz+sixth*(az+2.*bz))
     power0 = ax*px+ay*py+az*pz
     px += sixth*(ax+4.*bx+nc*nx)
     py += sixth*(ay+4.*by+nc*ny)

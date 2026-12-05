@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from rtc import grin
 from rtc import registry as rtc_registry
 from rtc import solves as lde_solves
 
@@ -570,6 +571,11 @@ class RtcBackend(Backend):
         env = source.local_environment or view.environment
         out = []
         material = source.material
+        if source.type in grin.KINDS:
+            for w, ((um, _), n_zos) in enumerate(zip(view.active_wavelengths, indices), 1):
+                if abs(self._grin_index(source, um)-float(n_zos)) > INDEX_TOL:
+                    out.append(f"surface {s.index} GRIN vertex index differs at wavelength {w}")
+            return out
         try:
             medium = resolve(material, self._catalog(), self.lens.catalogs)
         except (MaterialInvalid, MaterialUnsupported):
@@ -649,6 +655,10 @@ class RtcBackend(Backend):
             raise _unsupported(f"material path {path} ({spec}) at {wavelength} µm is not reconciled with OpticStudio INDX yet; "
                                "run saos.rtc_golden for it or use OpticStudio")
 
+    def _grin_index(self, surface, wave):
+        profile = _material_call(grin.profile, surface, wave, self._catalog().folder, self.lens.gradium_file)
+        return float(grin.analytic_gradient(profile, 0., 0., 0.)[0])
+
     def _system(self, wave: int):
         from rtc.material import resolve
         from rtc.system import OpticalSystem
@@ -658,6 +668,8 @@ class RtcBackend(Backend):
             um = self.lens.active_wavelengths[wave - 1][0]
             self._lens_view()
             for s in self.lens.surfaces[1:]:
+                if s.type in grin.KINDS:
+                    continue
                 self._admit(_material_call(resolve, s.material, self._catalog(), self.lens.catalogs), s.material, um)
             # 非主波长系统借主波长系统取光阑半径，免得每次各自重建一份
             primary = self._system(self.lens.primary_wave) if wave != self.lens.primary_wave else None
@@ -1072,6 +1084,8 @@ class RtcBackend(Backend):
 
         view = self._lens_view()
         s = view.surface(self._incident_surface(self.lens.surfaces[self._index(ref)]).index)
+        if s.type in grin.KINDS:
+            return [self._grin_index(s, w) for w in wavelengths_um]
         medium = _material_call(resolve, s.material, self._catalog(), view.catalogs)
         env = s.local_environment or view.environment
         return [float(_material_call(medium.index, float(w), env, reference=view.environment)) for w in wavelengths_um]
@@ -2700,6 +2714,13 @@ class RtcBackend(Backend):
         # 增删反射面会翻转后面所有面的符号和厚度，属于换结构，rtc 只接受建模时就有的反射面
         if isinstance(spec, Mirror) or s.mirror:
             raise _unsupported(f"surface {s.index}: rtc cannot add or remove a mirror on a built lens; rebuild the lens")
+        if s.type in grin.KINDS:
+            candidate = copy.copy(s)
+            candidate.material = spec
+            for wavelength, _ in self.lens.active_wavelengths:
+                self._grin_index(candidate, wavelength)
+            s.material = spec
+            return
         medium = _material_call(resolve, spec, self._catalog(), self.lens.catalogs)
         # 先查准入、算全部有效波长再提交，失败时材料和系统缓存都不变
         for wavelength, _ in self.lens.active_wavelengths:
@@ -2711,6 +2732,9 @@ class RtcBackend(Backend):
         from rtc.material import resolve
 
         for s in self.lens.surfaces[1:]:
+            if s.type in grin.KINDS:
+                self._grin_index(s, wavelength)
+                continue
             medium = _material_call(resolve, s.material, self._catalog(), self.lens.catalogs)
             self._admit(medium, s.material, wavelength)
             _material_call(medium.index, wavelength, self.lens.environment)

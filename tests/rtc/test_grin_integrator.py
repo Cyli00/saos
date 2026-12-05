@@ -104,3 +104,15 @@ def test_signed_reverse_path_in_uniform_medium():
         np.testing.assert_allclose([x, y, z, l, m, n, opl],
                                    [start[0]+distance*l, start[1]+distance*m, 0., *start[3:], p[2]*distance],
                                    rtol=0., atol=tol)
+
+
+def test_controlled_cartesian_polynomial_agrees_with_same_radial_index():
+    data, radial, thickness, curvature, conic = _record("rod", 2.)
+    _, polynomial, _, _, _ = _record("cartesian20", .17)
+    polynomial[1:64] = 0.
+    polynomial[1:4] = (radial[1], 2., radial[2])
+    polynomial[7:9] = radial[3]
+    start = data["trace"]["1"][2][2:8]
+    analytic = propagate(radial, *start, thickness, True, curvature, conic)
+    cartesian = propagate(polynomial, *start, thickness, True, curvature, conic)
+    np.testing.assert_allclose(cartesian, analytic, atol=2.e-12, rtol=0.)

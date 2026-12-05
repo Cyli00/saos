@@ -1,0 +1,93 @@
+"""从 OpticStudio 原生处方复算多波长实光线、分段光程和镜头设计变量的切向。"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from rtc import adtrace, zmx
+from rtc.material import GlassCatalog
+from rtc.system import OpticalSystem
+from rtc.trace import trace
+from saos.backend import rtc_lens
+from saos.backend.rtc import RtcBackend
+
+DATA = Path(__file__).parents[1] / "fixtures" / "rtc" / "grin"
+
+
+@pytest.mark.parametrize("file", sorted(DATA.glob("*.json")), ids=lambda f: f.stem)
+def test_native_gradient_medium_after_saving(file, tmp_path):
+    record = json.loads(file.read_bytes())
+    path = tmp_path / "roundtrip.zmx"
+    rtc_lens.write(zmx.parse_text(record["zmx"]), path)
+    backend = RtcBackend(path, standalone=True, glass_dir=DATA / "catalog")
+    rays = np.asarray(record["rays"])
+    for w, (um, _) in enumerate(backend.lens.active_wavelengths, 1):
+        indices = np.flatnonzero(rays[:, 0] == w)
+        _, hx, hy, px, py = rays[indices].T
+        system = OpticalSystem(backend.lens, um, glasses=backend.glasses)
+        block = trace(system, px, py, hx, hy)
+        assert block.error.tolist() == [0]*len(px)
+        for k, measured in record["trace"].items():
+            hit = block.at(int(k))
+            ref = np.asarray(measured)[indices]
+            np.testing.assert_array_equal(block.vig, ref[:, 1])
+            np.testing.assert_allclose(np.column_stack([hit[t] for t in ("x","y","z","l","m","n")]),
+                                       ref[:, 2:], rtol=0, atol=1e-9)
+            path_difference = np.asarray(record["opth"][k])-record["opth"]["1"]
+            np.testing.assert_allclose(hit["opl"]-block.opl[:, 0], path_difference[indices], rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("file,par", [("rod-0.4", 3), ("singlet-0.4", 6), ("cartesian-0.17", 4),
+                                     ("bisymmetric-0.17", 4), ("gradium-0.17", 2)])
+def test_design_derivatives_through_gradient_media(file, par):
+    record = json.loads((DATA / f"{file}.json").read_bytes())
+    system = OpticalSystem(zmx.parse_text(record["zmx"]), glasses=GlassCatalog(DATA/"catalog"))
+    variables = [adtrace.Variable(0, "param", par), adtrace.Variable(0, "thickness"),
+                 adtrace.Variable(1, "curvature")]
+    theta = np.array([v.value(system) for v in variables])
+    pupil = [.27, -.61], [.38, -.43]
+    block = adtrace.trace_ad(system, *pupil, variables, theta, .21, -.37).at(4)
+    for j, step in enumerate((1e-4, 2e-4, 1e-6 if file.startswith("rod-") else 5e-6)):
+        delta = np.zeros(3)
+        delta[j] = step
+        plus, minus = (trace(adtrace.system_with_variables(system, variables, theta+t*delta),
+                             *pupil, .21, -.37).at(4) for t in (1, -1))
+        for k in ("x", "y", "l", "m", "opl"):
+            np.testing.assert_allclose(block[k].d[j], (plus[k]-minus[k])/(2*step), rtol=5e-5, atol=3e-6,
+                                       err_msg=f"{variables[j]} {k}")
+
+
+def test_pupil_tangents_with_gradient_medium_before_stop():
+    lens = zmx.parse_text(json.loads((DATA / "singlet-0.4.json").read_bytes())["zmx"])
+    lens.surface(1).is_stop = False
+    lens.surface(3).is_stop = True
+    system = OpticalSystem(lens)
+    variables = [adtrace.Variable(0, "param", 3), adtrace.Variable(0, "thickness")]
+    theta = np.array([v.value(system) for v in variables])
+    pupil = [.27, -.61], [.38, -.43]
+    block = adtrace.trace_ad(system, *pupil, variables, theta, .21, -.37).at(4)
+    for j, step in enumerate((1e-6, 1e-4)):
+        delta = np.eye(2)[j]*step
+        plus, minus = (trace(adtrace.system_with_variables(system, variables, theta+t*delta),
+                             *pupil, .21, -.37).at(4) for t in (1, -1))
+        for key in ("x", "y", "l", "m", "opl"):
+            np.testing.assert_allclose(block[key].d[j], (plus[key]-minus[key])/(2*step), atol=1e-7, rtol=0)
+
+
+@pytest.mark.parametrize("name,param", [("gradium", 8), ("cartesian20", 2)])
+def test_discrete_gradient_settings_are_refused_as_design_variables(name, param):
+    lens = zmx.parse_text(json.loads((DATA / f"{name}-0.17.json").read_bytes())["zmx"])
+    system = OpticalSystem(lens, glasses=GlassCatalog(DATA / "catalog"))
+    variable = adtrace.Variable(0, "param", param)
+    with pytest.raises(ValueError, match="continuous variable"):
+        adtrace.trace_ad(system, [0.], [.1], [variable], [variable.value(system)])
+
+
+def test_unreconciled_gradient_ghost_path_is_reported():
+    from rtc.analysis.ghost import ghost_path
+
+    lens = zmx.parse_text(json.loads((DATA / "rod-0.4.json").read_bytes())["zmx"])
+    with pytest.raises(NotImplementedError, match="gradient-index"):
+        ghost_path(OpticalSystem(lens), 2, 1)

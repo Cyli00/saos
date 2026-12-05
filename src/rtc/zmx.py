@@ -261,6 +261,7 @@ class Lens:
     glass_lookup: Callable[[str, list[str]], Any] | None = None
     polarization: Polarization = field(default_factory=Polarization)
     coating_file: str = "COATING.DAT"
+    gradium_file: str = "PROFILE.GRD"
     _cells: dict = field(default_factory=dict, repr=False, compare=False)
     _cells_size: int = field(default=-1, repr=False, compare=False)
 
@@ -767,6 +768,8 @@ def _coatings_from_raw(lens: Lens) -> None:
         names = re.findall(r'"([^"]*)"', row) if row.startswith("COFN QF ") else row.split()[1:]
         if names:
             lens.coating_file = names[0]
+        if len(names) > 3 and names[3]:
+            lens.gradium_file = names[3]
     for surface in lens.surfaces:
         surface.coating = " ".join(surface.raw.get("COAT", "").split()[1:])
 

@@ -79,7 +79,13 @@ def _surface_type(name: str) -> Callable[[dict[str, Any]], None]:
         else:
             surface = p["surfaces"][0]
             surface["type"] = name
+            if name.startswith("gradient") or name == "gradium":
+                surface["material"] = {"gradient6": "ARS10", "gradient9": "SLS-2.0", "gradium": "G14SFN"}.get(name, "")
+                if name == "gradium":
+                    surface["params"] = {"par2": 1., "par8": 3.}
             params = {
+                "gradient1": {3: -.003}, "gradient3": {3: -.003, 6: .001},
+                "gradient12": {2: 2, 7: -.002, 8: -.004},
                 "toroidal": {1: 72, 13: 4, 14: 6, 18: 0.002},
                 "biconiczernike": {1: 75, 3: 4, 4: 6, 48: 0.002},
                 "abcd": {1: 1., 3: -.004, 4: 1., 5: .98, 7: -.003, 8: 1.},
