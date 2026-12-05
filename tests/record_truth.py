@@ -340,8 +340,10 @@ def main(argv: list[str] | None = None) -> int:
             record(zos)
         if args.what == "beams":
             import record_beams
+            import record_ghost
 
             record_beams.record(zos, args.variants)
+            record_ghost.record(zos, args.variants)
         if args.what == "rays":
             from record_rays import record
 
