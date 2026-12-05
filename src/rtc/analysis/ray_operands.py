@@ -200,7 +200,7 @@ for _names, _func, _summary in ((HIT, _hit, "指定面和波长的实光线量�
                                 (FAN, _fan, "像面横向像差对归一化瞳坐标的导数；Int2 波长"),
                                 (NORMAL, _surface_normal, "面上指定 X、Y 位置的法线数据")):
     for _name in _names:
-        register(_name, summary=_summary, reconciled=True)(partial(_func, name=_name))
+        register(_name, summary=_summary, reconciled=_name not in FAN)(partial(_func, name=_name))
 register("PLEN", summary="主波长光线在两序列面间的光程，含面相位", reconciled=True)(_plen)
 register("WLEN", summary="Int2 波长编号对应的微米数，0 取第一波长", reconciled=True)(_wave)
 for _name in BOUNDS:

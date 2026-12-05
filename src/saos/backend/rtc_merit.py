@@ -467,6 +467,10 @@ class Evaluator:
                     values[k] = float(rtc_math.evaluate(r, values))
                 else:
                     values[k] = float(self.backend.operand(r.type, r.int1, r.int2, r.data))
+                    if r.type in ("DXDX", "DXDY", "DYDX", "DYDY") and 0 < abs(values[k]) < .01:
+                        # 原生 ±0.001 瞳坐标差分与 rtc 最差相差 8.44e-12 镜头单位，接近零时相对精度不足。
+                        raise unsupported(f"row {k+1} {r.type}: ray-fan slope falls below the measured "
+                                          "0.01 lens-unit range for 1e-9 relative accuracy", [k+1])
             except SaosError as exc:
                 if exc.code == ErrorCode.BACKEND_UNSUPPORTED:
                     raise

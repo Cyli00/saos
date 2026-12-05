@@ -33,7 +33,7 @@ def test_ray_merit_jacobian_matches_central_design_differences(case):
     backend.merit_clear()
     pupil = [.2, .35, -.31, .25]
     rows = {**dict.fromkeys(ray.HIT, [2, 2, *pupil]), **dict.fromkeys(ray.NORMAL, [2, 0, -.2, .42, 1]),
-            **dict.fromkeys(ray.FAN, [0, 2, *pupil]), **dict.fromkeys(ray.BOUNDS, [1, 3, *pupil, 1]),
+            **dict.fromkeys(ray.FAN, [0, 2, .8, 1., .6, .65]), **dict.fromkeys(ray.BOUNDS, [1, 3, *pupil, 1]),
             "WLEN": [0, 1], "PLEN": [0, 3, *pupil], "MNAI": [2, 1, 2, 0, 0], "MXAI": [2, 1, 2, 0, 0]}
     backend.merit_add([dict(type=k, params=v, weight=1., target=2.) for k, v in rows.items()])
     jac = backend.merit_jacobian()
@@ -48,3 +48,13 @@ def test_ray_merit_jacobian_matches_central_design_differences(case):
         minus = np.array([r["value"] for r in backend.merit_rows()])
         backend.set_param(key, initial)
         np.testing.assert_allclose(analytic[:, j], (plus-minus)/(2*step), rtol=1e-3, atol=1e-5)
+
+
+def test_small_fan_slope_requires_native_precision():
+    from saos.protocol import ErrorCode, SaosError
+    backend = RtcBackend(FIXTURES / "cases/sequential.zmx", standalone=True)
+    backend.merit_clear()
+    with pytest.raises(SaosError, match="ray-fan slope") as err:
+        backend.merit_add([dict(type="DXDY",int2=3,data=[0.,0.,.41,-.22],weight=1.)])
+        backend.merit_value()
+    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED
