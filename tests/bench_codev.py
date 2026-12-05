@@ -1,8 +1,8 @@
-"""R9：CODE V AUT 与 rtc AD-DLS 的参考基准，终点统一交给 OpticStudio 测量。
+"""CODE V AUT 与 rtc 优化器的参考基准，终点默认由 OpticStudio 测量，可选 rtc 复测。
 
 显式运行才启动商业软件：uv run python tests/bench_codev.py --case iris --output <新目录>。
 只复用案例库；FLOA 先冻结为起点 EPD，两边变量均为首面曲率和最后空气间隔。
-两边评价函数权重不同，结果不用于准入；JSON 保留转换检查、命令、耗时及终点。
+--criterion center_weighted_spot 使用复色中心加权行与生产优化器，默认保留原先的主波长 AD 基准。
 """
 
 from __future__ import annotations
@@ -106,7 +106,11 @@ class CodeV:
         self.log.append({"command": command, "output": output})
         if FAILED.search(output):
             raise RuntimeError(f"CODE V AUT 失败：{output}")
-        return {"elapsed_s": time.monotonic() - start, "stopped_by": "timeout" if stopped else None}
+        errors = re.findall(r"ERR\. F\.\s*=\s*([0-9.eE+-]+)", output)
+        if not errors and not stopped:
+            raise RuntimeError("CODE V AUT produced no cycle error function")
+        return {"elapsed_s": time.monotonic() - start, "stopped_by": "timeout" if stopped else None,
+                "initial_error_um2": float(errors[0]) if errors else None, "final_error_um2": float(errors[-1]) if errors else None}
 
     def __exit__(self, kind, exception, traceback):
         if self.object is None:
@@ -201,9 +205,50 @@ class Context(KitMethods):
         self.backend, self.cache = backend, {}
 
 
-def run(case: str, output: Path, seconds: float, iterations: int, codev_home: Path) -> dict:
-    from saos.backend.zos import ZosBackend
+def _ad_design(output, seconds, iterations, system, variables, fields):
+    grid = np.asarray(pupil_grid(9))
+    rays = []
+    for hx, hy in fields:
+        block = trace(system, grid[:, 0], grid[:, 1], hx, hy)
+        keep = (block.error == 0) & (block.vig == 0)
+        if keep.sum() < 4:
+            raise ValueError(f"视场 {(hx, hy)} 可用光线不足 4 条")
+        rays += [(hx, hy, px, py) for px, py in grid[keep]]
+    design = TimedDesign(system, variables, rays=rays)
+    design.jacobian(design.values())
+    started = time.monotonic()
+    design.deadline = started + seconds
+    stopped = None
+    try:
+        lm(design, design.values(), max_iter=iterations)
+    except TimeoutError:
+        stopped = "timeout"
+    elapsed = time.monotonic() - started
+    rtc_endpoint = design.system_with(design.best).lens
+    rtc_lens.write(rtc_endpoint, output / "rtc.zmx")
+    return {"elapsed_s": elapsed, "stopped_by": stopped, "values": design.best.tolist(), "objective": design.cost}
 
+
+def _center_weighted_design(start_path, output, seconds, iterations, last):
+    from saos.backend import rtc_optim
+    from saos.backend.rtc import RtcBackend
+    from saos.backend.rtc_aut import center_weighted_spot_rows
+
+    b = RtcBackend(None, standalone=True)
+    try:
+        b.load(start_path)
+        rows = center_weighted_spot_rows(b.lens)
+        problem = rtc_optim.Problem(b, rows, ["1.curvature", f"{last}.thickness"])
+        run = rtc_optim.local(problem, iterations=iterations, deadline=time.monotonic() + seconds)
+        rtc_lens.write(b.lens, output / "rtc.zmx")
+        return {**rtc_optim.summary(run, problem), "values": problem.values().tolist(),
+                "initial_error_um2": 2e6 * run["initial"].merit ** 2, "final_error_um2": 2e6 * run["final"].merit ** 2}
+    finally:
+        b.close()
+
+
+def run(case: str, output: Path, seconds: float, iterations: int, codev_home: Path, measurement: str = "opticstudio",
+        criterion: str = "primary_spot") -> dict:
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     result = {"status": "incomplete", "case": case, "budget_s": seconds, "iterations_limit": iterations,
@@ -218,36 +263,24 @@ def run(case: str, output: Path, seconds: float, iterations: int, codev_home: Pa
         for surface in lens.surfaces:
             surface.solve_radius = surface.solve_thickness = 0
             surface.variable_params.clear()
-            for key in ("VDSZ", "VCON", "MAZH"):
+            surface.solves.clear()
+            for key in ("VDSZ", "VCON"):
                 surface.raw.pop(key, None)
         start_path = output / "start.zmx"
-        rtc_lens.write(lens, start_path)
+        waves = lens.active_wavelengths
+        # 转换宏收到第 N+1 个 WAVM 才提交已缓存的 N 个活动波长。
+        text = rtc_lens.dump(lens).replace("\nPWAV ", f"\nWAVM {len(waves) + 1} 0.55 0\nPWAV ", 1)
+        start_path.write_bytes(rtc_lens.BOM + text.encode("utf-16-le"))
         system = OpticalSystem(lens)
         variables = [Variable(0, "curvature"), Variable(len(system.items) - 2, "thickness")]
         sx, sy = system._field_scale()
         fields = [(x / sx if sx else 0.0, y / sy if sy else 0.0) for x, y, _ in lens.fields]
-        grid = np.asarray(pupil_grid(9))
-        rays = []
-        for hx, hy in fields:
-            block = trace(system, grid[:, 0], grid[:, 1], hx, hy)
-            keep = (block.error == 0) & (block.vig == 0)
-            if keep.sum() < 4:
-                raise ValueError(f"视场 {(hx, hy)} 可用光线不足 4 条")
-            rays += [(hx, hy, px, py) for px, py in grid[keep]]
-        design = TimedDesign(system, variables, rays=rays)
-        design.jacobian(design.values())
-        started = time.monotonic()
-        design.deadline = started + seconds
-        stopped = None
-        try:
-            lm(design, design.values(), max_iter=iterations)
-        except TimeoutError:
-            stopped = "timeout"
-        elapsed = time.monotonic() - started
-        rtc_endpoint = design.system_with(design.best).lens
-        rtc_lens.write(rtc_endpoint, output / "rtc.zmx")
-        result["rtc"] = {"elapsed_s": elapsed, "stopped_by": stopped,
-                         "values": design.best.tolist(), "objective": design.cost}
+        last = system.items[-2].index
+        if criterion == "center_weighted_spot":
+            result["objectives"]["rtc"] = "复色半格矩形采样，1/r 中心加权，相对主波长主光线的横向残差"
+            result["rtc"] = _center_weighted_design(start_path, output, seconds, iterations, last)
+        else:
+            result["rtc"] = _ad_design(output, seconds, iterations, system, variables, fields)
         macro = codev_home.resolve() / "macro" / "zemaxos_to_cv.seq"
         if not macro.is_file():
             raise FileNotFoundError(macro)
@@ -267,25 +300,60 @@ def run(case: str, output: Path, seconds: float, iterations: int, codev_home: Pa
             efl = cv.number("(EFL)")
             if not math.isclose(efl, firstorder.effl(system), rel_tol=1e-4, abs_tol=1e-6):
                 raise ValueError("CODE V 导入后一阶焦距不一致，基准不可比")
-            last = system.items[-2].index
+            wave_count = int(cv.number("(num w)"))
+            wavelengths = [cv.number(f"(wl w{i})") for i in range(1, wave_count + 1)]
+            weights = [cv.number(f"(wtw w{i})") for i in range(1, wave_count + 1)]
+            reference_wave = int(cv.number("(ref)"))
+            reference_nm = cv.number(f"(wl w{reference_wave})")
+            ordered = sorted(waves, reverse=True)
+            if (wave_count != len(ordered) or not np.allclose(wavelengths, [1000 * w for w, _ in ordered], rtol=0, atol=1e-7)
+                    or not np.allclose(np.asarray(weights) / sum(weights), np.asarray([v for _, v in ordered]) / sum(v for _, v in ordered))
+                    or not math.isclose(reference_nm, 1000 * waves[lens.primary_wave - 1][0], abs_tol=1e-7)):
+                raise ValueError(f"CODE V import wavelength mismatch: {wavelengths}, weights {weights}, reference {reference_nm} nm")
+            epd = cv.number("(epd)")
+            if not math.isclose(epd, lens.aperture_value, rel_tol=1e-8):
+                raise ValueError(f"CODE V import pupil mismatch: {epd} != {lens.aperture_value}")
             cv.command(f"ccy s1 0; thc s{last} 0")
             result["codev"] = cv.optimize(iterations)
             values = [cv.number("(CUY S1)"), cv.number(f"(THI S{last})")]
             result["codev"]["values"] = values
-            result["import"] = {"efl": efl, "fixed_epd_mm": lens.aperture_value, "geometry_agrees": True,
-                                 "ray_agreement": "未做 CODE V 逐条光线对账"}
-            endpoint = design.system_with(values).lens
+            result["import"] = {"efl": efl, "wavelengths_nm": wavelengths, "weights": weights, "reference_nm": reference_nm,
+                                "fixed_epd_mm": epd, "geometry_agrees": True, "ray_agreement": "未做 CODE V 逐条光线对账"}
+            endpoint = zmx.parse(start_path)
+            endpoint.surface(1).curvature, endpoint.surface(last).thickness = values
             rtc_lens.write(endpoint, output / "codev.zmx")
-        zos = ZosBackend()
+        if measurement == "rtc":
+            from saos.backend.rtc import RtcBackend
+
+            backend = RtcBackend(None, standalone=True)
+        elif measurement == "opticstudio":
+            from saos.backend.zos import ZosBackend
+
+            backend = ZosBackend()
+        else:
+            raise ValueError(f"unknown endpoint measurement backend {measurement!r}")
         try:
-            zos.start()
-            result["opticstudio"] = {"identity": zos.identity()}
+            backend.start()
+            result["endpoint_measurement"] = measurement
+            result[measurement if measurement == "opticstudio" else "rtc_spots"] = spots = {"identity": backend.identity()}
             for name in ("start", "rtc", "codev"):
-                zos.load(output / f"{name}.zmx")
-                result["opticstudio"][name] = Context(zos).spot(fields, wave=list(range(1, len(lens.active_wavelengths) + 1)),
-                                                               grid=15, refocus=False)
+                backend.load(output / f"{name}.zmx")
+                spots[name] = Context(backend).spot(fields, wave=list(range(1, len(lens.active_wavelengths) + 1)),
+                                                    grid=15, refocus=False)
         finally:
-            zos.close()
+            backend.close()
+        if criterion == "center_weighted_spot":
+            from saos.backend.rtc import RtcBackend
+            from saos.backend.rtc_aut import center_weighted_spot_rows
+            from saos.backend.rtc_merit import Evaluator
+
+            cross = RtcBackend(None, standalone=True)
+            try:
+                cross.load(output / "codev.zmx")
+                value = Evaluator(cross, center_weighted_spot_rows(cross.lens)).evaluate().merit
+                result["codev"]["rtc_error_at_codev_endpoint_um2"] = 2e6 * value**2
+            finally:
+                cross.close()
         result["status"] = "measured"
         return result
     except BaseException as exc:
@@ -299,15 +367,18 @@ def run(case: str, output: Path, seconds: float, iterations: int, codev_home: Pa
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", required=True, choices=("iris", "reflective"))
+    parser.add_argument("--case", required=True, choices=("sequential", "iris", "reflective"))
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--seconds", type=float, default=60.0)
     parser.add_argument("--iterations", type=int, default=40)
     parser.add_argument("--codev-home", type=Path, default=Path("C:/CodeV"))
+    parser.add_argument("--measure-with", choices=("opticstudio", "rtc"), default="opticstudio", help="backend for the common endpoint spot measurement")
+    parser.add_argument("--criterion", choices=("primary_spot", "center_weighted_spot"), default="primary_spot",
+                        help="rtc objective: legacy primary-wave AD-DLS or center-weighted polychromatic rows with the rtc production optimizer")
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or not 0 < args.seconds <= 3600 or not 1 <= args.iterations <= 10000:
         parser.error("seconds 必须在 (0, 3600]，iterations 必须在 [1, 10000]")
-    run(args.case, args.output, args.seconds, args.iterations, args.codev_home)
+    run(args.case, args.output, args.seconds, args.iterations, args.codev_home, args.measure_with, args.criterion)
 
 
 if __name__ == "__main__":
