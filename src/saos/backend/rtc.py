@@ -565,16 +565,18 @@ class RtcBackend(Backend):
         rtc 算不了的材料不算不一致，留给 _system_problems 报 BACKEND_UNSUPPORTED。"""
         from rtc.material import MaterialInvalid, MaterialUnsupported, resolve
 
-        env = self.lens.environment
+        view = self._lens_view()
+        source = view.surface(self._incident_surface(s).index)
+        env = source.local_environment or view.environment
         out = []
-        material = self._incident_surface(s).material
+        material = source.material
         try:
             medium = resolve(material, self._catalog(), self.lens.catalogs)
         except (MaterialInvalid, MaterialUnsupported):
             return out
         for w, ((um, _), n_zos) in enumerate(zip(self.lens.active_wavelengths, indices), 1):
             try:
-                n_rtc = float(medium.index(um, env))
+                n_rtc = float(medium.index(um, env, reference=view.environment))
             except (MaterialInvalid, MaterialUnsupported):
                 continue
             if abs(float(n_zos) - n_rtc) <= INDEX_TOL:
@@ -1066,13 +1068,13 @@ class RtcBackend(Backend):
         """面后介质在任意波长的折射率，与 INDX 同一条材料路径，不改镜头的波长表。玻璃专家在 rtc 实例上取当前材料的坐标用；
         OpticStudio 那边只能临时改波长表再读 INDX。
         The index after a surface at any wavelengths, by INDX's material path, leaving the wavelength table alone."""
-        from rtc.material import Environment, resolve
+        from rtc.material import resolve
 
-        s = self._incident_surface(self.lens.surfaces[self._index(ref)])
-        medium = _material_call(resolve, s.material, self._catalog(), self.lens.catalogs)
-        e = self.lens.environment
-        env = _material_call(Environment, e.temperature, e.pressure, e.adjust)
-        return [float(_material_call(medium.index, float(w), env)) for w in wavelengths_um]
+        view = self._lens_view()
+        s = view.surface(self._incident_surface(self.lens.surfaces[self._index(ref)]).index)
+        medium = _material_call(resolve, s.material, self._catalog(), view.catalogs)
+        env = s.local_environment or view.environment
+        return [float(_material_call(medium.index, float(w), env, reference=view.environment)) for w in wavelengths_um]
 
     def _indices(self, index: int) -> list[float | None]:
         """面后介质在各波长的折射率（同 OpticStudio 的 INDX）；算不出的波长为 None。"""
@@ -1094,10 +1096,11 @@ class RtcBackend(Backend):
             thermal.refresh(lens)
         names = {0: "Fixed", 1: "Variable", 2: "ConfigPickup", lens.thermal_code: "ThermalPickup"}
         operands = []
-        for j, (op, surface, par) in enumerate(lens.row_keys(), 1):
+        per_config = [lens.operand_cells(c) for c in range(1, count + 1)]
+        for j, cells in enumerate(zip(*per_config), 1):
+            op, surface, par = cells[0].op, cells[0].surface, cells[0].param
             if op == "MOFF":
                 continue
-            cells = [lens.cell(op, surface, c, par) for c in range(1, count + 1)]
             if op == "GLSS":
                 values: list[Any] = [cell.text for cell in cells]
             elif op == "THIC":
@@ -1120,11 +1123,10 @@ class RtcBackend(Backend):
         config, row = (int(v) for v in name.split("."))
         if not 1 <= config <= self.configuration_count():
             raise SaosError(ErrorCode.BAD_ARGS, f"configuration {config} out of range 1–{self.configuration_count()}")
-        op, surface, par = self._config_row(row)
-        cell = self.lens.cell(op, surface, config, par)
-        if cell is None:
+        cells = self.lens.operand_cells(config)
+        if not 1 <= row <= len(cells):
             raise SaosError(ErrorCode.BAD_ARGS, f"multi-configuration row {row} has no cell in configuration {config}")
-        return cell
+        return cells[row - 1]
 
     def config_cell_target(self, key: str) -> tuple[int, str]:
         """变量键 config.<c>.<r> 对应的 (面号, 面参数)，优化器按它定差分步长。"""
@@ -1164,9 +1166,7 @@ class RtcBackend(Backend):
         out = {}
         for r, (op, surface, par) in zip(rows, keys):
             for c in configs:
-                cell = lens.cell(op, surface, c, par)
-                if cell is None:
-                    raise SaosError(ErrorCode.BAD_ARGS, f"multi-configuration row {r} has no cell in configuration {c}")
+                cell = self._config_cell(f"{c}.{r}")
                 if op == "THIC" and cell.pickup is not None:
                     raise _unsupported(f"multi-configuration row {r} configuration {c} is a thickness pickup; rtc varies plain cells only")
                 if not lens.plain_configurations:
@@ -1186,6 +1186,7 @@ class RtcBackend(Backend):
         Configuration 1 is the lens as it is, the others follow it thermally at the given temperatures, as OpticStudio's
         Make Thermal does, without starting it. tce is the barrel's expansion (1e-6/K), written to every surface's TCED."""
         from rtc import thermal
+        from rtc.material import MaterialInvalid
 
         lens = self._designing("Make Thermal")
         # 单结构文件也可能带一行 MOFF（OpticStudio 的默认空行）
@@ -1212,7 +1213,7 @@ class RtcBackend(Backend):
             self.lens, self._view = lens, None
             self.config, self.held, self._dirty, self.unverified_paths = saved
             self._systems.clear()
-            if isinstance(exc, (thermal.ThermalUnsupported, ArithmeticError)):
+            if isinstance(exc, (thermal.ThermalUnsupported, MaterialInvalid, ArithmeticError)):
                 raise _unsupported(f"rtc: {exc}") from exc
             raise
 
@@ -1747,9 +1748,9 @@ class RtcBackend(Backend):
             out += [f"{i}.par{n}" for n in sorted(s.variable_params)]
             if self.material_vars.get(i, {}).get("mode") == "model":
                 out += [f"{i}.nd", f"{i}.vd"]
-        for j, (op, surface, par) in enumerate(lens.row_keys(), 1):
-            out += [f"config.{c}.{j}" for c in range(1, self.configuration_count() + 1)
-                    if (cell := lens.cell(op, surface, c, par)) is not None and cell.solve_code == 1]
+        per_config = [lens.operand_cells(c) for c in range(1, self.configuration_count() + 1)]
+        for j, cells in enumerate(zip(*per_config), 1):
+            out.extend(f"config.{cell.config}.{j}" for cell in cells if cell.solve_code == 1)
         return out
 
     def vary(self, surface: int, param: str, on: bool, mode: str | None = None, catalog: str | None = None) -> str:

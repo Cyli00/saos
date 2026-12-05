@@ -42,7 +42,9 @@ class Axis:
             keys = lens.row_keys()
             if not 1 <= self.number <= len(keys) or not 1 <= self.surface <= lens.num_configs:
                 raise ValueError("configuration row or number out of range")
-            return *keys[self.number-1], self.surface
+            if keys[self.number - 1][0] in ("TEMP", "PRES"):
+                return self.kind, self.number, self.surface
+            return *keys[self.number - 1], self.surface
         return self.kind, self.number
 
     def apply(self, lens, value):
@@ -78,9 +80,9 @@ class Axis:
                 raise ValueError("configuration numbers must be integers in the lens range")
             lens.current_config = int(value)
         elif self.kind == "configuration_value":
-            op, index, par, config = self.target(lens)
-            cell = lens.cell(op, index, config, par)
-            if cell is None or cell.solve_code not in (0, 1) or op in ("GLSS", "MOFF"):
+            self.target(lens)
+            cell = lens.operand_cells(self.surface)[self.number - 1]
+            if cell.solve_code not in (0, 1) or cell.op in ("GLSS", "MOFF"):
                 raise ValueError("configuration cell is not an independent numeric value")
             cell.value, cell.edited = value, True
         else:

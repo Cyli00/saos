@@ -48,6 +48,11 @@ class Catalog:
         object.__setattr__(self, "name", self.name.strip().upper())
 
 
+    @property
+    def is_mil(self) -> bool:
+        return len(self.name) == 6 and self.name.isascii() and self.name.isdecimal()
+
+
 @dataclass(frozen=True)
 class Model:
     nd: float

@@ -4,7 +4,7 @@
 记 ΔT = 目标结构温度 − 源结构温度，a = α·ΔT（α 是这一面的膨胀系数），b = TCE·ΔT（TCE 是间隔前一面的 TCED）：
 
 - 曲率 c' = c / (1 + a)；半口径、机械半口径 h' = h·(1 + a)；Par n（偶次项 r^(2n)）p' = p / (1 + a)^(2n−1)
-- α 的来源：目录玻璃取 AGF 的 ED 第 1 列；模型玻璃和空气中的反射镜取本面 TCED；
+- α 的来源：目录玻璃取 AGF 的 ED 第 1 列；模型玻璃、MIL、ZTG 和空气中的反射镜取本面 TCED；
   空气面和玻璃内的反射镜沿用前一面的 α；前一面没有 α（空气接空气、光阑）时这一面不缩放
 - 玻璃里的厚度 t' = t·(1 + a)
 - 其余间隔（空气，以及反射镜之后）t' = (t + z2 − z1)·(1 + b) − z2' + z1'，z 是两侧各自在接触半径处的矢高
@@ -24,7 +24,7 @@ from typing import Callable
 import numpy as np
 
 from . import geometry
-from .material.types import Catalog, Mirror, Model
+from .material.types import Catalog, Environment, Mirror, Model
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ class ThermalUnsupported(ValueError):
 def glass_alpha(spec, tce: float, expansion: Callable[[str], float]) -> float | None:
     """玻璃面的 α（1/K）；不是玻璃时返回 None。"""
     if isinstance(spec, Catalog):
-        return expansion(spec.name) * 1e-6
+        return tce if spec.is_mil or spec.name.endswith(".ZTG") else expansion(spec.name) * 1e-6
     if isinstance(spec, Model):
         return tce
     return None
@@ -139,6 +139,11 @@ def _literal(lens, op: str, index: int, config: int, param: int = 0, _seen: set 
     cell = lens.cell(op, index, config, param)
     if cell is None:
         return _base(lens, op, index, param)
+    return _number(lens, cell, _seen)
+
+
+def _number(lens, cell, _seen=None):
+    op, index, config = cell.op, cell.surface, cell.config
     code = cell.solve_code
     if code == lens.thermal_code:
         raise ThermalUnsupported(f"{op} 面 {index} 结构 {config}: 热跟随的源必须是固定值或变量")
@@ -149,13 +154,13 @@ def _literal(lens, op: str, index: int, config: int, param: int = 0, _seen: set 
     if code != CONFIG_PICKUP:
         raise ThermalUnsupported(f"{op} 面 {index} 结构 {config}: 求解码 {code} 没有规则")
     seen = set() if _seen is None else _seen
-    key = (op, index, param, config)
+    key = id(cell)
     if key in seen:
         raise ThermalUnsupported(f"多重结构拾取成环：{op} 面 {index} 结构 {config}")
     seen.add(key)
     scale, offset = cell.pickup_terms
     src = lens.pickup_cell(cell)
-    return scale * _literal(lens, src.op, src.surface, src.config, src.param, seen) + offset
+    return scale * _number(lens, src, seen) + offset
 
 
 def _glass_cell(lens, index: int, config: int):
@@ -184,8 +189,27 @@ def _nominal(lens, index: int, config: int) -> Nominal:
                    _literal(lens, "MCSD", index, config), params, s.tce * 1e-6)
 
 
-def _temperature(lens, config: int) -> float:
-    return _literal(lens, "TEMP", 0, config)
+def _environments(lens):
+    """每个单元格沿用前面的温压行；两种量各自的末行同时决定全局默认值。"""
+    environments = {}
+    for c in range(1, lens.num_configs + 1):
+        environment = Environment(_literal(lens, "TEMP", 0, c), _literal(lens, "PRES", 0, c), lens.environment.adjust)
+        environments[c] = environment
+        for cell in lens.operand_cells(c):
+            if cell.op == "TEMP":
+                environment = Environment(_number(lens, cell), environment.pressure, environment.adjust)
+            elif cell.op == "PRES":
+                environment = Environment(environment.temperature, _number(lens, cell), environment.adjust)
+            else:
+                environments[c, cell.op, cell.surface, cell.param] = environment
+    return environments
+
+
+def _temperature_change(lens, row, environments):
+    if environments is None:
+        environments = _environments(lens)
+    key = row.op, row.surface, row.param
+    return environments[row.config, *key].temperature - environments[row.source_config, *key].temperature
 
 
 def _expansion(lens) -> Callable[[str], float]:
@@ -209,14 +233,14 @@ def _alphas(lens, config: int) -> list[float | None]:
     return surface_alphas([_material(lens, s.index, config) for s in ordered], [s.tce * 1e-6 for s in ordered], _expansion(lens))
 
 
-def thickness_cell(lens, cell, alphas: list[float | None] | None = None, _seen: set | None = None) -> float:
+def thickness_cell(lens, cell, alphas: list[float | None] | None = None, _seen: set | None = None, environments=None) -> float:
     """一个热跟随厚度单元格的值。"""
     source, index = cell.source_config, cell.surface
     if alphas is None:
         alphas = _alphas(lens, source)
     s = lens.surface(index)
     t = _literal(lens, "THIC", index, source, _seen=_seen)
-    dt = _temperature(lens, cell.config) - _temperature(lens, source)
+    dt = _temperature_change(lens, cell, environments)
     spec = _material(lens, index, source)
     if isinstance(spec, (Catalog, Model)):
         return t * _factor(alphas[index] * dt)
@@ -224,12 +248,12 @@ def thickness_cell(lens, cell, alphas: list[float | None] | None = None, _seen: 
                          (alphas[index], alphas[index + 1]), t, dt)
 
 
-def thermal_value(lens, row, alphas: list[float | None]) -> float:
+def thermal_value(lens, row, alphas: list[float | None], environments=None) -> float:
     """一个热跟随单元格的值。"""
     if row.op == "THIC":
-        return thickness_cell(lens, row, alphas)
+        return thickness_cell(lens, row, alphas, environments=environments)
     source, index = row.source_config, row.surface
-    dt = _temperature(lens, row.config) - _temperature(lens, source)
+    dt = _temperature_change(lens, row, environments)
     target = scaled(_nominal(lens, index, source), alphas[index], dt)
     if row.op == "CRVT":
         return target.curvature
@@ -242,21 +266,19 @@ def thermal_value(lens, row, alphas: list[float | None]) -> float:
     raise ThermalUnsupported(f"{row.op} 面 {index}: 这一行没有热跟随规则")
 
 
-def _cell_value(lens, row, alphas: dict[int, list[float | None]]) -> float:
+def _cell_value(lens, row, alphas: dict[int, list[float | None]], environments) -> float:
     """一个数值单元格现在的值，所有读取入口都经这里求值。alphas 按源结构缓存。"""
     if row.solve_code != lens.thermal_code:
-        return _literal(lens, row.op, row.surface, row.config, row.param)
+        return _number(lens, row)
     source = row.source_config
     if source not in alphas:
         alphas[source] = _alphas(lens, source)
-    return thermal_value(lens, row, alphas[source])
+    return thermal_value(lens, row, alphas[source], environments)
 
 
 def resolve(lens, config: int):
     """结构 config 的完整状态（见 zmx.Lens.configured）。"""
     from dataclasses import replace
-
-    from .material.types import Environment
 
     if not 1 <= config <= max(1, lens.num_configs):
         raise ValueError(f"结构号 {config} 超出 1–{lens.num_configs}")
@@ -268,6 +290,7 @@ def resolve(lens, config: int):
         s.params = dict(s.params)
     by_index = {s.index: s for s in surfaces}
     alphas: dict[int, list[float | None]] = {}
+    environments = _environments(lens)
     for row in lens.mce:
         if row.config != config or row.op in ("MOFF", "TEMP", "PRES"):
             continue
@@ -278,8 +301,10 @@ def resolve(lens, config: int):
         target = by_index[row.surface]
         if row.op == "GLSS":
             target.material = _material(lens, row.surface, config)
+            local = environments[config, row.op, row.surface, row.param]
+            target.local_environment = local if local != environments[config] else None
             continue
-        value = _cell_value(lens, row, alphas)
+        value = _cell_value(lens, row, alphas, environments)
         if row.op == "PRAM":
             target.params[row.param] = value
         else:
@@ -288,18 +313,17 @@ def resolve(lens, config: int):
                 target.semi_fixed = True
             elif row.op == "MCSD":
                 target.mech_fixed = True
-    env = lens.environment
-    environment = Environment(_temperature(lens, config), _literal(lens, "PRES", 0, config), env.adjust)
-    return replace(lens, surfaces=surfaces, mce=[], num_configs=1, current_config=1, environment=environment, _cells={}, _cells_size=-1)
+    return replace(lens, surfaces=surfaces, mce=[], num_configs=1, current_config=1, environment=environments[config], _cells={}, _cells_size=-1)
 
 
 def refresh(lens) -> None:
     """把拾取和热跟随格的数值更新成现在算出来的（存盘前用；追迹不读这些缓存值）。"""
     alphas: dict[int, list[float | None]] = {}
+    environments = _environments(lens)
     for row in lens.mce:
         code = row.solve_code
         if code == lens.thermal_code and row.op not in ("GLSS", "CHZN"):
-            row.value = _cell_value(lens, row, alphas)
+            row.value = _cell_value(lens, row, alphas, environments)
             row.edited = True
         elif code == lens.thermal_code and row.op == "CHZN":
             row.value = 0.0
@@ -308,7 +332,7 @@ def refresh(lens) -> None:
             if source is not None and source.text != row.text:
                 row.text, row.edited = source.text, True
         elif code == CONFIG_PICKUP and row.op != "MOFF":
-            value = _cell_value(lens, row, alphas)
+            value = _cell_value(lens, row, alphas, environments)
             if value != row.value:
                 row.value, row.edited = value, True
 
@@ -421,14 +445,14 @@ def make(lens, temperatures: list[float], tce: float) -> None:
 ASPHERE_ROWS = 8
 
 
-def _renumber(lens, old_keys: list[tuple]) -> None:
+def _renumber(lens, old_cells) -> None:
     """行增减之后，跟随格的源行号改成新的行号。"""
-    new_number = {key: j for j, key in enumerate(lens.row_keys(), 1)}
+    new_number = {id(cell): j for j, cell in enumerate(lens.operand_cells(1), 1)}
     for row in lens.mce:
         if row.solve_code in (CONFIG_PICKUP, lens.thermal_code) and len(row.solve) > 4:
             source = int(row.solve[4])
-            if 1 <= source <= len(old_keys) and old_keys[source - 1] in new_number:
-                row.solve[4] = new_number[old_keys[source - 1]]
+            if 1 <= source <= len(old_cells) and id(old_cells[source - 1]) in new_number:
+                row.solve[4] = new_number[id(old_cells[source - 1])]
                 row.edited = True
 
 
@@ -441,7 +465,7 @@ def add_asphere_rows(lens, index: int) -> None:
     """Standard 换成 Even Asphere 后补上 PRAM 行，位置和求解码同 Make Thermal：跟在这一面的 MCSD 之后，结构 1 固定、其余热跟随。"""
     from .zmx import MCEOperand
 
-    old = lens.row_keys()
+    old = lens.operand_cells(1)
     at = max(k for k, r in enumerate(lens.mce) if r.op == "MCSD" and r.surface == index) + 1
     count = lens.num_configs
     rows = [MCEOperand(op="PRAM", surface=index, config=c, value=0.0, raw="", edited=True,
@@ -457,7 +481,7 @@ def add_asphere_rows(lens, index: int) -> None:
 
 def drop_asphere_rows(lens, index: int) -> None:
     """Even Asphere 换回 Standard：去掉这一面的 PRAM 行。"""
-    old = lens.row_keys()
+    old = lens.operand_cells(1)
     lens.mce[:] = [r for r in lens.mce if not (r.op == "PRAM" and r.surface == index)]
     lens._cells_size = -1
     _renumber(lens, old)

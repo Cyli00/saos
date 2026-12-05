@@ -185,7 +185,7 @@ class OpticalSystem:
         for s in sorted(lens.surfaces, key=lambda s: s.index):
             if s.index == 0:
                 continue
-            medium, n_material = self._medium(s.material)
+            medium, n_material = self._medium(s.material, s.local_environment)
             reflect = bool(getattr(medium, "reflect", False))
             if s.type == "COORDBRK":
                 if s.before or s.after or s.reverse_after:
@@ -256,12 +256,12 @@ class OpticalSystem:
         return result[:3, :3], result[:3, 3]
 
     # ---- 材料 ----
-    def _medium(self, spec) -> tuple[Medium, float]:
+    def _medium(self, spec, environment=None) -> tuple[Medium, float]:
         """面后介质与它在本波长下的折射率；同一 (材料, 波长) 只算一次。"""
         from .material import Model
 
-        env = self.lens.environment
-        key = (spec, tuple(self.lens.catalogs), env)
+        env = environment or self.lens.environment
+        key = (spec, tuple(self.lens.catalogs), env, self.lens.environment)
         # 模型玻璃的连续参数每步都变，跨系统缓存只保留目录材料。
         cacheable = not isinstance(spec, Model)
         entry = self._media.get(key) if cacheable else None
@@ -272,7 +272,7 @@ class OpticalSystem:
         medium, values = entry
         n = values.get(self.wavelength)
         if n is None:
-            n = values[self.wavelength] = float(medium.index(self.wavelength, env))
+            n = values[self.wavelength] = float(medium.index(self.wavelength, env, reference=self.lens.environment))
         return medium, n
 
     def packed(self):

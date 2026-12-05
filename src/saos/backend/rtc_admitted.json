@@ -38,6 +38,13 @@
     "catalog:8:thermal": "OpticStudio 24.1.0 INDX：54 个 LD 内点，最大差 0.0e+00，样品 [9]（2026-10-28，rtc fixtures/golden/material-indx，tests/test_material_golden.py 回归）",
     "catalog:9:fixed": "OpticStudio 24.1.0 INDX：16 个 LD 内点，最大差 0.0e+00，样品 [10]（2026-10-28，rtc fixtures/golden/material-indx，tests/test_material_golden.py 回归）",
     "catalog:9:pressure": "OpticStudio 24.1.0 INDX：16 个 LD 内点，最大差 0.0e+00，样品 [10]（2026-10-28，rtc fixtures/golden/material-indx，tests/test_material_golden.py 回归）",
-    "catalog:9:thermal": "OpticStudio 24.1.0 INDX：72 个 LD 内点，最大差 0.0e+00，样品 [10]（2026-10-28，rtc fixtures/golden/material-indx，tests/test_material_golden.py 回归）"
+    "catalog:9:thermal": "OpticStudio 24.1.0 INDX：72 个 LD 内点，最大差 0.0e+00，样品 [10]（2026-10-28，rtc fixtures/golden/material-indx，tests/test_material_golden.py 回归）",
+    "catalog:10:fixed": "OpticStudio 24.1.0 INDX：18 个 LD 内点，最大差 0.0e+00，样品 ['WP13-EX']（2026-12-05，tests/fixtures/rtc/grin_material/material-summary.json）",
+    "catalog:10:thermal": "OpticStudio 24.1.0 INDX：72 个 LD 内点，最大差 0.0e+00，样品 ['WP13-EX']（2026-12-05，tests/fixtures/rtc/grin_material/material-summary.json）",
+    "catalog:4:fixed": "OpticStudio 24.1.0 INDX：36 个 LD 内点，最大差 2.2e-16，样品 ['WP13-S2']（2026-12-05，tests/fixtures/rtc/grin_material/material-summary.json）",
+    "catalog:4:pressure": "OpticStudio 24.1.0 INDX：18 个 LD 内点，最大差 2.2e-16，样品 ['WP13-S2']（2026-12-05，tests/fixtures/rtc/grin_material/material-summary.json）",
+    "catalog:4:thermal": "OpticStudio 24.1.0 INDX：36 个 LD 内点，最大差 2.2e-16，样品 ['WP13-S2']（2026-12-05，tests/fixtures/rtc/grin_material/material-summary.json）",
+    "table:fixed": "OpticStudio 24.1.0 INDX：180 个 LD 内点，最大差 2.2e-16，样品 ['WP13TAB.ZTG', 'WP13T1.ZTG', 'WP13T2.ZTG', 'WP13T3.ZTG', 'WP13T4.ZTG']（2026-12-05，tests/fixtures/rtc/grin_material/material-summary.json）",
+    "table:pressure": "OpticStudio 24.1.0 INDX：270 个 LD 内点，最大差 6.7e-16，样品 ['WP13TAB.ZTG', 'WP13T1.ZTG', 'WP13T2.ZTG', 'WP13T3.ZTG', 'WP13T4.ZTG']（2026-12-05，tests/fixtures/rtc/grin_material/material-summary.json）"
   }
 }

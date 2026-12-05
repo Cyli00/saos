@@ -3,13 +3,16 @@
 import numpy as np
 
 from .agf import Glass
+from .table import Table
 
 
-def internal_transmission(glass: Glass, wavelength_um, distance_mm):
-    """由 AGF 的 IT 表求指定波长、路径长度的强度透过率。"""
+def internal_transmission(glass: Glass | Table, wavelength_um, distance_mm):
+    """由 AGF 的 IT 表或 ZTG 的吸收系数样条求指定波长、路径长度的强度透过率。"""
     distance = np.asarray(distance_mm)
     if not np.all(np.isfinite(distance)) or not np.isfinite(wavelength_um) or wavelength_um <= 0:
         raise ValueError("invalid internal transmission wavelength or distance")
+    if isinstance(glass, Table):
+        return glass.transmission(wavelength_um, distance)
     if not glass.it:
         return np.ones_like(distance, dtype=float)
     wave, trans, thick = np.asarray(glass.it).T
