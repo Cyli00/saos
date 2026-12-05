@@ -1,11 +1,8 @@
-"""OpticStudio ``.zmx`` 读取：只解析复现范围内用到的字段。
+"""读取 OpticStudio 顺序 .zmx。未识别的记录保存在 Surface.raw 或 Lens.raw 中。
 
-设计原则：
-- 只读。绝不写回 ``.zmx``（权威文件由 OpticStudio 保存）。
-- 未识别的关键字一律保留在 ``Surface.raw`` / ``Lens.raw`` 里，不静默丢弃，
-  这样扫描脚本能如实报告"文件里存在但我没处理"的东西。
-- XDAT 表按 ``XDAT_i == 参数(12+i)`` 处理（见 rtc.geometry 模块说明），
-  这是从三件镜头里 BICONICZ / TOROIDAL 的取值反推出来的，仍需 SSAG 实测确认。
+Lens.import_surface_dat 与 Lens.export_surface_dat 处理网格和扩展样条的外部文件。
+.zmx 的写出入口是 saos.backend.rtc_lens.write。XDAT 第 i 项对应面参数 12+i，
+网格数据由 GDAT 和 GARR 记录保存。字段约定和真值来源见 rtc.geometry。
 """
 
 from __future__ import annotations
@@ -17,6 +14,7 @@ from math import isfinite, pi
 from pathlib import Path
 from typing import Any, Callable
 
+from .grid_data import GridData, dat_output, dat_path
 from .tolerance.rows import Row as ToleranceRow
 from .solves import Solve, read_record
 from .textio import decode_text
@@ -114,6 +112,7 @@ class Surface:
     coating: str = ""
     coating_layers: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     coating_pickups: bool = False
+    grid: GridData | None = None
     component_records: list[str] = field(default_factory=list)
     grid_records: list[str] = field(default_factory=list)
 
@@ -361,6 +360,45 @@ class Lens:
     def active_wavelengths(self) -> list[tuple[float, float]]:
         """有效波长 (µm, 权重)：``FTYP`` 给出个数时只取前 N 个槽位。"""
         return self.wavelengths[: self.num_waves] if self.num_waves else self.wavelengths
+
+    def import_surface_dat(self, index, path, *, directory=None):
+        """导入网格或扩展样条，存盘时数值嵌入 .zmx。directory 可指定用户选择的数据目录。"""
+        s = self.surface(index)
+        if s.type in ("GRID_SAG", "GRID_PHA"):
+            s.grid = GridData.read_dat(path, lens_units=self.units, phase=s.type == "GRID_PHA", grid_directory=directory)
+            return
+        if s.type != "XCUSPLIN":
+            raise ValueError(f"{s.type} does not use a surface DAT file")
+        values = []
+        with dat_path(path, directory, "Data").open(encoding="ascii") as source:
+            for line in source:
+                fields = line.split()
+                if fields and not fields[0].startswith("!"):
+                    if len(values) >= 242:
+                        raise ValueError("too many Extended Cubic Spline DAT entries")
+                    values.append(float(fields[0]))
+        if not values or not all(map(isfinite, values)) or not 4 <= values[0] <= 240 or values[0] != int(values[0]):
+            raise ValueError("invalid Extended Cubic Spline point count or sag data")
+        if len(values) == 1:
+            values.append(1.)
+        if values[1] <= 0.:
+            raise ValueError("Extended Cubic Spline spacing must be positive")
+        s.params = {**{k: v for k,v in s.params.items() if k < 13}, **dict(enumerate(values, 13))}
+        s.extra = dict(enumerate(values, 1))
+
+    def export_surface_dat(self, index, path, *, unitflag=0):
+        """以 DAT 导出原生网格或扩展样条的参数。网格单位由 unitflag 指定，样条沿用镜头单位。"""
+        s = self.surface(index)
+        if s.type in ("GRID_SAG", "GRID_PHA") and s.grid is not None:
+            s.grid.write_dat(path, lens_units=self.units, unitflag=unitflag, phase=s.type == "GRID_PHA")
+            return
+        if s.type != "XCUSPLIN" or unitflag != 0:
+            raise ValueError(f"{s.type} has no exportable DAT in these units")
+        with dat_output(path) as out:
+            end = max(14+int(s.params.get(13, 4)), max(s.params, default=0))
+            for k in range(13, end+1):
+                default = 4. if k == 13 else 1. if k == 14 else 0.
+                print(f"{s.params.get(k, default):.17g}", file=out)
 
     def surface(self, index: int) -> Surface:
         for s in self.surfaces:
@@ -673,6 +711,12 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    for s in lens.surfaces:
+        if s.type == "GRID_PHA":
+            s.curvature = s.conic = 0.
+        if s.type in ("GRID_SAG", "GRID_PHA") and s.grid_records:
+            s.grid = GridData.from_native(s.grid_records)
+            s.grid_records = []
     _system_settings_from_raw(lens)
     _coatings_from_raw(lens)
     _polarization_from_raw(lens)

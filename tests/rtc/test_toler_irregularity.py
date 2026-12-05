@@ -84,3 +84,26 @@ def test_irregular_surface_endpoints_match_the_saved_merit_function():
             if end == "MIN" and row.op != "TIRR":
                 assert f"{row.op} requires surface 1 to be a Standard surface!" in run["report"]
                 assert saved_merit == pytest.approx(measure(source), rel=1e-9)
+
+
+@pytest.mark.parametrize("case", ("GRID_SAG_zern", "GRID_PHA", "XCUSPLIN", "QFREEFORM_mixed20",
+                                  "POLYNOMI_angle", "BINARY_3", "BINARY_4", "ZONEPLAT"))
+def test_tolerances_preserve_sampled_and_high_order_surfaces(case, tmp_path):
+    from saos.backend.rtc_lens import write
+
+    native = TRUTH.parents[2] / "surfaces2" / f"{case}.json"
+    lens = zmx.parse_text(json.loads(native.read_text(encoding="utf-8"))["zmx"])
+    original = lens.surface(1)
+    for row in (Row("TIRR", 1), Row("TEZI", 1, 5, int3=2)):
+        with pytest.raises(NotImplementedError, match=f"{row.op} on {original.type}"):
+            perturb(lens, row, .01)
+
+    trial = perturb(lens, Row("TTHI", 1, 1), .125)
+    path = tmp_path / "perturbed.zmx"
+    write(trial, path)
+    saved = zmx.parse(path).surface(1)
+    assert saved.type == original.type
+    assert saved.thickness == pytest.approx(original.thickness + .125)
+    assert {k: v for k, v in saved.params.items() if v} == {k: v for k, v in original.params.items() if v}
+    if original.grid is not None:
+        assert list(saved.grid.records()) == list(original.grid.records())

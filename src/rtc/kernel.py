@@ -23,11 +23,11 @@ import numpy as np
 from numba import config as _numba_config
 from numba import njit, prange, set_num_threads
 
-from . import alternate, freeform, ruled_grating, surface_series
+from . import alternate, freeform, grid_surface, polynomial_normal, ray_matrix, ruled_grating, sampled, surface_series
 from .surface_layout import ROW
 
 # 求交方式：平面（PARAXIAL、Fresnel）、闭式（STANDARD）、闭式初值加 Newton（EVENASPH）、括号保护 Newton（其余）
-PLANE, CONIC, ASPHERE, BRACKET, EXTRAPOLATED_INTERSECTION, DIFFRACT, ANAMORPHIC, CHEBYSHEV, ALTERNATE, REVERSE_SPHERE, RULED = range(11)
+PLANE, CONIC, ASPHERE, BRACKET, EXTRAPOLATED_INTERSECTION, DIFFRACT, ANAMORPHIC, CHEBYSHEV, ALTERNATE, REVERSE_SPHERE, RULED, ZONE_PLATE, ABCD, RETRO, POLYNOMIAL = range(15)
 # 面参数行布局
 CX, KX, CY, KY = 0, 1, 2, 3
 EVEN, XP, YP = 4, 12, 28       # α1..α8、x^1..x^16、y^1..y^16
@@ -75,6 +75,11 @@ def _sag(row, x, y, series=True):
         zy = y * (2.0 * cy + z * b / S) / Q
     else:
         zx = zy = 0.0
+    grid = (series is not None and len(row) > ROW and row[HAS_XY] != 0.0
+            and row[surface_series.BASIS] == grid_surface.GRID)
+    if grid:
+        grid_terms = grid_surface.evaluate(row, x, y, -1)
+        z, zx, zy = z + grid_terms[0], zx + grid_terms[1], zy + grid_terms[2]
     if row[HAS_EVEN] != 0.0:
         r2 = x2 + y2
         power = 1.0
@@ -86,7 +91,10 @@ def _sag(row, x, y, series=True):
                 zx += 2.0 * i * alpha * power * x
                 zy += 2.0 * i * alpha * power * y
             power *= r2
-    if row[HAS_XY] != 0.0:
+    if grid and row[surface_series.COUNT] != 0.0:
+        terms = surface_series._zernike(row, x, y, -1)
+        z, zx, zy = z + terms[0], zx + terms[1], zy + terms[2]
+    if row[HAS_XY] != 0.0 and not grid:
         if series is not None and len(row) > ROW:
             f, dx, dy = surface_series.gradient(row, x, y)
             z, zx, zy = z + f, zx + dx, zy + dy
@@ -313,7 +321,7 @@ def _conic(c, k, x0, y0, z0, l, m, n):
 
 @njit(**_JIT)
 def _intersect(mode, row, x0, y0, z0, l, m, n, series=True):
-    if mode in (PLANE, ANAMORPHIC):
+    if mode in (PLANE, ANAMORPHIC) or (series is not None and mode in (ZONE_PLATE, ABCD, RETRO)):
         return -z0 / n if n != 0.0 else math.nan
     if mode == CONIC:
         t, ok = _conic(row[CY], row[KY], x0, y0, z0, l, m, n)
@@ -396,6 +404,8 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
         ez, ex, ey, ef, ephi, egx, egy = np.zeros((7, P))
     else:
         ez = ex = ey = ef = ephi = egx = egy = T[:0, 0]
+    wavefront = isinstance(rows, tuple) and out.shape[2] > TANGENT
+    wave_correction = 0.
     c_phase = lam / (2.0 * math.pi)
     n_cur = n0
     opl = 0.0
@@ -470,6 +480,7 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             return math.nan, math.nan, 2, vig
         if vig == 0 and apertures[k, 0] != 0.0 and _clipped(apertures[k], X, Y):
             vig = index[k]
+        plate = isinstance(rows, tuple) and kind == ZONE_PLATE
         projection = 1.
         if isinstance(rows, tuple) and kind == RULED and row[surface_series.BASIS] == ruled_grating.grating.ELLIPTICAL2:
             projection = abs(nafter[k])
@@ -480,8 +491,20 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             zs, zx, zy = _sag(row, X, Y, series)
         # 走到面上的切向。平面求交时 F 不含矢高；Fresnel 的斜率只用于折射
         ix, iy = (0.0, 0.0) if lens or kind == PLANE else (zx, zy)
+        normal_x, normal_y = X, Y
+        phase_x, phase_y = X, Y
+        shear = 0.
+        if isinstance(rows, tuple) and kind == DIFFRACT and row[surface_series.BASIS] == grid_surface.GRID:
+            shear = row[surface_series.OBSCURATION]
+            phase_x, phase_y = X+shear*L/N, Y+shear*M/N
+        if plate:
+            ix = iy = 0.
         if P > 0 and not reverse:
             iz = zs
+            if isinstance(rows, tuple) and len(row) > ROW and row[surface_series.BASIS] == grid_surface.GRID and kind != DIFFRACT:
+                grid = grid_surface.parts(row, X, Y, -1)
+                ix += grid[7]-grid[1]
+                iy += grid[8]-grid[2]
             if extended_intersection or qfree:
                 iz, ix, iy = _sag(intercept, X, Y, series)
             if has_links:
@@ -494,6 +517,8 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                         ephi[j] += factor * phase
                         egx[j] += factor * projection * gx
                         egy[j] += factor * projection * gy
+                    if isinstance(rows, tuple) and kind == ABCD:
+                        continue
                     if col == FOCAL:
                         ef[j] += scale
                     elif kind == ANAMORPHIC and col == POWER_X:
@@ -501,7 +526,12 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     elif kind == ANAMORPHIC and col == POWER_Y:
                         egy[j] += scale
                     elif kind == DIFFRACT and col >= ROW:
-                        phase, gx, gy = surface_series.derivative(row, col, X, Y)
+                        if col == surface_series.OBSCURATION and row[surface_series.BASIS] == grid_surface.GRID:
+                            grid = grid_surface.parts(row, phase_x, phase_y, -1)
+                            phase = (grid[7]*L+grid[8]*M)/N
+                            gx, gy = (grid[3]*L+grid[6]*M)/N, (grid[4]*L+grid[5]*M)/N
+                        else:
+                            phase, gx, gy = surface_series.derivative(row, col, phase_x, phase_y)
                         factor = scale * row[ORDER]
                         ephi[j] += factor * phase
                         egx[j] += factor * gx
@@ -523,7 +553,7 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                 ay = T[j, 1] + t * T[j, 4]
                 az = local + t * T[j, 5]
                 rhs = ix * ax + iy * ay - az
-                if has_links:
+                if has_links and not plate:
                     rhs += ez[j]
                 dt = -rhs / Ft
                 if k > 0:
@@ -531,10 +561,41 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                 T[j, 0] = ax + L * dt
                 T[j, 1] = ay + M * dt
                 T[j, 2] = az + N * dt + dvz[k, j]
+        plate_step = 0.
+        if plate:
+            # 波带片在顶平面采样深度与法线，再沿原方向移到台阶上。
+            plate_step = zs/N
+            X += plate_step*L
+            Y += plate_step*M
+            zl += zs
+            Z += zs
+            if k > 0:
+                opl += abs(n_cur)*plate_step
+            for j in range(P):
+                dh = zx*T[j, 0]+zy*T[j, 1]+(ez[j] if has_links else 0.)
+                dt = (dh-plate_step*T[j, 5])/N
+                T[j, 0] += dt*L+plate_step*T[j, 3]
+                T[j, 1] += dt*M+plate_step*T[j, 4]
+                T[j, 2] += dh
+                if k > 0:
+                    T[j, 6] += abs(n_cur)*dt
         if arrive and k == last:
             return X, Y, error, vig
+        normal_d = T[:0, :2]
+        if isinstance(rows, tuple) and kind == POLYNOMIAL:
+            zx, zy, normal_d = polynomial_normal.slopes(
+                row[XP:FOCAL], XP, X, Y, zl, L, M, N, T, dvz[k], ptr[k], ptr[k+1], lvar, lcol, lmult)
+            if not math.isfinite(zx) or not math.isfinite(zy):
+                return math.nan, math.nan, index[k], vig
         n2 = nafter[k]
-        if reverse:
+        if isinstance(rows, tuple) and kind == ABCD:
+            X, Y, L, M, N = ray_matrix.apply(row, X, Y, L, M, N, n_cur, n2, T, ptr[k], ptr[k+1], lvar, lcol, lmult)
+        if isinstance(rows, tuple) and kind == RETRO and mirror[k]:
+            L, M, N = -L, -M, -N
+            for j in range(P):
+                T[j, 3], T[j, 4], T[j, 5] = -T[j, 3], -T[j, 4], -T[j, 5]
+        elif reverse or (isinstance(rows, tuple) and len(row) > ROW and row[surface_series.BASIS] == sampled.SPLINE
+                       and row[surface_series.EXTRAPOLATE] and X == 0. and Y == 0.):
             pass
         elif lens:
             # 近轴薄透镜（OpticStudio 24.1 实测，面后为 N-BK7、N-SF6 时差 ≤ 7e-18）：n'·tan u' = n·tan u − y/f
@@ -569,11 +630,13 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             Ax, Ay, Az = n1 * L, n1 * M, n1 * N
             diffractive = isinstance(rows, tuple) and row[NTERM] > 0.0 and row[ORDER] != 0.0
             gx = gy = gn = gxx = gxy = gyy = path_x = path_y = 0.0
+            gyx = 0.
+            grid_wave = False
             if diffractive:
                 if kind == RULED:
                     phi, gx, gy, gxx, gxy, gyy = ruled_grating.evaluated(row, X, Y, True)
                 else:
-                    phi, gx, gy, gxx, gxy, gyy = surface_series.evaluate(row, X, Y)
+                    phi, gx, gy, gxx, gxy, gyy = surface_series.evaluate(row, phase_x, phase_y)
                 factor = row[ORDER]
                 phi *= factor
                 factor *= projection
@@ -584,8 +647,16 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     path_y = ruled_grating.phase(row, X, Y+1e-24j)[0].imag * 1e24 * row[ORDER]
                 else:
                     path_x, path_y = gx, gy
+                gyx = gxy
+                if P and row[surface_series.BASIS] == grid_surface.GRID:
+                    grid = grid_surface.parts(row, phase_x, phase_y, -1)
+                    gyx = grid[6]*factor
+                    path_x, path_y = grid[7]*factor, grid[8]*factor
                 # 相位加到光程上（手册 §2.3.1.2.10）
                 opl += c_phase * phi
+                grid_wave = wavefront and row[surface_series.BASIS] == grid_surface.GRID
+                if grid_wave:
+                    wave_correction -= c_phase*phi
                 # ∇φ_t 是 (φx, φy, 0) 在切平面的投影：它和切向量 (1, 0, zx)、(0, 1, zy) 的内积正好是 φx、φy
                 gn = gx * nx + gy * ny
                 Ax += c_phase * (gx - gn * nx)
@@ -597,28 +668,42 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             R = math.sqrt(_max(disc, 0.0))
             sk = -an + root * R
             if P > 0:
-                zxx, zxy, zyy = _hessian(row, X, Y, zs, zx, zy, series)
+                zxx, zxy, zyy = _hessian(row, normal_x, normal_y, zs, zx, zy, series)
                 zyx = freeform.normal_cross(row, X, Y) if qfree else zxy
+                if isinstance(rows, tuple) and len(row) > ROW and row[surface_series.BASIS] == grid_surface.GRID and kind != DIFFRACT:
+                    grid = grid_surface.parts(row, X, Y, -1)
+                    zyx += grid[6]-grid[4]
                 for j in range(P):
                     dx, dy = T[j, 0], T[j, 1]
+                    if plate:
+                        dt = (T[j, 2]-dvz[k, j]-plate_step*T[j, 5])/N
+                        dx -= L*dt+plate_step*T[j, 3]
+                        dy -= M*dt+plate_step*T[j, 4]
                     dzx = zxx * dx + zyx * dy
                     dzy = zxy * dx + zyy * dy
                     if has_links:
                         dzx += ex[j]
                         dzy += ey[j]
+                    if isinstance(rows, tuple) and kind == POLYNOMIAL:
+                        dzx, dzy = normal_d[j]
                     dw = (zx * dzx + zy * dzy) / w
                     dnx = f * (-dzx / w + zx * dw / (w * w))
                     dny = f * (-dzy / w + zy * dw / (w * w))
                     dnz = -f * dw / (w * w)
                     dAx, dAy, dAz = n1 * T[j, 3], n1 * T[j, 4], n1 * T[j, 5]
                     if diffractive:
-                        dgx, dgy = gxx*dx + gxy*dy, gxy*dx + gyy*dy
+                        if shear:
+                            dx += shear*(T[j, 3]-L*T[j, 5]/N)/N
+                            dy += shear*(T[j, 4]-M*T[j, 5]/N)/N
+                        dgx, dgy = gxx*dx + gyx*dy, gxy*dx + gyy*dy
                         dop = path_x * dx + path_y * dy
                         if has_links:
                             dgx += egx[j]
                             dgy += egy[j]
                             dop += ephi[j]
                         T[j, 6] += c_phase * dop
+                        if grid_wave:
+                            T[j, 7] -= c_phase*dop
                         dgn = dgx * nx + gx * dnx + dgy * ny + gy * dny
                         dAx += c_phase * (dgx - dgn * nx - gn * dnx)
                         dAy += c_phase * (dgy - dgn * ny - gn * dny)
@@ -634,6 +719,23 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             L = (Ax + sk * nx) / n_out
             M = (Ay + sk * ny) / n_out
             N = (Az + sk * nz) / n_out
+            if diffractive and grid_wave:
+                # 带剪切的 Grid Phase：PLEN 按入射方向取样，波前按出射方向取样。
+                px, py = X+shear*L/N, Y+shear*M/N
+                grid = grid_surface.parts(row, px, py, -1)
+                scale = c_phase*row[ORDER]
+                wave_correction += scale*grid[0]
+                for j in range(P):
+                    dx = T[j, 0] + shear*(T[j, 3]-L*T[j, 5]/N)/N
+                    dy = T[j, 1] + shear*(T[j, 4]-M*T[j, 5]/N)/N
+                    T[j, 7] += scale*(grid[7]*dx+grid[8]*dy)
+                for link in range(ptr[k], ptr[k+1]):
+                    col = lcol[link]
+                    if col == surface_series.OBSCURATION:
+                        value = (grid[7]*L+grid[8]*M)/N
+                    else:
+                        value = grid_surface.parts(row, px, py, col)[0]
+                    T[lvar[link], 7] += scale*lmult[link]*value
             if isinstance(rows, tuple) and kind == ALTERNATE:
                 L, M, N = -L, -M, -N
                 for j in range(P):
@@ -651,6 +753,8 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             out[i, k, 4] = M * sg
             out[i, k, 5] = N * sg
             out[i, k, 6] = opl
+            if wavefront:
+                out[i, k, 7] = wave_correction
             place = slot[k]
             if place >= 0:
                 for j in range(P):
@@ -661,6 +765,8 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     out_t[i, place, j, 4] = T[j, 4] * sg
                     out_t[i, place, j, 5] = T[j, 5] * sg
                     out_t[i, place, j, 6] = T[j, 6]
+                    if wavefront:
+                        out_t[i, place, j, 7] = T[j, 7]
         if error != 0:
             return X, Y, error, vig
     return X, Y, error, vig
@@ -922,24 +1028,28 @@ def _rays(*arrays):
     return [np.ascontiguousarray(np.asarray(a, dtype=np.float64)).ravel() for a in arrays]
 
 
-def trace(packed: Packed, x0, y0, z0, d, tangents: Tangents | None = None):
+def trace(packed: Packed, x0, y0, z0, d, tangents: Tangents | None = None, *, wavefront=False):
     """追迹一批光线。返回 (out, error, vig, out_t)：out 形状 (光线, 面, 7)，列为 x, y, z, l, m, n, opl；
-    给了 tangents 时 out_t 形状 (光线, 记录的面, P, 7)，否则为 None。"""
+    给了 tangents 时 out_t 形状 (光线, 记录的面, P, 列数)，否则为 None。
+    wavefront=True 时追加第八列，记录有剪切 Grid Phase 的波前光程修正（镜头长度单位）。"""
     x0, y0, z0 = _rays(x0, y0, z0)
     d = np.ascontiguousarray(np.asarray(d, dtype=np.float64).reshape(-1, 3))
     n_ray, S = x0.size, packed.mode.size
-    out = np.full((n_ray, S, TANGENT), np.nan)
+    width = TANGENT + int(wavefront)
+    out = np.full((n_ray, S, width), np.nan)
     error = np.zeros(n_ray, np.int64)
     vig = np.zeros(n_ray, np.int64)
     if tangents is None:
-        seed = np.zeros((n_ray, 0, TANGENT))
+        seed = np.zeros((n_ray, 0, width))
         dvz, ptr, lvar, lcol, lmult = np.zeros((S, 0)), np.zeros(S + 1, np.int64), np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0)
         slot = np.full(S, -1, np.int64)
         out_t = np.zeros((n_ray, 0, 0, TANGENT))
     else:
         seed, dvz, ptr, lvar, lcol, lmult, slot = tangents
         seed = np.ascontiguousarray(np.asarray(seed, dtype=np.float64))
-        out_t = np.full((n_ray, int(slot.max(initial=-1)) + 1, seed.shape[1], TANGENT), np.nan)
+        if wavefront:
+            seed = np.pad(seed, ((0, 0), (0, 0), (0, 1)))
+        out_t = np.full((n_ray, int(slot.max(initial=-1)) + 1, seed.shape[1], width), np.nan)
     args = (packed.system, S - 1, x0, y0, z0, d, seed, dvz, ptr, lvar, lcol, lmult, out, out_t, slot, error, vig)
     if n_ray >= PARALLEL_MIN_RAYS:
         with _LOCK:
@@ -1007,6 +1117,8 @@ def intersect(mode: int, row, x0, y0, z0, l, m, n):
         row = row.copy()
         row[surface_series.EXTRAPOLATE] = 1.
     _intersect_rows(int(mode), row, x0, y0, z0, l, m, n, out)
+    if mode == ZONE_PLATE:
+        out += sag(row, x0+out*l, y0+out*m)[0]/n
     return out
 
 

@@ -4,7 +4,7 @@ import math
 
 from numba import njit
 
-from . import chebyshev, forbes, freeform, implicit, ruled_grating, zernike_sag
+from . import chebyshev, facets, forbes, freeform, grid_surface, implicit, ruled_grating, sampled, zernike_sag
 
 from .surface_layout import BASIS, RADIUS, OFFSET_X, OFFSET_Y, EXTRAPOLATE, OBSCURATION, COUNT, COEFF
 
@@ -100,7 +100,22 @@ def _zernike(row, x, y, term):
 @njit(**_JIT)
 def evaluate(row, x, y, term=-1):
     """返回附加矢高、两项梯度和三项 Hessian；指定项号时求该项的系数偏导。"""
-    if row[BASIS] >= ruled_grating.RADIAL:
+    if row[BASIS] == sampled.COSINE:
+        return sampled.odd_cosine(row, x, y, -1)
+    if row[BASIS] == sampled.SPLINE:
+        return sampled.spline(row, x, y, term)
+    if row[BASIS] == sampled.PERIODIC:
+        return sampled.periodic(row, x, y)
+    if row[BASIS] == grid_surface.GRID:
+        grid = grid_surface.evaluate(row, x, y, COEFF + term if term >= 0 else -1)
+        count = int(row[COUNT])
+        if count and term < count:
+            z = _zernike(row, x, y, term)
+            return z[0]+grid[0], z[1]+grid[1], z[2]+grid[2], z[3]+grid[3], z[4]+grid[4], z[5]+grid[5]
+        return grid
+    if row[BASIS] >= facets.EXTENDED:
+        return facets.evaluate(row, x, y)
+    if row[BASIS] >= ruled_grating.RADIAL or row[BASIS] <= ruled_grating.zoned.BINARY3:
         return ruled_grating.evaluated(row, x, y, False)
     if row[BASIS] in (freeform.OFFAXIS, freeform.QFREE, freeform.QFREE_INTERCEPT):
         return freeform.evaluate(row, x, y)
@@ -138,7 +153,24 @@ def evaluate(row, x, y, term=-1):
 
 @njit(**_JIT)
 def derivative(row, col, x, y):
-    if row[BASIS] >= ruled_grating.RADIAL:
+    if row[BASIS] == sampled.PERIODIC:
+        return sampled.periodic_derivative(row, x, y, col)
+    if row[BASIS] == sampled.COSINE:
+        return sampled.odd_cosine(row, x, y, col)[:3]
+    if row[BASIS] == grid_surface.GRID:
+        if col >= COEFF:
+            return evaluate(row, x, y, col-COEFF)[:3]
+        _, dx, dy, dxx, dxy, dyy = _zernike(row, x, y, -1)
+        if col == OFFSET_X:
+            return -dx, -dxx, -dxy
+        if col == OFFSET_Y:
+            return -dy, -dxy, -dyy
+        u, v = x-row[OFFSET_X], y-row[OFFSET_Y]
+        r = row[RADIUS]
+        return -(u*dx+v*dy)/r, -(dx+u*dxx+v*dxy)/r, -(dy+u*dxy+v*dyy)/r
+    if row[BASIS] >= facets.EXTENDED:
+        return facets.derivative(row, col, x, y)
+    if row[BASIS] >= ruled_grating.RADIAL or row[BASIS] <= ruled_grating.zoned.BINARY3:
         return ruled_grating.derivative(row, col, x, y, False)
     if row[BASIS] in (freeform.OFFAXIS, freeform.QFREE, freeform.QFREE_INTERCEPT):
         return freeform.derivative(row, col, x, y)
@@ -185,7 +217,9 @@ def derivative(row, col, x, y):
 
 @njit(**_JIT)
 def gradient(row, x, y):
-    if row[BASIS] >= ruled_grating.RADIAL:
+    if row[BASIS] >= facets.EXTENDED:
+        return facets.gradient(row, x, y)
+    if row[BASIS] >= ruled_grating.RADIAL or row[BASIS] <= ruled_grating.zoned.BINARY3:
         return ruled_grating.sag(row, x, y)
     if row[BASIS] in (freeform.OFFAXIS, freeform.QFREE, freeform.QFREE_INTERCEPT):
         return freeform.gradient(row, x, y)

@@ -211,3 +211,57 @@ def test_xdat_solve_fields_survive_save_and_block_unsupported_transform():
         tools.reverse_elements(lens, 1, 3)
     with pytest.raises(NotImplementedError, match="XDAT"):
         tools.scale_lens(lens, 2.)
+
+
+@pytest.mark.parametrize("name", [
+    "GRID_SAG", "GRID_PHA", "CUSPLINE", "XCUSPLIN", "QFREEFORM_mixed20", "POLYNOMI_angle",
+    "PERIODIC", "ODDCOSIN", "BINARY_3", "BINARY_4", "ZONEPLAT", "CFRESNEL", "XFRESNEL",
+    "GEN_FRES", "ABCDSURF", "RETROREF",
+])
+def test_surface_data_preserved_by_aperture_edit_and_dimensional_edits_refused(name, tmp_path):
+    directory = FIXTURES.parent / "surfaces2"
+    record = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
+    lens = zmx.parse_text(record["zmx"])
+    kind = lens.surface(1).type
+    source = directory / record["dat"] if "dat" in record else None
+    if source:
+        external = tmp_path / source.name
+        external.write_bytes(source.read_bytes())
+        lens.import_surface_dat(1, external)
+    snapshot = rtc_lens.dump(lens)
+    for edit in (lambda: tools.reverse_elements(lens, 1, 3), lambda: tools.scale_lens(lens, 2.),
+                 lambda: tools.make_focal(lens, 120.)):
+        with pytest.raises(NotImplementedError, match=kind):
+            edit()
+    assert rtc_lens.dump(lens) == snapshot
+    edited = tools.convert_semi_diameters(lens)
+    path = tmp_path / "edited.zmx"
+    rtc_lens.write(edited, path)
+    if source:
+        assert external.read_bytes() == source.read_bytes()
+        external.unlink()
+    restored = zmx.parse(path)
+    before, after = lens.surface(1), restored.surface(1)
+    assert after.type == kind and after.params == before.params
+    assert after.raw.get("FIMP") == before.raw.get("FIMP")
+    if before.grid is not None:
+        np.testing.assert_array_equal(after.grid.nodes, before.grid.nodes)
+    if source:
+        exported = tmp_path / "exported.DAT"
+        restored.export_surface_dat(1, exported)
+        restored.import_surface_dat(1, exported)
+        if before.grid is not None:
+            np.testing.assert_array_equal(restored.surface(1).grid.nodes, before.grid.nodes)
+        else:
+            assert restored.surface(1).params == before.params
+
+
+def test_grid_node_edit_replaces_native_records_once():
+    record = json.loads((FIXTURES.parent / "surfaces2" / "GRID_SAG.json").read_text(encoding="utf-8"))
+    lens = zmx.parse_text(record["zmx"])
+    nodes = lens.surface(1).grid.nodes
+    nodes[1, 2, 0] += .0125
+    saved = rtc_lens.dump(tools.convert_semi_diameters(lens))
+    assert saved.count("  GDAT ") == 1
+    assert saved.count("  GARR ") == nodes.shape[0] * nodes.shape[1]
+    np.testing.assert_array_equal(zmx.parse_text(saved).surface(1).grid.nodes, nodes)

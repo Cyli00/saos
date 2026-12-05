@@ -187,6 +187,7 @@ def replace_vignetting(lens):
 
 
 _REVERSIBLE_TYPES = ("STANDARD", "EVENASPH", "BINARY_2", "COORDBRK", "JONESMAT", "PARAXIAL", QTypeAsphere.kind)
+_SCALABLE_TYPES = (*_REVERSIBLE_TYPES, "NONSEQCO")
 
 
 def _has_xdat_solve(surface):
@@ -197,7 +198,7 @@ def _has_xdat_solve(surface):
 def _require_transform(surface, supported, operation):
     if surface.type not in supported:
         raise NotImplementedError(f"{operation} of {surface.type}")
-    if surface.grid_records or surface.raw.get("FIMP", "").split()[1:]:
+    if surface.grid is not None or surface.grid_records or surface.raw.get("FIMP", "").split()[1:]:
         raise NotImplementedError(f"{operation} of an imported surface data file")
     if _has_xdat_solve(surface):
         raise NotImplementedError(f"{operation} of an XDAT coefficient solve")
@@ -263,7 +264,7 @@ def scale_lens(lens, factor=None, *, focal_length=None):
     if result.field_type in ("OP1", "OP2", "OP3"):
         result.fields = [(x * factor, y * factor, w) for x, y, w in result.fields]
     for s in result.surfaces:
-        _require_transform(s, (*_REVERSIBLE_TYPES, "NONSEQCO"), "scaling")
+        _require_transform(s, _SCALABLE_TYPES, "scaling")
         if s.type == QTypeAsphere.kind:
             s.params[QTypeAsphere.radius_param] = QTypeAsphere(s).radius()
         if s.type == "NONSEQCO":
@@ -337,6 +338,8 @@ def effective_focal_length(lens):
 
 def make_focal(lens, focal_length):
     """以当前主波长的有效焦距求倍率，整体缩放至指定焦距。"""
+    for s in lens.surfaces:
+        _require_transform(s, _SCALABLE_TYPES, "make focal")
     return scale_lens(lens, focal_length / effective_focal_length(lens))
 
 
@@ -502,10 +505,10 @@ def reverse_elements(lens, first, last):
     block = result.surfaces[first:last + 1]
     if any(s.type == "NONSEQCO" for s in block):
         raise NotImplementedError("reversal of non-sequential component objects")
-    if len(block) == 1:
-        return result
     for s in block:
         _require_transform(s, _REVERSIBLE_TYPES, "element reversal")
+    if len(block) == 1:
+        return result
     mirrors = sum(s.mirror for s in block)
     sign = 1 if mirrors % 2 else -1
     mapping = {i: first + last - i if first <= i <= last else i for i in range(len(result.surfaces))}

@@ -1,5 +1,8 @@
 # TODO
-- 鬼像：24.1 公开接口未能导出 Ghost Focus Generator 原表或 GH 镜头。已用独立光线测得斜率、F 数和 EFL 大小，单反射点列与 MakeDoublePass 的六环采样对齐；仍需核对原表自身的列约定与采样。混合镜头 GPIM 导致真机退出。无镀膜辐照度已用 GAOI/RAID 和实际交点复核，待接镀膜/偏振后端的方向相关反射与透射。
+- 偏斜高斯光束：折叠镜头同顶点平面镜附近的四个弱曲率半径和腰位读数略超 1e-9 相对差。真机对等价反射的半径读数变化可达 2.58e-9。
+- 单模光纤：补齐两轴均截去瞳采样边缘、带位姿处方的非零重叠、浸没或弯曲接收面，以及离轴、反向或虚出瞳球面参考的 Huygens 耦合。核对快速法和 Huygens 小复振幅分量的剩余尾差，以及大于 256 的入瞳采样；有限源瞄准与视场渐晕因子的源功率归一化仍待测。
+- POP 的 FICP 已用保存的终面场重算。仅有镜头处方时仍缺 POP 设置读取与逐面物理光学传播。
+- 鬼像：24.1 公开接口未能导出 Ghost Focus Generator 原表或 GH 镜头。已用独立光线测得斜率、F 数和 EFL 大小，单反射点列与 MakeDoublePass 的六环采样对齐；仍需核对原表自身的列约定与采样。混合镜头 GPIM 导致真机退出。无镀膜辐照度已用 GAOI/RAID 和实际交点复核，镀膜双反射通量已对到独立展开镜头的 CODA。
 - 近轴高斯光束：轴向矩形平板组已通过原生文件入口对账；通用 rtc 后端仍不能载入混合镜头。其他非序列物体及其逐光线交互待内核支持。
 
 - 并发评估已有 `ctx.map` 和 `saos scan`（许可证上限 8 个实例）。暂缓：与 CPU 线程数配套的每实例优化线程分配。等真实任务需要时再做。
@@ -51,8 +54,9 @@
 - **遮挡**：窗口和报告叠画了遮挡折线，没做人工核对；实体交叠检查不扣除遮挡区。
 - **光阑半口径变量**只在内存里，存盘只留数值。**换料变量**同样只在内存里：缺一份 OpticStudio 存盘样本，重新加载后要重新 `opt vary --param material`。
 - **局部优化加速**（基线用 `tests/bench_rtc_optim.py` 测，2026-11-06：38 个变量、192 个残差，一次求值 4.8 ms，其中内核追迹只占 0.57 ms；雅可比 190 ms，占一次迭代的 87%）：切向导数（`rtc.adtrace`）接进 `rtc_optim`，先接 TRAC/TRAR/OPDX 残差行，要补 OPD 参考球、OPDX 的 piston 与倾斜、质心组、求解和模型玻璃的导数；差分时冻结自动半口径，只在评价函数不依赖半口径、也没有浮动孔径时做。切向没有差分噪声（带边界的 OPDX 案例里差分雅可比个别列相对差到 2.35e-2）。
-- **顺序自由曲面**（OpticStudio 24.1，2026-12-05）：二维 Q-Type Freeform 已对到四阶，五阶及以上需要复现真实求交、法线及近轴项的映射。八阶的 43 个单项已做黑盒测量；公开递推对 m≥2、n≥2 与实测不符，m=1 的部分余弦项另影响 EFFL。`POLYNOMI` 八个纯 X/Y 偶次系数的网格矢高已对上，斜入射像面残差 3.43e−8 mm；继续查原生求交迭代取法线的位置。24.1 的公开枚举只有 Polynomial 和 Extended Polynomial，CODE V 的 XYP 可转换为后者。Alternate Even/Odd 下游含坐标断点、非球面或反射时的逆向交点和波前均待测。
-- **衍射与数据曲面**：普通 Fresnel 第一、二面的实光线已在后端放行。第二面只计几何光程时 PLEN 最大差 0.0422 mm，试验积分的 OPDX 仍差 1.69e−6 波，波前接口拒绝。环形 Zernike Phase 的真机第 81 项可读，第 92 项 SPHS 使本实例断开，rtc 暂仅准入 80 项；继续测 Extended/Generalized/Cylinder Fresnel、Binary 3/4、Zone Plate、体全息。Grid Sag/Phase 的 DAT 插值、Cubic/Extended Cubic Spline、Periodic、Odd Cosine、ABCD、Retro Reflect、Slide 与 Lenslet Array 待实现。
+- **顺序自由曲面**：Alternate Even/Odd 下游含坐标断点、非球面或反射时的逆向交点和波前均待测。
+- **衍射面的光程与波前**：普通、Extended、Generalized、Cylinder Fresnel 的第一、第二面实光线已对账。第二面仅计几何光程的 PLEN 差分别为 0.0422、0.08993、0.00260、0.04646 mm。普通 Fresnel 按瞳坐标积分的三波长 OPDX 仍差 2.21e−6 波，四型波前接口均拒绝。ABCD 的波前定义待测。环形 Zernike Phase 暂准入 80 项，真机第 81 项可读，第 92 项 SPHS 使实例断开。体全息待测。
+- **Slide 与 Lenslet Array**：Slide 的外部 RGB 位图、像素边界、24 个波长的强度和偏振振幅已测。批量追迹、Jones 场和衍射瞳需共用逐面透射率。Lenslet Array 使用用户自定义面 DLL，留待该接口接入。
 - **后续媒质及自定义面**：Gradient 1–12、Gradium、Grid Gradient、双折射、NURBS、TrueFreeForm 与用户自定义面待测。
 - 顺序特殊面的出瞳直径待严格对账。Elliptical Grating 1/2 与 Variable Line Space Grating 的 EXPD 最大差 9.73e−5 mm（Elliptical Grating 2）。Conjugate、Elliptical Grating 1、Variable Line Space Grating 的逐面 PARY/PATY 已核对特殊面在首面时的轴上 Y 瞳光线；非零视场、X 瞳和多个特殊面组合仍缺真值。
 - **材料**：色散公式 4、10 没有真实目录样品，只有合成系数的观测；ZTG/MIL、GRIN、双折射、逐面局部环境、TCE 几何缩放没接入。

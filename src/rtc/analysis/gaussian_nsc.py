@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import zmx
-from ..material import material_spec, resolve
+from ..material import MaterialSpec, material_spec, resolve
 from ..system import OpticalSystem, paraxial_rays
 
 
@@ -19,6 +19,7 @@ class Plate:
     exit_z: float
     widths: tuple[float, float, float, float]
     index: float
+    material: MaterialSpec = None
 
     def exit_height(self, height, slope, axis):
         j = 0 if axis == "x" else 1
@@ -66,18 +67,18 @@ def _plate(surface, lines, system):
     medium = resolve(spec, system.glasses, system.lens.catalogs)
     if medium.reflect:
         raise NotImplementedError("reflecting NSC volume")
-    return Plate(front, length, exit_z, dims, float(medium.index(system.wavelength, system.lens.environment)))
+    return Plate(front, length, exit_z, dims, float(medium.index(system.wavelength, system.lens.environment)), spec)
 
 
-def _native_system(path, wave):
+def _native_system(path, wave, analysis="ParaxialGaussianBeam"):
     """解出指定波长的序列面及单独传递的平板组，保留原面号。"""
     text = zmx.decode_zmx_bytes(Path(path).read_bytes())
     lens = zmx.parse_text(text)
     if lens.raw.get("MODE", "MODE SEQ").split()[1] != "SEQ":
-        raise NotImplementedError("ParaxialGaussianBeam is unavailable in non-sequential mode")
+        raise NotImplementedError(f"{analysis} is unavailable in non-sequential mode")
     wave = operator.index(wave) or lens.primary_wave
     if not 1 <= wave <= len(lens.active_wavelengths):
-        raise ValueError("Gaussian beam wavelength out of range")
+        raise ValueError(f"{analysis} wavelength out of range")
     wavelength = lens.wavelengths[wave - 1][0]
     groups = {s.index: s for s in lens.surfaces if s.type == "NONSEQCO"}
     if not groups:

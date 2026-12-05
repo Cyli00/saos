@@ -8,8 +8,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from .. import kernel
+from ..coating import lens_catalog
 from ..trace import RayBlock, launched, trace
 from .ghost import GhostPath, ghost_path, spot_radius
+from .ghost_coating import coated_power
 from .sampling import require_uniform_pupil
 from .spot import _grid
 
@@ -63,14 +65,19 @@ def _power(path, block, interfaces, reflectance):
     return power
 
 
-def ghost_image(system, first, second, *, hx=0., hy=0., density=12, reflectance=None):
+def ghost_image(system, first, second, *, hx=0., hy=0., density=12, reflectance=None, catalog=None):
     """同一物理入瞳在名义镜头和双反射镜头上的轴外/轴上实光线。density 为单位半径上的方格数，格心等权。
     在 RMS 等效圆盘上以通量除面积估计两像的平均辐照度比，几何点像或名义像无能量时返回 None。
-    保留往返路段的实际介质；忽略玻璃吸收，原有反射镜视为无损。可传入函数
+    保留往返路段的实际介质。存在镀膜或传入 CoatingFile 时按入射方向累计膜层的偏振透射、反射及玻璃吸收。
+    无镀膜的默认几何估计忽略玻璃吸收，原有反射镜视为无损。可传入函数
     reflectance(原面号, 入射折射率, 另一侧折射率, 角余弦数组) 指定反射率。透射通过光路反向的互易反射率计算。
     折射率跳变处若通过理想透镜或衍射偏转光线，则无法从出射角反推菲涅耳入射角。
     """
     require_uniform_pupil(system.lens)
+    if catalog is not None and reflectance is not None:
+        raise ValueError("choose either a coating catalog or a scalar reflectance callback")
+    if reflectance is None and catalog is None and any(it.surface.coating for it in system.items):
+        catalog = lens_catalog(system.lens)
     density = operator.index(density)
     if not 1 <= density <= 128 or not np.isfinite([hx, hy]).all():
         raise ValueError("require a finite field and pupil density 1–128")
@@ -90,14 +97,18 @@ def ghost_image(system, first, second, *, hx=0., hy=0., density=12, reflectance=
     start = launched(system, vx, vy, hx, hy, None)
     nominal = trace(system, px, py, hx, hy, start=start)
     ghost = trace(path.system, px, py, hx, hy, start=start)
-    if reflectance is None:
-        def reflectance(surface, n1, n2, cosine):
-            return uncoated_reflectance(n1, n2, cosine)
     direct = GhostPath(system, tuple(it.index for it in system.items), ())
-    interfaces = {path.bounces[0]: (abs(system.n_before(first - 1)), abs(system.items[first - 1].n_after)),
-                  path.bounces[1]: (abs(system.items[second - 1].n_after), abs(system.n_before(second - 1)))}
-    power = _power(path, ghost, interfaces, reflectance)
-    nominal_power = float(_power(direct, nominal, {}, reflectance).mean())
+    if catalog is not None:
+        power = coated_power(system, path, ghost, start, catalog)
+        nominal_power = float(coated_power(system, direct, nominal, start, catalog).mean())
+    else:
+        if reflectance is None:
+            def reflectance(surface, n1, n2, cosine):
+                return uncoated_reflectance(n1, n2, cosine)
+        interfaces = {path.bounces[0]: (abs(system.n_before(first - 1)), abs(system.items[first - 1].n_after)),
+                      path.bounces[1]: (abs(system.items[second - 1].n_after), abs(system.n_before(second - 1)))}
+        power = _power(path, ghost, interfaces, reflectance)
+        nominal_power = float(_power(direct, nominal, {}, reflectance).mean())
     ghost_power = float(power.mean())
     nominal_rms, ghost_rms = spot_radius(nominal), spot_radius(ghost)
     ratio = None

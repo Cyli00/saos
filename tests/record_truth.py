@@ -2,10 +2,12 @@
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
+    uv run python tests/record_truth.py surfaces2 [变体 ...] → tests/fixtures/rtc/surfaces2/
     uv run python tests/record_truth.py surfaces [变体 ...] → tests/fixtures/rtc/surfaces/
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
     uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
+    uv run python tests/record_truth.py beams2 [ghost|skew|fiber] [--codev] → tests/fixtures/rtc/beams2/
     uv run python tests/record_truth.py beams [案例 ...]    → tests/fixtures/rtc/beams/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
     uv run python tests/record_truth.py toler [wizard|perturb|sensitivity|inverse|monte_carlo|criteria] [案例 ...] [--codev]
@@ -306,17 +308,24 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils", "beams",
-                                         "modes", "toler"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils",
+                                         "beams", "beams2", "modes", "surfaces2", "toler"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
-    parser.add_argument("--codev", action="store_true", help="also cross-check wave MTF or utils higher-order aberrations or toler differential sensitivity on CODE V")
+    parser.add_argument("--codev", action="store_true", help="also record the CODE V cross-check (wave, utils, beams2 or toler)")
     args = parser.parse_args(argv)
-    if args.codev and args.what not in ("wave", "utils", "toler"):
-        parser.error("--codev is only available with wave, utils or toler")
+    if args.codev and args.what not in ("wave", "utils", "beams2", "toler"):
+        parser.error("--codev is only available with wave, utils, beams2 or toler")
+    if args.what == "beams2" and (unknown := set(args.variants) - {"ghost", "skew", "fiber"}):
+        parser.error(f"unknown beams2 groups: {sorted(unknown)}")
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
             else _chosen(wave_truth.variants(), args.variants) if args.what == "wave"
             else _chosen(case_variants.GEOMETRY, args.variants) if args.what == "geometry"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
+    if args.what == "surfaces2":
+        import surface2_truth
+
+        if unknown := set(args.variants) - surface2_truth.VARIANTS.keys():
+            parser.error(f"unknown surfaces2 variants: {sorted(unknown)}")
     if args.what == "surfaces" and (unknown := set(args.variants) - surface_truth.VARIANTS.keys()):
         parser.error(f"unknown surfaces: {sorted(unknown)}")
     recorders = []
@@ -373,6 +382,26 @@ def main(argv: list[str] | None = None) -> int:
                         toler_reports_truth.record(zos, name, folder, groups=report)
                     if "criteria" in groups:
                         toler_reports_truth.record_criteria(zos, name, Path(folder))
+        if args.what == "beams2":
+            import record_fiber
+            import record_fiber_alignment
+            import record_fiber_inputs
+            import record_pop_fiber
+            import record_pop_cases
+            import record_ghost_coated
+            import record_skew
+
+            groups = args.variants or ["ghost", "skew", "fiber"]
+            if "ghost" in groups:
+                record_ghost_coated.record(zos)
+            if "skew" in groups:
+                record_skew.record(zos)
+            if "fiber" in groups:
+                record_fiber.record(zos, ())
+                record_fiber_alignment.record(zos)
+                record_fiber_inputs.record(zos)
+                record_pop_fiber.record(zos)
+                record_pop_cases.record(zos)
         if args.what == "utils":
             import utils_truth
 
@@ -397,6 +426,10 @@ def main(argv: list[str] | None = None) -> int:
             from record_rays import record
 
             record(zos, args.variants)
+        if args.what == "surfaces2":
+            for name in args.variants or surface2_truth.VARIANTS:
+                surface2_truth.record(zos, name, FIXTURES / "surfaces2", _cells, rtc_roundtrip=True)
+                print(f"[{name}] recorded", flush=True)
         if args.what == "surfaces":
             for name in args.variants or surface_truth.VARIANTS:
                 surface_truth.record(zos, name, FIXTURES / "surfaces", _cells)
@@ -441,8 +474,12 @@ def main(argv: list[str] | None = None) -> int:
         import toler_codev_truth
 
         toler_codev_truth.record(FIXTURES / "toler" / "differential")
-    elif args.codev:
+    elif args.codev and args.what == "wave":
         wave_truth.codev_mtf()
+    elif args.codev and args.what == "beams2":
+        import record_fiber_codev
+
+        record_fiber_codev.record()
     return 0
 
 
