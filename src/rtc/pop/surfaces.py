@@ -10,6 +10,7 @@ from ..analysis.pop_fiber import PopField
 from ..coating import CoatingFile, lens_catalog
 from ..polarization import _transfer
 from .beam import BeamPlane, Pilot
+from .reference import reference_path, sample_area_ratio
 
 
 def _rays(local, x, y, cx, cy):
@@ -31,13 +32,6 @@ def _pilot_after(local, pilots, scales, wavelength):
     powers[(curve == 0) & (abs(powers - 1e-10) < 1e-20)] = 0.
     q = 1/(powers - 1j * wavelength/(np.pi*(widths * scales)**2))
     return tuple(Pilot(v.real, v.imag, math.sqrt(wavelength*v.imag/np.pi)) for v in q)
-
-
-def _phase_path(x, y, u, v, pilots):
-    cx, cy = [(1/complex(p.position, p.rayleigh)).real for p in pilots]
-    px, py = pilots
-    sphere = (u*u*cx + v*v*cy)/(1 + np.sqrt(1 + (u*cx)**2 + (v*cy)**2))
-    return sphere + .5*(x*x*(1/px.reference_radius-cx) + y*y*(1/py.reference_radius-cy))
 
 
 def _jones(system, k, rays, incoming, field):
@@ -86,7 +80,7 @@ def surface_transfer(system, k, beam):
     rays, incoming, vignetted = _rays(local, x, y, cx, cy)
     xh, yh, sag, l, m, n, _ = rays.transpose(2, 0, 1)
     u, v = xh-sag*l/n, yh-sag*m/n
-    ix, iy = nx//2 + 1 + nx//32, ny//2 + 1 + ny//32
+    ix, iy = nx//2 + 2 + nx//64, ny//2 + 2 + ny//64
     scales = np.array([u[ny//2, ix]/x[ny//2, ix], v[iy, nx//2]/y[iy, nx//2]])
     wavelength = system.wavelength*.001/n2
     after = _pilot_after(local, before, scales, wavelength)
@@ -96,9 +90,9 @@ def surface_transfer(system, k, beam):
     if it.type == "PARAXIAL":
         from .ideal import ideal_path
         optical_path += ideal_path(it, n1, n2, x, y, rays, before)
-    aberration = (n2*_phase_path(x, y, u, v, after)-n1*_phase_path(x, y, x, y, before))-optical_path
-    jac = (np.gradient(u, field.dx, axis=1)*np.gradient(v, field.dy, axis=0)
-           - np.gradient(v, field.dx, axis=1)*np.gradient(u, field.dy, axis=0))
+    aberration = (n2*reference_path(x, y, u, v, after, direction=(l, m, n))
+                  - n1*reference_path(x, y, x, y, before))-optical_path
+    jac = sample_area_ratio(u, v, field.dx, field.dy)
     if np.any(jac <= 0):
         raise NotImplementedError("POP probe grid folds within the surface transfer")
     factor = np.where(vignetted == 0, np.exp(1j*(gouy + 2*np.pi*aberration/(system.wavelength*.001)))/np.sqrt(jac), 0.)

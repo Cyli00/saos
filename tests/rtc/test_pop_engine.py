@@ -11,9 +11,9 @@ POP = ROOT / "rtc/pop"
 SOURCE = PopSettings(wave=2, waist=(.5, .5), width=(4., 4.), input_power=1.)
 
 
-@pytest.mark.parametrize("name", ["space", "sequential"])
+@pytest.mark.parametrize("name", ["space", "sequential", "focusing"])
 def test_prescription_to_all_surfaces(name):
-    lens = ROOT / "cases/sequential.zmx" if name == "sequential" else POP / name / "space.zmx"
+    lens = ROOT / "cases/sequential.zmx" if name == "sequential" else POP / name / f"{name}.zmx"
     planes = propagate(lens, SOURCE)
     assert [p.surface for p in planes] == [1, 2, 3, 4]
     for expected_surface, actual in enumerate(planes, start=1):
@@ -30,3 +30,25 @@ def test_explicit_surface_range_and_prescription_limits():
     assert [p.surface for p in propagate(POP / "space/space.zmx", replace(SOURCE, start=2, end=3))] == [2, 3]
     with pytest.raises(NotImplementedError):
         propagate(ROOT / "cases/folded.zmx", SOURCE)
+
+
+@pytest.mark.parametrize("name", ["resample", "resample_phase"])
+def test_native_resample_controls(name):
+    root = POP / "controls"
+    actual = propagate(root / f"{name}.zmx", SOURCE, end=1)[0].field
+    expected = read_beam(root / f"{name}-1.zbf", input_power=1.)[0].field
+    assert actual.ex.shape == expected.ex.shape
+    assert (actual.dx, actual.dy) == pytest.approx((expected.dx, expected.dy), rel=1e-12)
+    assert np.linalg.norm(actual.ex-expected.ex) < 1e-8*np.linalg.norm(expected.ex)
+
+
+def test_surface_clear_aperture():
+    from rtc import zmx
+    from rtc.system import OpticalSystem
+
+    lens = zmx.parse(POP / "space/space.zmx")
+    lens.surface(1).aperture_code = 1
+    lens.surface(1).ap_max = .43
+    actual = propagate(OpticalSystem(lens, .5876), SOURCE, end=1)[0].field
+    expected = read_beam(POP / "controls/aperture-1.zbf", input_power=1.)[0].field
+    np.testing.assert_allclose(actual.ex, expected.ex, rtol=1e-12, atol=1e-15)

@@ -12,6 +12,7 @@ from ..material import CatalogGlass
 from ..material.absorption import internal_transmission
 from .beam import BeamPlane
 from .propagators import propagate_axis
+from .resample import surface_sampling
 from .surfaces import surface_transfer
 
 
@@ -59,5 +60,6 @@ def propagate(system, settings, *, end=None):
                 attenuation = math.sqrt(internal_transmission(previous.medium.glass, system.wavelength, previous.thickness))
             beam = _space(beam, previous.thickness, attenuation)
         beam = surface_transfer(system, k, beam)
+        beam = surface_sampling(beam, system.items[k].surface)
         rows.append(beam)
     return tuple(rows)
