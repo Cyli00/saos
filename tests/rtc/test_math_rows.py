@@ -84,3 +84,20 @@ def test_forward_control_rows_preserve_values_and_merit_weights(case):
     jacobian = backend.merit_jacobian()
     assert jacobian["rows"] == [4]
     np.testing.assert_allclose(jacobian["jacobian"], [[2.]])
+
+
+@pytest.mark.parametrize("kind", ["ENDX", "GOTO"])
+def test_skipped_unimplemented_operand_survives_save_and_reload(kind, tmp_path):
+    c = "sequential"
+    truth = json.loads((FIXTURES / "rtc" / "operands" / "math" / f"{c}.json").read_bytes())["groups"][kind]
+    specs = [dict(zip(("type", "params", "target", "weight"), r[:4])) for r in truth["rows"]]
+    specs[2].update(type="CMFV", params=[1, 0])
+    b = RtcBackend(FIXTURES / "cases" / f"{c}.zmx", standalone=True)
+    b.merit_clear()
+    b.merit_append(specs)
+    path = tmp_path / "skip.zmx"
+    b.save_as(path)
+    loaded = RtcBackend(path, standalone=True)
+    assert loaded.merit_rows()[2]["type"] == "CMFV"
+    assert loaded.merit_rows()[2]["value"] == truth["rows"][2][4]
+    assert loaded.merit_value() == pytest.approx(truth["merit"])

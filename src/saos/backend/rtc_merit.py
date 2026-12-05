@@ -214,10 +214,9 @@ class Evaluator:
     Evaluates rows on an RtcBackend; a CONF row switches the configuration of the rows after it."""
 
     def __init__(self, backend, rows: list[Row]):
-        self.check(rows)
         self.backend = backend
         self.controls = [i for i, row in enumerate(rows) if row.type in CONTROL]
-        rows = self.rows = _execution_rows(backend, rows)
+        rows = self.rows = self.execution_rows(backend, rows)
         self.segments = []
         lo = 0
         for k in range(len(rows) + 1):
@@ -253,7 +252,8 @@ class Evaluator:
 
     # 每次求值前检查一遍能不能算，免得优化跑到一半才发现
     @staticmethod
-    def check(rows: list[Row]) -> None:
+    def execution_rows(backend, rows: list[Row]) -> list[Row]:
+        rows = _execution_rows(backend, rows)
         known = merit_operands()
         bad = [k for k, r in enumerate(rows, 1) if r.type not in known]
         if bad:
@@ -273,6 +273,8 @@ class Evaluator:
                 refs = rtc_math.references(r) if r.type in ARITHMETIC else ()
             if any(not 1 <= ref < k for ref in refs):
                 raise SaosError(ErrorCode.BAD_ARGS, f"row {k} {r.type} refers to rows {refs}; it may only refer to rows before it")
+
+        return rows
 
     def evaluate(self) -> Result:
         rows = self.rows
