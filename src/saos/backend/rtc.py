@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from rtc import grin
 from rtc import registry as rtc_registry
 from rtc import solves as lde_solves
 
@@ -369,8 +370,11 @@ class RtcBackend(Backend):
             if not self.standalone and any(r.solve_code == lens.thermal_code for r in lens.mce):
                 out.append("thermal pickups require the standalone rtc instance")
             for s in lens.surfaces[1:]:
-                if s.type.upper() not in ("STANDARD", "EVENASPH") and any(r.surface == s.index for r in lens.mce):
-                    out.append(f"surface {s.index} type {s.type} in multi-configuration rows (only Standard and Even Asphere are reconciled)")
+                if s.type.upper() not in ("STANDARD", "EVENASPH"):
+                    for row in lens.mce:
+                        if row.surface == s.index and not (s.type in grin.KINDS and row.op == "GLSS"):
+                            out.append(f"surface {s.index} type {s.type}: multi-configuration {row.op} is not reconciled")
+                            break
         for row in lens.mce:
             if row.solve_code not in (0, 1, 2, lens.thermal_code):
                 out.append(f"multi-configuration row {row.op} {row.surface} solve code {row.solve_code} (rtc knows fixed, variable, pickup and thermal)")
@@ -577,16 +581,23 @@ class RtcBackend(Backend):
         rtc 算不了的材料不算不一致，留给 _system_problems 报 BACKEND_UNSUPPORTED。"""
         from rtc.material import MaterialInvalid, MaterialUnsupported, resolve
 
-        env = self.lens.environment
+        view = self._lens_view()
+        source = view.surface(self._incident_surface(s).index)
+        env = source.local_environment or view.environment
         out = []
-        material = self._incident_surface(s).material
+        material = source.material
+        if source.type in grin.KINDS:
+            for w, ((um, _), n_zos) in enumerate(zip(view.active_wavelengths, indices), 1):
+                if abs(self._grin_index(source, um)-float(n_zos)) > INDEX_TOL:
+                    out.append(f"surface {s.index} GRIN vertex index differs at wavelength {w}")
+            return out
         try:
             medium = resolve(material, self._catalog(), self.lens.catalogs)
         except (MaterialInvalid, MaterialUnsupported):
             return out
         for w, ((um, _), n_zos) in enumerate(zip(self.lens.active_wavelengths, indices), 1):
             try:
-                n_rtc = float(medium.index(um, env))
+                n_rtc = float(medium.index(um, env, reference=view.environment))
             except (MaterialInvalid, MaterialUnsupported):
                 continue
             if abs(float(n_zos) - n_rtc) <= INDEX_TOL:
@@ -659,6 +670,11 @@ class RtcBackend(Backend):
             raise _unsupported(f"material path {path} ({spec}) at {wavelength} µm is not reconciled with OpticStudio INDX yet; "
                                "run saos.rtc_golden for it or use OpticStudio")
 
+    def _grin_index(self, surface, wave):
+        profile = _material_call(grin.profile, surface, wave, self._catalog().folder, self.lens.gradium_file,
+                                 environment=self._lens_view().environment)
+        return float(grin.interface_index(profile, 0., 0., 0.))
+
     def _system(self, wave: int):
         from rtc.material import resolve
         from rtc.system import OpticalSystem
@@ -668,6 +684,8 @@ class RtcBackend(Backend):
             um = self.lens.active_wavelengths[wave - 1][0]
             self._lens_view()
             for s in self.lens.surfaces[1:]:
+                if s.type in grin.KINDS:
+                    continue
                 self._admit(_material_call(resolve, s.material, self._catalog(), self.lens.catalogs), s.material, um)
             # 非主波长系统借主波长系统取光阑半径，免得每次各自重建一份
             primary = self._system(self.lens.primary_wave) if wave != self.lens.primary_wave else None
@@ -1078,13 +1096,15 @@ class RtcBackend(Backend):
         """面后介质在任意波长的折射率，与 INDX 同一条材料路径，不改镜头的波长表。玻璃专家在 rtc 实例上取当前材料的坐标用；
         OpticStudio 那边只能临时改波长表再读 INDX。
         The index after a surface at any wavelengths, by INDX's material path, leaving the wavelength table alone."""
-        from rtc.material import Environment, resolve
+        from rtc.material import resolve
 
-        s = self._incident_surface(self.lens.surfaces[self._index(ref)])
-        medium = _material_call(resolve, s.material, self._catalog(), self.lens.catalogs)
-        e = self.lens.environment
-        env = _material_call(Environment, e.temperature, e.pressure, e.adjust)
-        return [float(_material_call(medium.index, float(w), env)) for w in wavelengths_um]
+        view = self._lens_view()
+        s = view.surface(self._incident_surface(self.lens.surfaces[self._index(ref)]).index)
+        if s.type in grin.KINDS:
+            return [self._grin_index(s, w) for w in wavelengths_um]
+        medium = _material_call(resolve, s.material, self._catalog(), view.catalogs)
+        env = s.local_environment or view.environment
+        return [float(_material_call(medium.index, float(w), env, reference=view.environment)) for w in wavelengths_um]
 
     def _indices(self, index: int) -> list[float | None]:
         """面后介质在各波长的折射率（同 OpticStudio 的 INDX）；算不出的波长为 None。"""
@@ -1106,10 +1126,11 @@ class RtcBackend(Backend):
             thermal.refresh(lens)
         names = {0: "Fixed", 1: "Variable", 2: "ConfigPickup", lens.thermal_code: "ThermalPickup"}
         operands = []
-        for j, (op, surface, par) in enumerate(lens.row_keys(), 1):
+        per_config = [lens.operand_cells(c) for c in range(1, count + 1)]
+        for j, cells in enumerate(zip(*per_config), 1):
+            op, surface, par = cells[0].op, cells[0].surface, cells[0].param
             if op == "MOFF":
                 continue
-            cells = [lens.cell(op, surface, c, par) for c in range(1, count + 1)]
             if op == "GLSS":
                 values: list[Any] = [cell.text for cell in cells]
             elif op == "THIC":
@@ -1132,11 +1153,10 @@ class RtcBackend(Backend):
         config, row = (int(v) for v in name.split("."))
         if not 1 <= config <= self.configuration_count():
             raise SaosError(ErrorCode.BAD_ARGS, f"configuration {config} out of range 1–{self.configuration_count()}")
-        op, surface, par = self._config_row(row)
-        cell = self.lens.cell(op, surface, config, par)
-        if cell is None:
+        cells = self.lens.operand_cells(config)
+        if not 1 <= row <= len(cells):
             raise SaosError(ErrorCode.BAD_ARGS, f"multi-configuration row {row} has no cell in configuration {config}")
-        return cell
+        return cells[row - 1]
 
     def config_cell_target(self, key: str) -> tuple[int, str]:
         """变量键 config.<c>.<r> 对应的 (面号, 面参数)，优化器按它定差分步长。"""
@@ -1176,9 +1196,7 @@ class RtcBackend(Backend):
         out = {}
         for r, (op, surface, par) in zip(rows, keys):
             for c in configs:
-                cell = lens.cell(op, surface, c, par)
-                if cell is None:
-                    raise SaosError(ErrorCode.BAD_ARGS, f"multi-configuration row {r} has no cell in configuration {c}")
+                cell = self._config_cell(f"{c}.{r}")
                 if op == "THIC" and cell.pickup is not None:
                     raise _unsupported(f"multi-configuration row {r} configuration {c} is a thickness pickup; rtc varies plain cells only")
                 if not lens.plain_configurations:
@@ -1198,6 +1216,7 @@ class RtcBackend(Backend):
         Configuration 1 is the lens as it is, the others follow it thermally at the given temperatures, as OpticStudio's
         Make Thermal does, without starting it. tce is the barrel's expansion (1e-6/K), written to every surface's TCED."""
         from rtc import thermal
+        from rtc.material import MaterialInvalid
 
         lens = self._designing("Make Thermal")
         # 单结构文件也可能带一行 MOFF（OpticStudio 的默认空行）
@@ -1224,7 +1243,7 @@ class RtcBackend(Backend):
             self.lens, self._view = lens, None
             self.config, self.held, self._dirty, self.unverified_paths = saved
             self._systems.clear()
-            if isinstance(exc, (thermal.ThermalUnsupported, ArithmeticError)):
+            if isinstance(exc, (thermal.ThermalUnsupported, MaterialInvalid, ArithmeticError)):
                 raise _unsupported(f"rtc: {exc}") from exc
             raise
 
@@ -1760,9 +1779,9 @@ class RtcBackend(Backend):
             out += [f"{i}.grid{n}" for n in sorted(s.variable_grid)]
             if self.material_vars.get(i, {}).get("mode") == "model":
                 out += [f"{i}.nd", f"{i}.vd"]
-        for j, (op, surface, par) in enumerate(lens.row_keys(), 1):
-            out += [f"config.{c}.{j}" for c in range(1, self.configuration_count() + 1)
-                    if (cell := lens.cell(op, surface, c, par)) is not None and cell.solve_code == 1]
+        per_config = [lens.operand_cells(c) for c in range(1, self.configuration_count() + 1)]
+        for j, cells in enumerate(zip(*per_config), 1):
+            out.extend(f"config.{cell.config}.{j}" for cell in cells if cell.solve_code == 1)
         return out
 
     def vary(self, surface: int, param: str, on: bool, mode: str | None = None, catalog: str | None = None) -> str:
@@ -2740,6 +2759,13 @@ class RtcBackend(Backend):
         # 增删反射面会翻转后面所有面的符号和厚度，属于换结构，rtc 只接受建模时就有的反射面
         if isinstance(spec, Mirror) or s.mirror:
             raise _unsupported(f"surface {s.index}: rtc cannot add or remove a mirror on a built lens; rebuild the lens")
+        if s.type in grin.KINDS:
+            candidate = copy.copy(s)
+            candidate.material = spec
+            for wavelength, _ in self.lens.active_wavelengths:
+                self._grin_index(candidate, wavelength)
+            s.material = spec
+            return
         medium = _material_call(resolve, spec, self._catalog(), self.lens.catalogs)
         # 先查准入、算全部有效波长再提交，失败时材料和系统缓存都不变
         for wavelength, _ in self.lens.active_wavelengths:
@@ -2751,6 +2777,9 @@ class RtcBackend(Backend):
         from rtc.material import resolve
 
         for s in self.lens.surfaces[1:]:
+            if s.type in grin.KINDS:
+                self._grin_index(s, wavelength)
+                continue
             medium = _material_call(resolve, s.material, self._catalog(), self.lens.catalogs)
             self._admit(medium, s.material, wavelength)
             _material_call(medium.index, wavelength, self.lens.environment)

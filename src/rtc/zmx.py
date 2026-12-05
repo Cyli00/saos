@@ -115,6 +115,7 @@ class Surface:
     grid: GridData | None = None
     component_records: list[str] = field(default_factory=list)
     grid_records: list[str] = field(default_factory=list)
+    local_environment: Environment | None = None
     variable_grid: set[int] = field(default_factory=set)
 
     glass_offset: CatalogOffset | None = None
@@ -267,6 +268,7 @@ class Lens:
     glass_lookup: Callable[[str, list[str]], Any] | None = None
     polarization: Polarization = field(default_factory=Polarization)
     coating_file: str = "COATING.DAT"
+    gradium_file: str = "PROFILE.GRD"
     _cells: dict = field(default_factory=dict, repr=False, compare=False)
     _cells_size: int = field(default=-1, repr=False, compare=False)
 
@@ -318,7 +320,11 @@ class Lens:
 
     def row_keys(self) -> list[tuple[str, int, int]]:
         """多重结构的行 (操作数, 面号, Par 号)，按行号顺序。"""
-        return list(dict.fromkeys((row.op, row.surface, row.param) for row in self.mce))
+        return [(row.op, row.surface, row.param) for row in self.mce if row.config == 1]
+
+    def operand_cells(self, config: int) -> list[MCEOperand]:
+        """按原生行号排列一个结构的单元格，保留每次出现的 TEMP、PRES。"""
+        return [row for row in self.mce if row.config == config]
 
     def cell(self, op: str, surface: int, config: int, param: int = 0) -> MCEOperand | None:
         """结构 config 里这一行的单元格，没有这一行时为 None。"""
@@ -331,16 +337,15 @@ class Lens:
         """按原生配置号和行号找到拾取源；数值可跨列，玻璃引用玻璃。"""
         from .thermal import ThermalUnsupported
 
-        rows = self.row_keys()
+        rows = self.operand_cells(cell.source_config)
         if len(cell.solve) < 7 or not all(float(v).is_integer() for v in cell.solve[3:5]) or not all(isfinite(v) for v in cell.solve[5:7]):
             raise ThermalUnsupported(f"invalid {cell.op} pickup record")
         row = int(cell.solve[4])
         if not 1 <= row <= len(rows) or not 1 <= cell.source_config <= self.num_configs:
             raise ThermalUnsupported(f"invalid {cell.op} pickup source row {row} configuration {cell.source_config}")
-        op, surface, par = rows[row - 1]
-        source = self.cell(op, surface, cell.source_config, par)
-        if source is None or (op == "GLSS") != (cell.op == "GLSS"):
-            raise ThermalUnsupported(f"{cell.op} pickup from {op} row {row} is not supported")
+        source = rows[row - 1]
+        if (source.op == "GLSS") != (cell.op == "GLSS"):
+            raise ThermalUnsupported(f"{cell.op} pickup from {source.op} row {row} is not supported")
         return source
 
     def configured(self, config: int) -> "Lens":
@@ -439,9 +444,9 @@ class Lens:
             if source.op == "THIC":
                 value = self.thickness(source.surface, source.config, seen)
             else:
-                from .thermal import _literal
+                from .thermal import _number
 
-                value = _literal(self, source.op, source.surface, source.config, source.param, seen)
+                value = _number(self, source, seen)
             return scale * value + offset
         return cell.value
 
@@ -776,12 +781,19 @@ def _read_coating_layer(surface, parts, line):
     surface.raw["COST"] = f"{previous}\n  {line}" if previous else line
 
 
+def catalog_filenames(row: str) -> list[str]:
+    """COFN 的引号文件名行优先于旧版空格分隔格式。"""
+    return re.findall(r'"([^"]*)"', row) if row.startswith("COFN QF ") else row.split()[1:]
+
+
 def _coatings_from_raw(lens: Lens) -> None:
     row = lens.raw.get("COFN", "")
     if row:
-        names = re.findall(r'"([^"]*)"', row) if row.startswith("COFN QF ") else row.split()[1:]
+        names = catalog_filenames(row)
         if names:
             lens.coating_file = names[0]
+        if len(names) > 3 and names[3]:
+            lens.gradium_file = names[3]
     for surface in lens.surfaces:
         surface.coating = " ".join(surface.raw.get("COAT", "").split()[1:])
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from .coating import CoatingFile, Coefficients, lens_catalog
-from .material import Air, CatalogGlass
+from .material import Air, CatalogGlass, TableGlass
 from .material.absorption import internal_transmission
 from .system import OpticalSystem
 from .trace import RayBlock, launched, trace
@@ -141,7 +141,7 @@ def propagate(system, block, start, *, catalog=None, polarization=None):
     if units is None:
         raise NotImplementedError(f"polarization length unit {system.lens.units}")
     for k, item in enumerate(items):
-        if item.type in {"PARAXIAL", "BINARY_2", "FRESNELS", "NONSEQCO"}:
+        if hasattr(item.shape, "profile_kind") or item.type in {"PARAXIAL", "BINARY_2", "FRESNELS", "NONSEQCO"}:
             raise NotImplementedError(f"polarization propagation for {item.type}")
         if item.surface.coating_pickups:
             raise NotImplementedError("coating layer pickups")
@@ -158,7 +158,7 @@ def propagate(system, block, start, *, catalog=None, polarization=None):
             path = np.sum((pos - previous_position) * incoming, axis=-1)
         path = np.where(invalid, 0., path) * units
         n_in, n_out = abs(system.n_before(k)), abs(item.n_after)
-        it = internal_transmission(previous_medium.glass, system.wavelength, path) if isinstance(previous_medium, CatalogGlass) else 1.
+        it = internal_transmission(previous_medium.glass, system.wavelength, path) if isinstance(previous_medium, (CatalogGlass, TableGlass)) else 1.
         factor = np.sqrt(it) * np.exp(-2j * np.pi * path * n_in * 1000 / system.wavelength)
         if item.type != "COORDBRK":
             _, zx, zy = item.shape.sag(x, y)

@@ -2,6 +2,7 @@
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
+    uv run python tests/record_truth.py grin [变体 ...] → tests/fixtures/rtc/grin/
     uv run python tests/record_truth.py surfaces2 [变体 ...] → tests/fixtures/rtc/surfaces2/
     uv run python tests/record_truth.py surfaces [变体 ...] → tests/fixtures/rtc/surfaces/
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
@@ -311,7 +312,7 @@ def _chosen(variants, names: list[str]):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils",
-                                         "beams", "beams2", "modes", "surfaces2", "optim2", "toler", "pop"])
+                                         "beams", "beams2", "modes", "surfaces2", "grin", "optim2", "toler", "pop"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     parser.add_argument("--codev", action="store_true", help="also record the CODE V cross-check (wave, utils, beams2, optim2, toler or pop)")
     args = parser.parse_args(argv)
@@ -446,6 +447,17 @@ def main(argv: list[str] | None = None) -> int:
             from record_rays import record
 
             record(zos, args.variants)
+        if args.what == "grin":
+            import grin_truth
+            import grin_material_truth
+
+            for name in args.variants or [*grin_truth.VARIANTS, "materials"]:
+                if name == "materials":
+                    grin_material_truth.record(zos)
+                elif name in grin_truth.VARIANTS:
+                    grin_truth.record(zos, name)
+                else:
+                    parser.error(f"unknown GRIN variant: {name}")
         if args.what == "surfaces2":
             for name in args.variants or surface2_truth.VARIANTS:
                 surface2_truth.record(zos, name, FIXTURES / "surfaces2", _cells, rtc_roundtrip=True)

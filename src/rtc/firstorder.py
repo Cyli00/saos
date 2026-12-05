@@ -36,7 +36,9 @@ def effl(system: OpticalSystem) -> float:
     EFL = f′/n′（f′ 是像方焦距）。扩展面使用实测的 Y 向近轴光焦度；使用有限高度探针的面型计入该高度的实际斜率。"""
     from .trace import _trace_block
 
-    mixed = any(getattr(it.shape, "real_paraxial_step", False) for it in system.items) and not system.has_pose
+    from .grin import KINDS
+
+    mixed = any(getattr(it.shape, "real_paraxial_step", False) or it.type in KINDS for it in system.items) and not system.has_pose
     if system.has_pose or mixed or any(getattr(it.shape, "analytic_paraxial", False) for it in system.items):
         if system.consider_breaks or mixed:
             aperture = system.lens.aperture_type

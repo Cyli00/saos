@@ -1,0 +1,9 @@
+! Irregularly spaced knots with independently specified index and transmission.
+DENSITY 2.5
+0.4 1.56 0.95 2
+0.435 1.547 0.96 3.4
+0.51 1.539 0.97 2
+0.582 1.535 0.98 6.5
+0.68 1.529 0.985 2
+0.81 1.525 0.99 1.1
+0.92 1.521 0.995 2

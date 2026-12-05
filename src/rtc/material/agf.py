@@ -201,6 +201,7 @@ class GlassCatalog:
         self.folder = Path(folder) if folder else catalog_dir()
         self._files = None
         self._parsed = {}
+        self._tables = {}
 
     def _index(self):
         if self._files is None:
@@ -213,6 +214,13 @@ class GlassCatalog:
             path = self._index().get(stem)
             self._parsed[stem] = parse_agf(decode_text(path.read_bytes()), catalog=stem).glasses if path else {}
         return self._parsed[stem]
+
+    def table(self, name):
+        from .table import read_table
+
+        if name not in self._tables:
+            self._tables[name] = read_table(self.folder, name)
+        return self._tables[name]
 
     def get(self, name, catalogs=None):
         name = name.strip().upper()

@@ -224,7 +224,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import dual as D
-from . import facets, forbes, freeform, grating, grid_surface, implicit, kernel, ruled_grating, sampled, surface_series, zernike_sag, zoned
+from . import facets, forbes, freeform, grating, grid_surface, grin, implicit, kernel, ruled_grating, sampled, surface_series, zernike_sag, zoned
 from .zmx import Surface, TiltDecenter
 
 
@@ -336,6 +336,54 @@ class Standard(Shape):
     kind = "STANDARD"
     verified = True
     mode = kernel.CONIC
+
+
+class Gradient(Standard):
+    """梯度介质入口；面形与体内折射率独立。负列号指向介质参数。"""
+
+    real_paraxial_operand = real_exit_pupil = True
+
+    def paraxial_index(self, x, y, z):
+        from .grin_paraxial import paraxial_profile
+        if not hasattr(self, "_paraxial_profile"):
+            self._paraxial_profile = paraxial_profile(self.profile)
+        return grin.interface_index(self._paraxial_profile, x, y, z)
+
+    def paraxial_matrix(self, thickness, axis):
+        from .grin_paraxial import transfer, paraxial_profile
+        if not hasattr(self, "_paraxial_profile"):
+            self._paraxial_profile = paraxial_profile(self.profile)
+        key = thickness, axis
+        if key not in self._matrices:
+            self._matrices[key] = transfer(self._paraxial_profile, thickness, axis)
+        return self._matrices[key]
+
+    def __init__(self, surface):
+        super().__init__(surface)
+        self._matrices = {}
+        self.kind = surface.type
+        self.profile_kind = grin.KINDS[surface.type]
+        self.mode = kernel.BRACKET if self.profile_kind in (5, 9) else kernel.CONIC
+
+    def fill(self, row, params):
+        super().fill(row, params)
+        if self.profile_kind in (5, 9):
+            first = 9 if self.profile_kind == 5 else 2
+            row[kernel.XP], row[kernel.YP] = params.get(first, 0.), params.get(first+1, 0.)
+
+    def links(self, field, param=0):
+        if field == "param" and ((self.profile_kind == 8 and param == 8) or (self.profile_kind == 12 and param == 2)):
+            raise ValueError("a GRIN capping mode or polynomial order cannot be a continuous variable")
+        links = super().links(field, param)
+        if field == "curvature" and self.profile_kind == 7:
+            links.append((-grin.CURVATURE, 1.))
+        if field == "param" and 1 <= param <= grin.LAST_PAR[self.profile_kind]:
+            if self.profile_kind in (5, 9):
+                first = 9 if self.profile_kind == 5 else 2
+                if param in (first, first+1):
+                    return [(kernel.XP if param == first else kernel.YP, 1.)]
+            links.append((-param, 1.))
+        return links
 
 
 class EvenAsphere(Shape):
@@ -1741,6 +1789,7 @@ _SHAPES = {
     **{cls.kind: cls for cls in (OddAsphere, AlternateEven, AlternateOdd, ExtendedAsphere, ExtendedOddAsphere, ExtendedPolynomial, QTypeAsphere, Tilted,
                                  Superconic, Irregular, Conjugate, OffAxisConic, QFreeform, Chebyshev, Polynomial, ZernikeFringeSag, ZernikeStandardSag, ZernikeAnnularSag)},
     "BICONICX": Biconic,
+    **dict.fromkeys(grin.KINDS, Gradient),
     "BICONIC": Biconic,
     "BICONICZ": BiconicZernike,
     "TOROIDAL": Toroidal,
@@ -1800,6 +1849,12 @@ def pack(system) -> kernel.Packed:
         parameters = (np.concatenate(rows), np.cumsum([0, *(len(row) for row in rows)], dtype=np.int64))
     else:
         parameters = np.asarray(rows)
+    profiles = None
+    if any(it.type in grin.KINDS for it in items):
+        profiles = np.zeros((len(items), grin.WIDTH))
+        for i, it in enumerate(items):
+            if it.type in grin.KINDS:
+                profiles[i] = it.shape.profile
     return kernel.Packed(
         mode=np.array(modes, dtype=np.int64),
         P=parameters,
@@ -1813,5 +1868,7 @@ def pack(system) -> kernel.Packed:
         wavelength_mm=float(system.wavelength) * 1e-3,
         stop=-1 if system.stop is None else int(system.stop),
         poses=(np.array([inverse_pose(it.relative_pose)[:3] for it in items])
-               if system.has_pose else None),
+               if system.has_pose or profiles is not None else None),
+        profiles=profiles,
+        error_controlled=system.grin_integration == "error_controlled",
     )

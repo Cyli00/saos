@@ -5,9 +5,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from .agf import Glass
-from .air import n_air
+from .air import n_air, standard_pressure_scale
 from .formulas import FORMULAS, wavelengths
 from .model import model_index
+from .table import Table
 from .thermal import delta_absolute_index
 from .types import Catalog, CatalogOffset, Environment, MaterialInvalid, MaterialSpec, MaterialUnsupported, Mirror, Model
 
@@ -15,12 +16,12 @@ from .types import Catalog, CatalogOffset, Environment, MaterialInvalid, Materia
 class Medium:
     reflect = False
 
-    def index(self, wavelength_um, environment: Environment):
+    def index(self, wavelength_um, environment: Environment, *, reference: Environment | None = None):
         if not isinstance(environment, Environment):
             raise MaterialInvalid("材料计算须显式提供 Environment")
         w = wavelengths(wavelength_um)
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            result = self._index(w, environment)
+            result = self._index(w, environment, reference or environment)
         if not np.all(np.isfinite(result) & (result > 0)):
             raise MaterialUnsupported("所给材料及环境产生非有限或非正折射率")
         return result
@@ -31,7 +32,9 @@ class Medium:
 
 
 class Air(Medium):
-    def _index(self, w, env):
+    def _index(self, w, env, ref):
+        if env.adjust and env != ref:
+            return n_air(w, env.temperature, env.pressure)/n_air(w, ref.temperature, ref.pressure)
         return np.ones_like(w)
 
     def path(self, environment):
@@ -43,7 +46,7 @@ class MirrorMedium(Medium):
 
     reflect = True
 
-    def _index(self, w, env):
+    def _index(self, w, env, ref):
         return np.ones_like(w)
 
     def path(self, environment):
@@ -54,7 +57,7 @@ class MirrorMedium(Medium):
 class CatalogGlass(Medium):
     glass: Glass
 
-    def _index(self, w, env):
+    def _index(self, w, env, ref):
         g = self.glass
         lo, hi = g.wavelength_range
         if not np.isfinite(lo) or not np.isfinite(hi) or lo <= 0 or hi < lo:
@@ -65,7 +68,7 @@ class CatalogGlass(Medium):
             return g.index(w)
         if g.tref is None or not np.isfinite(g.tref):
             raise MaterialUnsupported(f"{g.name}: 参考温度无效")
-        na = n_air(w, env.temperature, env.pressure)
+        na = n_air(w, ref.temperature, ref.pressure)
         # 参考空气使用原始系统波长；改为 wr 会在已有样本中超过 1e-8。
         nr = n_air(w, g.tref, 1.0)
         wr = w * na / nr
@@ -91,8 +94,8 @@ class OffsetMedium(CatalogGlass):
     def path(self, environment):
         return super().path(environment) + ":offset"
 
-    def _index(self, w, env):
-        n = super()._index(w, env)
+    def _index(self, w, env, ref):
+        n = super()._index(w, env, ref)
         g = self.glass
         if not self.spec.dispersive or not g.vd:
             return n + self.spec.nd_offset
@@ -105,16 +108,30 @@ class OffsetMedium(CatalogGlass):
 class ModelGlass(Medium):
     spec: Model
 
-    def _index(self, w, env):
+    def _index(self, w, env, ref):
         n = model_index(w, self.spec.nd, self.spec.vd, self.spec.dpgf)
         if env.adjust:
-            n = n_air(w, env.temperature, 1.0) / n_air(w, env.temperature, env.pressure) * n
+            n = standard_pressure_scale(w, env, ref) * n
         return n
 
     def path(self, environment):
         mode = "fixed" if not environment.adjust or environment.pressure == 1.0 else "pressure"
         # dPgF ≠ 0 单独成键：已有应用级证据只覆盖 dPgF = 0
         return f"model:{mode}" + (":dpgf" if self.spec.dpgf != 0.0 else "")
+
+
+@dataclass(frozen=True)
+class TableGlass(Medium):
+    glass: Table
+
+    def _index(self, w, env, ref):
+        n = self.glass.index(w)
+        if env.adjust:
+            n = n*standard_pressure_scale(w, env, ref)
+        return n
+
+    def path(self, environment):
+        return "table:pressure" if environment.adjust and environment.pressure != 1. else "table:fixed"
 
 
 def resolve(spec: MaterialSpec, catalog=None, catalogs=None) -> Medium:
@@ -128,8 +145,14 @@ def resolve(spec: MaterialSpec, catalog=None, catalogs=None) -> Medium:
         raise MaterialInvalid(f"不支持的材料描述：{type(spec).__name__}")
     if spec.name == "MIRROR":
         return MirrorMedium()
-    if spec.name == "ABSORB" or spec.name.endswith(".ZTG"):
-        raise MaterialUnsupported(f"{spec.name}: 吸收或表格介质尚未接入序列追迹")
+    if spec.is_mil:
+        return ModelGlass(Model(1.+int(spec.name[:3])/1000., int(spec.name[3:])/10.))
+    if spec.name.endswith(".ZTG"):
+        if catalog is None:
+            raise MaterialUnsupported(f"{spec.name}: no glass catalog folder")
+        return TableGlass(catalog.table(spec.name))
+    if spec.name == "ABSORB":
+        raise MaterialUnsupported(f"{spec.name}: 吸收介质尚未接入序列追迹")
     if catalog is None:
         raise MaterialUnsupported(f"{spec.name}: 未提供玻璃目录")
     try:

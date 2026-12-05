@@ -18,7 +18,7 @@ from rtc.sizing import (
     auto_semi_diameters as auto_semi_diameters,
 )
 
-from rtc import solves, zmx
+from rtc import grin, solves, zmx
 from saos.protocol import ErrorCode, SaosError
 
 # 处方面型（小写去分隔符）→ .zmx 的 TYPE
@@ -32,6 +32,7 @@ TYPES = {
     "coordinatebreak": "COORDBRK",
 }
 SURFACE_TYPES = {
+    **{kind: ("Gradium" if i == 8 else f"Gradient{i}") for kind, i in grin.KINDS.items()},
     "ALTERNAT": "AlternateEven",
     "ALTERNAO": "AlternateOdd",
     "RETROREF": "RetroReflect",
@@ -116,6 +117,12 @@ PARAM_DEFAULTS["CHEBYSHV"] = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
 PARAM_DEFAULTS["DGRATING"] = {2: 1.0}
 for kind in ("HOLOGRM1", "HOLOGRM2"):
     PARAM_DEFAULTS[kind] = {3: -100.0, 6: -100.0, 7: 0.5876, 8: 1.0}
+for kind, i in grin.KINDS.items():
+    PARAM_DEFAULTS[kind] = {1: 1.}
+    if i == 12:
+        PARAM_DEFAULTS[kind][3] = 1.5
+    elif i not in (6, 8, 9):
+        PARAM_DEFAULTS[kind][2] = 1.5
 TYPES.update({name.lower(): kind for kind, name in SURFACE_TYPES.items()})
 PLANE_TYPES = ("GRID_PHA", "ABCDSURF", "RETROREF", "BINARY_4", "ZONEPLAT", "CUSPLINE", "XCUSPLIN", "PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
 NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")
@@ -457,8 +464,20 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     for k, (um, weight) in enumerate(lens.active_wavelengths, start=1):
         lines.append(f"WAVM {k} {_num(um)} {_num(weight)}")
     lines.append(f"PWAV {int(lens.primary_wave)}")
-    for line in (carried or {}).get("header", []):
-        if line.split()[0] != "LUID":
+    header = (carried or {}).get("header", [])
+    catalog_names = zmx.catalog_filenames(lens.raw.get("COFN", ""))
+    saved_gradium = catalog_names[3] if len(catalog_names) > 3 else "PROFILE.GRD"
+    write_catalogs = lens.gradium_file != saved_gradium or (
+        lens.gradium_file != "PROFILE.GRD" and not any(line.startswith("COFN ") for line in header))
+    if write_catalogs:
+        defaults = [lens.coating_file, "SCATTER_PROFILE.DAT", "ABG_DATA.DAT", "PROFILE.GRD"]
+        names = catalog_names + defaults[len(catalog_names):]
+        names[3] = lens.gradium_file
+        if any('"' in name or '\r' in name or '\n' in name for name in names):
+            raise ValueError("catalog filenames cannot contain quotes or line breaks")
+        lines.append("COFN QF " + " ".join(f'"{name}"' for name in names))
+    for line in header:
+        if line.split()[0] != "LUID" and not (write_catalogs and line.startswith("COFN ")):
             lines.append(line)
     if "LUID" in lens.raw:
         lines.append(lens.raw["LUID"])

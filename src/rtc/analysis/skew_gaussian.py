@@ -17,7 +17,7 @@ from ..trace import launched, trace
 from .gaussian import GaussianBeam
 from .gaussian_nsc import _native_system
 from .skew_plate import exit_pencil, optical_distance
-from .sampling import field_xy
+from .sampling import field_xy, require_homogeneous_media
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,7 @@ def skew_gaussian(system, waist_x=.05, waist_y=.05, waist_distance=0., *, field=
         raise ValueError("require positive finite waists, a finite waist distance and an ordered surface range")
     if system.lens.units != "MM" or any(it.type == "NONSEQCO" for it in system.items):
         raise NotImplementedError("skew Gaussian propagation requires sequential millimetre geometry")
+    require_homogeneous_media(system.items, "skew Gaussian beam propagation")
     if (system.finite_object and system.lens.aperture_type == "EPD" and system.lens.field_type in ("OP1", "ANGLE")
             and system.lens.ray_aiming == 0 and not system.allow_unverified):
         system = copy(system)

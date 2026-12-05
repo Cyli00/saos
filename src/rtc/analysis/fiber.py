@@ -11,6 +11,7 @@ import numpy as np
 
 from ..registry import register
 from .fiber_plate import fiber_system
+from .sampling import require_homogeneous_media
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,7 @@ def fiber_coupling(system, *, wave=0, sampling=64, field=1, source_na=.1, receiv
         system = fiber_system(system, wave)
     elif wave:
         raise ValueError("wave selects a wavelength only for a native lens file")
+    require_homogeneous_media(system.items, "fiber coupling")
     if (system.finite_object and system.lens.aperture_type == "EPD" and system.lens.field_type == "ANGLE"
             and system.lens.ray_aiming == 0 and not system.allow_unverified):
         system = copy(system)

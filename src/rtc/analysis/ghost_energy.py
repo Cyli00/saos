@@ -76,12 +76,12 @@ def ghost_image(system, first, second, *, hx=0., hy=0., density=12, reflectance=
     require_uniform_pupil(system.lens)
     if catalog is not None and reflectance is not None:
         raise ValueError("choose either a coating catalog or a scalar reflectance callback")
-    if reflectance is None and catalog is None and any(it.surface.coating for it in system.items):
-        catalog = lens_catalog(system.lens)
     density = operator.index(density)
     if not 1 <= density <= 128 or not np.isfinite([hx, hy]).all():
         raise ValueError("require a finite field and pupil density 1–128")
     path = ghost_path(system, first, second, physical_media=True)
+    if reflectance is None and catalog is None and any(it.surface.coating for it in system.items):
+        catalog = lens_catalog(system.lens)
     for k, item in enumerate(system.items):
         if abs(system.n_before(k)) == abs(item.n_after):
             continue

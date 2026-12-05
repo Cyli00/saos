@@ -14,7 +14,8 @@ import numpy as np
 
 from rtc import zmx
 from rtc.grid_data import GridData
-from rtc.material.types import Mirror, Model
+from rtc.material import GlassCatalog
+from rtc.material.types import Catalog, Mirror, Model
 from rtc.system import OpticalSystem
 
 LENSES = Path(__file__).parent / "fixtures" / "lenses"
@@ -176,6 +177,37 @@ def _series(group):
     return _lens(surfaces, aperture=("EPD", 4.), fields=[(0., 0., 1.), (1., 2., 1.)])
 
 
+GRIN_SERIES = {
+    "polynomial": [
+        ("GRINSUR2", {2: 2.48, 3: -.023}, ""),
+        ("GRINSUR4", {2: 1.54, 4: -.008, 6: -.014, 7: .001}, ""),
+        ("GRINSUR5", {2: 1.56, 3: -.012, 9: .001}, ""),
+        ("GRINSU10", {2: 1.57, 3: -.005, 4: -.009}, ""),
+        ("GRINSU12", {2: 3, 3: 1.55, 7: -.003, 8: -.007}, ""),
+        ("GRINSUR1", {2: 1.54, 3: -.004}, "")],
+    "catalog": [
+        ("GRINSUR6", {}, "ARS10"),
+        ("GRINSUR8", {2: .5, 8: 3.}, "G14SFN"),
+        ("GRINSUR9", {2: .001, 3: -.002}, "SLS-2.0"),
+        ("GRINSUR7", {2: 1.54, 3: 40., 4: -.003}, ""),
+        ("GRINSUR3", {2: 1.55, 3: -.009, 6: .001}, "")],
+}
+
+
+def _grin_series(group):
+    surfaces = []
+    for kind, params, glass in GRIN_SERIES[group]:
+        i = len(surfaces) + 1
+        surfaces.append(_surface(i, kind, radius=56., thickness=.82, semi=1.,
+                                 params={1: .16, **params}, material=Catalog(glass) if glass else None,
+                                 stop=i == 1))
+        surfaces.append(_surface(i + 1, radius=-75., thickness=.3))
+    surfaces[-2].variable_params.add(3)
+    surfaces[-1].thickness = 3.
+    surfaces.append(_surface(len(surfaces) + 1))
+    return _lens(surfaces, aperture=("EPD", .45), fields=[(0., 0., 1.), (.4, .2, 1.)])
+
+
 def _fixture(name: str) -> Callable[[], zmx.Lens]:
     return lambda: zmx.parse(LENSES / name)
 
@@ -232,6 +264,7 @@ MODES = [
     Mode("piB", _fixture("piB-r007.zmx")),
     Mode("codex", _fixture("codex-r017.zmx")),
     Mode("tilted_real", tilted_lens),
+    *(Mode(f"series_grin_{group}", lambda group=group: _grin_series(group)) for group in GRIN_SERIES),
     *(Mode(f"series_{group}", lambda group=group: _series(group)) for group in SERIES),
 ]
 BY_NAME = {m.name: m for m in MODES}
@@ -243,7 +276,8 @@ def systems(mode: Mode) -> dict[int, OpticalSystem]:
     waves = lens.active_wavelengths
     primary = lens.primary_wave
     chosen = sorted({primary, 1})
-    return {w: OpticalSystem(lens, wavelength_um=waves[w - 1][0], allow_unverified=mode.unverified) for w in chosen}
+    glasses = GlassCatalog(Path(__file__).parents[1] / "fixtures" / "rtc" / "grin" / "catalog") if mode.name.startswith("series_grin_") else None
+    return {w: OpticalSystem(lens, wavelength_um=waves[w - 1][0], glasses=glasses, allow_unverified=mode.unverified) for w in chosen}
 
 
 def field_points(lens: zmx.Lens, system: OpticalSystem) -> list[tuple[float, float]]:

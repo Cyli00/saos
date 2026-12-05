@@ -57,9 +57,9 @@
 - **顺序自由曲面**：Alternate Even/Odd 下游含坐标断点、非球面或反射时的逆向交点和波前均待测。
 - **衍射面的光程与波前**：普通、Extended、Generalized、Cylinder Fresnel 的第一、第二面实光线已对账。第二面仅计几何光程的 PLEN 差分别为 0.0422、0.08993、0.00260、0.04646 mm。普通 Fresnel 按瞳坐标积分的三波长 OPDX 仍差 2.21e−6 波，四型波前接口均拒绝。ABCD 的波前定义待测。环形 Zernike Phase 暂准入 80 项，真机第 81 项可读，第 92 项 SPHS 使实例断开。体全息待测。
 - **Slide 与 Lenslet Array**：Slide 的外部 RGB 位图、像素边界、24 个波长的强度和偏振振幅已测。批量追迹、Jones 场和衍射瞳需共用逐面透射率。Lenslet Array 使用用户自定义面 DLL，留待该接口接入。
-- **后续媒质及自定义面**：Gradient 1–12、Gradium、Grid Gradient、双折射、NURBS、TrueFreeForm 与用户自定义面待测。
+- **后续媒质及自定义面**：Grid Gradient（Gradient 11）、双折射、NURBS、TrueFreeForm 与用户自定义面待测。其余十一种梯度媒质已回放同轴圆锥出口；自由曲面或相对倾斜的出口、反射后返回梯度介质的传播、偏振传输、近轴和偏斜高斯束、光纤耦合与鬼像尚待对账。
 - 顺序特殊面的出瞳直径待严格对账。Elliptical Grating 1/2 与 Variable Line Space Grating 的 EXPD 最大差 9.73e−5 mm（Elliptical Grating 2）。Conjugate、Elliptical Grating 1、Variable Line Space Grating 的逐面 PARY/PATY 已核对特殊面在首面时的轴上 Y 瞳光线；非零视场、X 瞳和多个特殊面组合仍缺真值。
-- **材料**：色散公式 4、10 没有真实目录样品，只有合成系数的观测；ZTG/MIL、GRIN、双折射、逐面局部环境、TCE 几何缩放没接入。
+- **材料**：色散公式 4、10 已用 OpticStudio 载入的测试目录对账；当前安装的商业目录未找到这两式的样品。
 - **Expert 类**：与 CODE V 的速度对比没跑完（`tests/bench_experts.py`；CODE V 的 Glass Expert 双胶合 210.6 s、6 片专利镜头 1020.5 s）；CODE V 的 Asphere Expert 在 0 个非球面时的误差函数与 Glass Expert 的初值不一致，原因没查；切向排名在光阑前候选面上没和 OpticStudio 比过。
 - **用 ZEBASE 选起点**：只有草案，没实现。动手前要用户确认许可条款：能否用程序只读访问 `ZebaseDb.db` 的明文规格表；能否把设计另存为 `.zmx` 放进任务目录；以它为起点的镜头交付第三方有没有限制；出处是专利的设计是否要做侵权排查。
 
