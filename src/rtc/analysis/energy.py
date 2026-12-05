@@ -12,7 +12,7 @@ from scipy.special import j0, j1
 
 from ..registry import register
 from ..trace import trace
-from .sampling import reaches, require_focal, require_uniform_pupil, selection
+from .sampling import field_xy, reaches, require_focal, require_uniform_pupil, selection
 from .spot import _grid, _hits, working_f_numbers
 
 
@@ -36,6 +36,15 @@ def _scale_to_fit(radius):
         raise ValueError("auto scale is undefined for a zero-size spot")
     decade = 10 ** np.floor(np.log10(radius))
     return next(k * decade for k in (1, 2, 5, 10) if k * decade >= radius)
+
+
+def _energy_nodes(distances, mass, limit):
+    nodes = np.arange(100) * (limit / 99.)
+    order = np.argsort(distances)
+    sums = np.r_[0., np.cumsum(mass[order])]
+    fractions = sums[np.searchsorted(distances[order], nodes, side="right")] / sums[-1]
+    fractions[0] = 0.
+    return nodes, fractions
 
 
 def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="encircled",
@@ -88,14 +97,10 @@ def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="
         samples[f] = (distances, mass, products, wave_weights)
 
     limit = max_radius_um or _scale_to_fit(extent)
-    nodes = np.arange(100) * (limit / 99.)
     axis = np.arange(396) * (limit / 396.)
     energy = {}
     for f, (distances, mass, products, wave_weights) in samples.items():
-        order = np.argsort(distances)
-        sums = np.r_[0., np.cumsum(mass[order])]
-        fractions = sums[np.searchsorted(distances[order], nodes, side="right")] / sums[-1]
-        fractions[0] = 0.
+        nodes, fractions = _energy_nodes(distances, mass, limit)
         if diffraction_limit:
             u = np.pi * nodes / np.array(products)[:, None]
             factors = np.average(1 - j0(u)**2 - j1(u)**2, axis=0, weights=wave_weights)
@@ -231,3 +236,74 @@ def _mtf(request, name):
 
 for _name in ("GMTA", "GMTS", "GMTT"):
     register(_name, reconciled=True, summary="几何 MTF。Int1 采样、Int2 波长、Data 视场/频率/禁用衍射缩放/方格")(partial(_mtf, name=_name))
+
+
+def _energy_operand(request, name):
+    f, value, kind, ref, no_limit = request.data[:5]
+    if not 1 <= request.int1 <= 6 or not f.is_integer() or not 1 <= f <= len(request.lens.fields):
+        raise ValueError("invalid sampling or field")
+    if kind not in (1, 2, 3, 4) or ref not in (0, 1, 2, 3):
+        raise ValueError("invalid energy shape or reference")
+    if not np.isfinite(value) or value < 0 or (name == "GENC" and not 0 < value < 1):
+        raise ValueError("require a non-negative distance or an energy fraction strictly between 0 and 1")
+    if not no_limit:
+        raise NotImplementedError("diffraction-scaled energy operands have not been reconciled")
+    require_focal(request.lens)
+    require_uniform_pupil(request.lens)
+    primary = request.wave(request.int2)
+    system = request.system(primary)
+    hx, hy = field_xy(system, int(f))
+    pupil = _grid(_sampling(16 << request.int1), "square")
+    waves = [primary] if request.int2 else range(1, len(request.lens.active_wavelengths) + 1)
+    points, weights = [], []
+    chief = None
+    for w in waves:
+        sys = request.system(w)
+        xy, center, _ = _hits(sys, pupil, hx, hy, sys.items[-1].index)
+        weight = sys.lens.active_wavelengths[w-1][1]
+        if not np.isfinite(weight) or weight < 0:
+            raise ValueError("invalid wavelength weight")
+        if weight:
+            points.append(xy)
+            weights.append(np.full(len(xy), weight))
+        if w == primary:
+            chief = center
+    if not weights or not any(w.size for w in weights):
+        raise ValueError("no weighted rays reach the image")
+    xy, mass = np.concatenate(points), np.concatenate(weights)
+    centroid = np.average(xy, axis=0, weights=mass)
+    reference = (chief, centroid, np.zeros(2), (xy.min(axis=0)+xy.max(axis=0))/2)[int(ref)]
+    if reference is None:
+        raise ValueError("chief ray lost")
+    shape = ("encircled", "x", "y", "ensquared")[int(kind)-1]
+    distances = _radius((xy - reference)*1000., shape)
+    extent = distances.max()
+    if extent == 0:
+        raise ValueError("zero spot extent")
+    limit = 1.05*extent
+    if ref != 2:
+        radial = _radius((xy-centroid)*1000., "encircled").max()
+        airy = 1.22 * system.wavelength * np.mean(working_f_numbers(system, hx, hy))
+        if radial <= airy:
+            raise NotImplementedError("automatic operand scale for a sub-Airy spot is unresolved")
+        frame = _scale_to_fit(radial)
+        if extent <= frame <= 2*extent:
+            limit = frame
+    nodes, fractions = _energy_nodes(distances, mass, limit)
+    spline = CubicSpline(nodes, fractions, bc_type="natural")
+    if name == "GENF":
+        return max(0., float(spline(min(value, limit))))
+    low, high = 0., limit
+    while True:
+        middle = (low+high)/2
+        if spline(middle) < value:
+            low = middle
+        else:
+            high = middle
+        if high-low <= .0001:
+            return middle
+
+
+for _name in ("GENC", "GENF"):
+    register(_name, reconciled=True, summary="几何能量。Int1 采样、Int2 波长、Data 视场/比例或距离/形状/参考/禁用衍射修正")(
+        partial(_energy_operand, name=_name))

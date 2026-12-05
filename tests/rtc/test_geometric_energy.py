@@ -84,3 +84,18 @@ def test_mtf_series(energy_data):
             np.testing.assert_allclose(axis, series["x"], atol=2e-14, rtol=1e-14)
             np.testing.assert_allclose(curve, [series["y"]["Sagittal"], series["y"]["Tangential"]],
                                        atol=5e-13, rtol=1e-6)
+
+
+def test_geometric_energy_operands(energy_data):
+    from saos.protocol import SaosError
+
+    path, data = energy_data
+    backend = RtcBackend(path, standalone=True)
+    for name, samp, wave, args, value in data["operands"]:
+        if name not in ("GENC", "GENF"):
+            continue
+        if path.stem.startswith("sequential") and args[0] == 1 and args[3] != 2:
+            with pytest.raises(SaosError, match="sub-Airy"):
+                backend.operand(name, samp, wave, args)
+        else:
+            assert backend.operand(name, samp, wave, args) == pytest.approx(value, rel=1e-6, abs=1e-12)
