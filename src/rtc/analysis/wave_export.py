@@ -7,6 +7,7 @@ import re
 import numpy as np
 
 from . import diffraction, huygens, wavefront, zernike
+from .huygens_rows import modulation_axes
 
 KINDS = {f"Zernike{kind.title()}Coefficients": kind for kind in ("fringe", "standard", "annular")}
 NAMES = ("FftMtf", "FftPsf", "HuygensPsf", "HuygensMtf", "WavefrontMap", *KINDS, "ZernikeCoefficientsVsField")
@@ -206,7 +207,7 @@ def evaluate(name, source, options):
                                      "min_y": -(pixels//2)*dx, "dx": dx, "dy": dx, "value_label": "None", "step": step,
                                      "values": sampled.tolist(), "stats": {"min": sampled.min(), "max": sampled.max(), "mean": sampled.mean()}})
             else:
-                native = np.arange(pixels)*1000/((2*pixels-1)*dx)
+                native, axes = modulation_axes(values, dx)
                 top = float(options.get("MaximumFrequency", 0.))
                 if not np.isfinite(top) or top < 0.:
                     raise ValueError("maximum frequency must be finite and nonnegative")
@@ -214,10 +215,9 @@ def evaluate(name, source, options):
                     raise NotImplementedError("a custom maximum frequency for Huygens MTF is not reconciled")
                 frequencies = np.linspace(0., native[-1], 300)
                 curves = {}
-                for axis, label in ((1, "Tangential"), (0, "Sagittal")):
-                    line = values.sum(axis=axis)
-                    modulation = abs(np.fft.fft(line, 2*pixels)[:pixels])/line.sum()
-                    if axis == 0:
+                for label in ("Tangential", "Sagittal"):
+                    modulation = axes[label]
+                    if label == "Sagittal":
                         # 24.1 的弧矢曲线将最后一个频率节点置零，轴对称光瞳也如此。
                         modulation[-1] = 0.
                     curves[label] = np.clip(diffraction._display_curve(native, modulation, frequencies), 0., 1.).tolist()
