@@ -19,8 +19,80 @@ from rtc import solves
 from saos.protocol import ErrorCode, SaosError
 
 # 处方面型（小写去分隔符）→ .zmx 的 TYPE
-TYPES = {"standard": "STANDARD", "paraxial": "PARAXIAL", "evenaspheric": "EVENASPH", "evenasphere": "EVENASPH",
-         "biconic": "BICONICX", "toroidal": "TOROIDAL", "coordinatebreak": "COORDBRK"}
+TYPES = {
+    "standard": "STANDARD",
+    "paraxial": "PARAXIAL",
+    "evenaspheric": "EVENASPH",
+    "evenasphere": "EVENASPH",
+    "biconic": "BICONICX",
+    "toroidal": "TOROIDAL",
+    "coordinatebreak": "COORDBRK",
+}
+SURFACE_TYPES = {
+    "ALTERNAT": "AlternateEven",
+    "ALTERNAO": "AlternateOdd",
+    "ODDASPHE": "OddAsphere",
+    "XASPHERE": "ExtendedAsphere",
+    "XOSPHERE": "ExtendedOddAsphere",
+    "XPOLYNOM": "ExtendedPolynomial",
+    "TILTSURF": "Tilted",
+    "QED_TYPE": "QTypeAsphere",
+    "SUPERCON": "Superconic",
+    "IRREGULA": "Irregular",
+    "CONJUGAT": "Conjugate",
+    "BICONICZ": "BiconicZernike",
+    "TOROIDAL": "Toroidal",
+    "FZERNSAG": "ZernikeFringeSag",
+    "SZERNSAG": "ZernikeStandardSag",
+    "AZERNSAG": "AnnularZernikeSag",
+    "CHEBYSHV": "ChebyShv",
+    "QFREEFORM": "QTypeFreeform",
+    "OFFAXISCF": "OffAxisConicFreeform",
+    "PARAX_XY": "ParaxialXY",
+    "BINARY_1": "Binary1",
+    "BINARY_2": "Binary2",
+    "DGRATING": "DiffractionGrating",
+    "FRESNELS": "Fresnel",
+    "RGRATING": "RadialGrating",
+    "TOROGRAT": "ToroidalGrat",
+    "ELLIGRAT": "EllipticalGrating1",
+    "ELLIGRA2": "EllipticalGrating2",
+    "VARLSGRT": "VariableLineSpaceGrating",
+    "FZERNPHA": "ZernikeFringePhase",
+    "SZERNPHA": "ZernikeStandardPhase",
+    "AZERNPHA": "ZernikeAnnularPhase",
+    "HOLOGRM1": "Hologram1",
+    "HOLOGRM2": "Hologram2",
+}
+PARAM_DEFAULTS = {kind: {13: 0.0, 14: 100.0} for kind in ("XASPHERE", "XOSPHERE", "XPOLYNOM")}
+PARAM_DEFAULTS["QED_TYPE"] = {13: 0.0, 14: 2.0, 15: 1.0}
+PARAM_DEFAULTS.update(
+    {
+        "CONJUGAT": {3: -100.0, 6: -100.0},
+        "SUPERCON": {13: 1.0},
+        "FZERNSAG": {0: 1.0, 14: 100.0},
+        "SZERNSAG": {0: 1.0, 14: 100.0},
+        "AZERNSAG": {0: 1.0, 15: 100.0},
+    }
+)
+for kind in ("BINARY_1", "BINARY_2", "FZERNPHA", "SZERNPHA", "AZERNPHA"):
+    PARAM_DEFAULTS[kind] = {0: 1.0, 14: 100.0}
+PARAM_DEFAULTS["AZERNPHA"][2] = 0.5
+PARAM_DEFAULTS["BICONICZ"] = {4: 1.0}
+PARAM_DEFAULTS["TOROIDAL"] = {14: 100.0}
+PARAM_DEFAULTS["RGRATING"] = {0: 1.0, 14: 100.0}
+PARAM_DEFAULTS["VARLSGRT"] = {2: 1000.0}
+for kind in ("ELLIGRAT", "ELLIGRA2"):
+    PARAM_DEFAULTS[kind] = {14: 100.0}
+PARAM_DEFAULTS["QFREEFORM"] = {4: 5.0}
+PARAM_DEFAULTS["OFFAXISCF"] = {15: 100.0}
+PARAM_DEFAULTS["CHEBYSHV"] = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
+PARAM_DEFAULTS["DGRATING"] = {2: 1.0}
+for kind in ("HOLOGRM1", "HOLOGRM2"):
+    PARAM_DEFAULTS[kind] = {3: -100.0, 6: -100.0, 7: 0.5876, 8: 1.0}
+TYPES.update({name.lower(): kind for kind, name in SURFACE_TYPES.items()})
+PLANE_TYPES = ("PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
+NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")
 APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA"}
 FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1)}
 AIMING = {"off": 0, "paraxial": 1, "real": 2}
@@ -32,7 +104,9 @@ SURFACE_APERTURES = {"circular": ("CLAP", 1), "circular_obscuration": ("OBSC", 2
 APERTURE_LINES_BY_CODE = {code: line for line, code in SURFACE_APERTURES.values()} | {10: "FLAP"}
 # 自动半口径：每个视场、每个波长沿光瞳边缘取这么多条光线
 RIM_RAYS = 16
-NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL")
+NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "TILTSURF", "XPOLYNOM", "IRREGULA", "CONJUGAT",
+                        "FZERNSAG", "SZERNSAG", "AZERNSAG", "PARAX_XY", "TOROGRAT", "ELLIGRAT", "ELLIGRA2", "VARLSGRT", "CHEBYSHV", "QFREEFORM", "OFFAXISCF", "BINARY_1", "DGRATING", "FZERNPHA",
+                        "SZERNPHA", "AZERNPHA", "HOLOGRM1", "HOLOGRM2")
 # 处方 configurations 里 rtc 接受的操作数；视场、波长等逐结构变化还没有接入内核
 PRESCRIPTION_ROWS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "GLSS", "TEMP", "PRES"})
 # UTF-16LE 的字节序标记
@@ -167,6 +241,7 @@ def _surface(k: int, s: dict[str, Any]):
         if s.get(key):
             raise unsupported(f"{where} {key}")
     out = zmx.Surface(index=k, type=kind, comment=s.get("comment", ""))
+    out.params.update(PARAM_DEFAULTS.get(kind, {}))
     transform = s.get("decenter_tilt") or {}
     for side, spec in transform.items():
         if spec == "reverse":
@@ -177,6 +252,10 @@ def _surface(k: int, s: dict[str, Any]):
     radius = s.get("radius", math.inf)
     out.curvature = 0.0 if math.isinf(radius) or radius == 0 else 1.0 / float(radius)
     out.conic = float(s.get("conic", 0.0))
+    if kind in PLANE_TYPES:
+        out.curvature = 0.
+    if kind in NO_CONIC_TYPES:
+        out.conic = 0.
     out.thickness = float(s.get("thickness", 0.0))
     out.is_stop = bool(s.get("stop"))
     if "material" in s:
@@ -437,10 +516,12 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         radius = s.solves.get("radius")
         suffix = solves.record("radius", radius) if radius else f'{int(s.solve_radius == 1)} 0 0 0 ""'
         lines.append(f"  CURV {_num(s.curvature)} {suffix}")
-        for n in sorted(s.params):
-            if n > 12 and n - 12 in s.extra:
+        for n in sorted(s.params.keys() | s.variable_params):
+            value = s.params.get(n, 0.)
+            if n > 12:
+                lines.append(f'  XDAT {n - 12} {_num(value)} {int(n in s.variable_params)} 0 1 0 0 ""')
                 continue
-            lines.append(f"  PARM {n} {_num(s.params[n])}")
+            lines.append(f"  PARM {n} {_num(value)}")
             if n in s.variable_params:
                 lines.append(f"  VPAR {n}")
         lines.append(f"  DISZ {_num(lens.thickness(s.index, lens.current_config))}")

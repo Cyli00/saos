@@ -1,6 +1,7 @@
 """曲面数据和相位的 OpticStudio MFE 真值回放。"""
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,25 @@ def test_binary_phase_and_directional_gradient_in_waves():
         else:
             with pytest.raises(NotImplementedError, match="roundoff"):
                 OPERANDS.evaluate(op, source, *p[:2], p[2:])
+
+
+def test_phase_statistics_follow_active_extended_coefficients():
+    source = LoadedLens(_case("binary")["zmx"])
+    surface = source.lens.surface(1)
+    radius = surface.semi_diameter
+    surface.params.update({13: 40, 14: radius, 15: 0.2, 16: 0., 54: 2.5})
+
+    def maximum(op, remove=0):
+        return OPERANDS.evaluate(op, source, 1, 0, [4, 1, 0, remove])
+
+    assert maximum("DPHS") == pytest.approx(2.7 / math.tau)
+    assert maximum("QSLP") == pytest.approx((0.4 + 80 * 2.5) / (math.tau * radius))
+    assert maximum("DPHS", remove=3) == pytest.approx(2.5 / math.tau)
+    surface.params[13] = 0
+    assert maximum("DPHS", remove=3) == 0.
+    surface.type = "BINARY_1"
+    with pytest.raises(NotImplementedError, match="Binary 2"):
+        maximum("DPHS")
 
 
 def test_default_data_and_sampling():

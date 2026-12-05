@@ -501,6 +501,8 @@ def parse_text(text: str, path: str = "") -> Lens:
                 v = float(parts[2])
                 cur.extra[n] = v
                 cur.params.setdefault(12 + n, v)
+                if len(parts) > 3 and parts[3] == "1":
+                    cur.variable_params.add(12 + n)
             elif key == "VPAR":
                 cur.variable_params.add(int(parts[1]))
             elif key == "STOP":

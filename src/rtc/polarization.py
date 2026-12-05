@@ -22,7 +22,7 @@ def polarization_system(lens, wavelength_um=None, **options):
         return OpticalSystem(lens, wavelength_um, **options)
     surfaces = [replace(s, type="STANDARD", curvature=0., conic=0.) if s.index in jones else s for s in lens.surfaces]
     system = OpticalSystem(replace(lens, surfaces=surfaces), wavelength_um, **options)
-    system.jones_surfaces = frozenset(jones)
+    system.jones_surfaces = jones
     return system
 
 
@@ -174,9 +174,10 @@ def propagate(system, block, start, *, catalog=None, polarization=None):
         else:
             c = coefficients[-1] if coefficients else Coefficients(0., 0., 1., 1.)
         matrix = None
-        if item.index in getattr(system, "jones_surfaces", ()):
-            values = [item.surface.params.get(i, 0.) for i in range(1, 9)]
-            matrix = np.array([complex(*values[i:i+2]) for i in range(0, 8, 2)]).reshape(2, 2)
+        jones_surface = getattr(system, "jones_surfaces", {}).get(item.index)
+        if jones_surface is not None:
+            params = jones_surface.params
+            matrix = np.array([complex(params.get(i, 0.), params.get(i + 1, 0.)) for i in (1, 3, 5, 7)]).reshape(2, 2)
         for j, e in enumerate(states):
             local = (e @ rot) * factor[:, None]
             if item.type != "COORDBRK":

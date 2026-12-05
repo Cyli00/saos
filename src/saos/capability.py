@@ -77,7 +77,20 @@ def _surface_type(name: str) -> Callable[[dict[str, Any]], None]:
         elif name == "paraxial":
             p["surfaces"] = [{"type": "paraxial", "focal_length": 50, "thickness": 50, "stop": True, "semi_diameter": 6}]
         else:
-            p["surfaces"][0]["type"] = name
+            surface = p["surfaces"][0]
+            surface["type"] = name
+            params = {
+                "toroidal": {1: 72, 13: 4, 14: 6, 18: 0.002},
+                "biconiczernike": {1: 75, 3: 4, 4: 6, 48: 0.002},
+                "qtypefreeform": {3: 4, 4: 6, 20: 0.0004},
+                "extendedpolynomial": {13: 230, 14: 6, 244: 0.0002},
+                "zernikestandardsag": {13: 231, 14: 6, 245: 0.001},
+                "chebyshv": {1: 3, 2: 3, 3: 6, 4: 6, 20: 0.001},
+                "binary2": {13: 2, 14: 6, 15: -2},
+                "diffractiongrating": {1: 0.025, 2: -1},
+            }.get(name.lower())
+            if params:
+                surface["params"] = {f"par{i}": value for i, value in params.items()}
     return change
 
 
@@ -132,7 +145,7 @@ def _probes() -> dict[str, dict[str, Callable[[dict[str, Any]], None]]]:
         "fields": {name: _field(name) for name in prescription.FIELDS},
         "ray_aiming": {name: _aiming(name) for name in prescription.RAY_AIMING},
         "surface_type": {**{name: _surface_type(name) for name in types.values()},
-                         "other": _surface_type("OddAsphere")},
+                         "other": _surface_type("UserDefined")},
         "surface_aperture": {name: _surface_aperture(name) for name in prescription.SURFACE_APERTURES},
         "solve": {name: _solve(name) for name in prescription.SOLVES},
         "lens": {
