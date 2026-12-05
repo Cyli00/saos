@@ -219,3 +219,26 @@ def test_aiming_options_preserve_vendor_settings_and_report_unreconciled_rays(tm
     loaded = RtcBackend(file, standalone=True)
     assert any("robust or enhanced" in path for path in loaded.unverified())
     assert any("compression" in path for path in loaded.unverified())
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("opd-*.json")))
+def test_optical_path_across_object_conjugates(name):
+    from rtc import psf
+    from rtc.analysis.fans import ray_fans
+
+    data = read(name)
+    lens = zmx.parse_text(data["zmx"])
+    rows = np.asarray(data["opdc"])
+    for w, (um, _) in enumerate(lens.active_wavelengths, 1):
+        system = OpticalSystem(lens, um)
+        for hx, hy in np.unique(rows[:, 1:3], axis=0):
+            selected = (rows[:, 0] == w) & (rows[:, 1] == hx) & (rows[:, 2] == hy)
+            sample = rows[selected]
+            block = trace(system, sample[:, 3], sample[:, 4], hx, hy)
+            primary = system.primary_system()
+            reference = psf.reference_sphere(primary, trace(primary, [0.], [0.], hx, hy))
+            opd, ok = psf.opd_from_trace(system, block, hx=hx, hy=hy, include_vignetted=True, reference=reference)
+            np.testing.assert_array_equal(ok, np.asarray(data["valid"])[selected])
+            np.testing.assert_allclose(opd[ok] / (.001*um), sample[ok, 5], rtol=0, atol=1e-6)
+        fans = ray_fans(lens, "opd", field=3, wave=w, rays=5)
+        np.testing.assert_allclose([f.values for f in fans], data["fan"][str(w)], rtol=0, atol=1e-6)

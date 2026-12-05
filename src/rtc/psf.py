@@ -88,7 +88,7 @@ def opd_rays(system: OpticalSystem, px, py, hx: float = 0.0, hy: float = 0.0, *,
 
 def _incoming_path(system: OpticalSystem, block, hx: float, hy: float) -> np.ndarray:
     """发射处到第 1 面交点的光程（mm）。RayBlock.opl 与 PLEN 一样从第 1 面计起，这一段要另补：
-    无穷远物取交点在入射方向上的投影（同一入射等相位面），有限物距取物点到交点的距离。
+    无穷远物取交点在入射方向上的投影（同一入射等相位面），有限物距按每条光线首面交点相对物点的 z 取有符号距离。
     漏掉它时，第 1 面弯曲的镜头 OPD 差几百个波（sequential 案例对 OpticStudio OPDC 实测差 346–1092 个波）。"""
     first = np.c_[block.x[:, 0], block.y[:, 0], block.z[:, 0]]
     pose = system.items[0].launch_pose()
@@ -97,9 +97,8 @@ def _incoming_path(system: OpticalSystem, block, hx: float, hy: float) -> np.nda
     if system.finite_object:
         ox, oy = system.object_point(hx, hy)
         origin = np.array([float(ox), float(oy), system.items[0].vertex_z - system.object_thickness])
-        return n0 * np.linalg.norm(first - origin[None, :], axis=1)
-    if system.lens.field_type != "ANGLE":
-        raise NotImplementedError("无穷远物体的波前只支持角度视场")
+        offset = first - origin
+        return n0 * np.copysign(np.linalg.norm(offset, axis=1), offset[:, 2])
     fx, fy = system.field_slopes(hx, hy)
     direction = np.asarray([float(fx), float(fy), 1.0])
     direction /= np.linalg.norm(direction)

@@ -186,6 +186,15 @@ def record(zos, names, ctx, trace_rows):
         cases[f"pupil-cone-{int(tele)}-{angle}-{stop}"] = p
     cases.update(plane_stops())
     cases.update(unequal_field_tables())
+    for field, distance in [*((field, "inf") for field in ("paraxial_image_height", "real_image_height", "theodolite_angle")),
+                            *product(("angle", "object_height"), (85, 0, -30))]:
+        p = settings("entrance_pupil_diameter", field, "off")
+        p["object"]["thickness"] = distance
+        cases[f"opd-{field}-{distance}"] = p
+    for radius, distance in product((-25, 25), (-.03, 0, .03)):
+        p = settings("entrance_pupil_diameter", "object_height", "off")
+        p["surfaces"][0]["radius"], p["object"]["thickness"] = radius, distance
+        cases[f"opd-cross-{radius}-{distance}"] = p
     for mode, distance, aim in product(("OP2", "OP4", "WFNO"), (85, "inf"), ("paraxial", "real")):
         field = {"OP2": "paraxial_image_height", "OP4": "theodolite_angle", "WFNO": "angle"}[mode]
         p = settings("working_f_number" if mode == "WFNO" else "entrance_pupil_diameter", field, aim)
@@ -225,6 +234,17 @@ def record(zos, names, ctx, trace_rows):
         lens = zmx.parse_text(lens_text)
         if name.startswith("cosinf-"):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text}
+        elif name.startswith("opd-"):
+            fields = ((0, 0), (0, 1), (.5, 0), (.35, -.62))
+            pupils = ((0, 0), (0, 1), (1, 0), (.5, -.25), (-.6, .72), (0, -.85), (-.55, -.45))
+            rows = [(w, *f, *p) for w, f, p in product(range(1, 4), fields, pupils)]
+            with tempfile.TemporaryDirectory() as folder:
+                fans = {w: zos.analysis("OpticalPathFan", {"Wavelength": w, "Field": 3, "NumberOfRays": 5},
+                                        Path(folder) / f"fan-{w}.txt")["series"] for w in range(1, 4)}
+            truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
+                     "opdc": [[*r, ctx.op("OPDC", 0, *r)] for r in rows],
+                     "valid": [row[5] == 0 for row in trace_rows(ctx, rows, ctx.surface(-1))],
+                     "fan": {w: [next(iter(v["y"].values())) for v in curves] for w, curves in fans.items()}}
         elif name.startswith("pupil-"):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("EXPP", "EXPD")}}
