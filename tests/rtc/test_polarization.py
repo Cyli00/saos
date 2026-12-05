@@ -165,6 +165,42 @@ def test_degenerate_coda_ellipse():
                 assert actual == pytest.approx(value, rel=1e-9, abs=1e-12)
 
 
+@pytest.mark.parametrize("coating", ["uncoated", "WPSPLIT"])
+def test_registered_coating_operands(tmp_path, monkeypatch, coating):
+    from saos.backend.rtc import RtcBackend
+
+    native = fixture("offsets")
+    probe = fixture("probes/constraints")
+    text = "\n".join(native["zmx"].splitlines())
+    if coating != "uncoated":
+        text = text.replace("SURF 2\n", f"SURF 2\n  COAT {coating}\n")
+    path = tmp_path / "lens.zmx"
+    path.write_text(text, encoding="utf-8")
+    (tmp_path / zmx.parse_text(text).coating_file).write_text(native["coating_text"], encoding="utf-8")
+    monkeypatch.setenv("RTC_COATINGS", str(tmp_path))
+    backend = RtcBackend(path, standalone=True, freeze_solves=True)
+    saved = tmp_path / "saved.zmx"
+    backend.save_as(saved)
+    backend.load(saved)
+    assert backend.lens.surface(2).coating == ("" if coating == "uncoated" else coating)
+    probe_rows = probe["surface2_coating"][coating]
+    for name, s, layer, value in probe_rows["direct"]:
+        assert backend.operand(name, s, layer, []) == pytest.approx(value, abs=1e-14)
+    rows = probe_rows["rows"]
+    backend.merit_append([{"type": op, "params": [s, layer], "target": target} for op, s, layer, _, _, target, _ in rows])
+    np.testing.assert_allclose([row["value"] for row in backend.merit_rows()], [r[-1] for r in rows], rtol=0., atol=2e-15)
+    if coating == "uncoated":
+        for s, w, field, values in probe["coda"]:
+            for code, value in zip(probe["codes"], values, strict=True):
+                assert backend.operand("CODA", s, w, [field, code, *probe["pupil"]]) == pytest.approx(value, abs=3e-9)
+        inputs = fixture("probes/coda_inputs")
+        s, w, field = inputs["surface_wave_field"]
+        for code, value in zip(inputs["codes"], inputs["values"], strict=True):
+            assert backend.operand("CODA", s, w, [field, code, *inputs["pupil"]]) == pytest.approx(value, abs=3e-9)
+        for s, w, field, value in inputs["bounds"]:
+            assert backend.operand("CODA", s, w, [field, 0, *inputs["pupil"]]) == pytest.approx(value, rel=1e-9)
+
+
 def test_apodization_and_vignetting():
     truth = fixture("probes/illumination")["variants"]
     for name, data in truth.items():

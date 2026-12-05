@@ -73,7 +73,7 @@ THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN",
 # .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）；BICONICZ 的名字没有实测过
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
               "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike"}
-# rtc 读不出、也改不了的系统设置：存盘时原样带过去，结构指纹不比较，交付前在 OpticStudio 上复测时才核对
+# 结构指纹不比较这些只在专门分析中读取或尚未应用的设置，交付前在 OpticStudio 上复测。
 UNREAD_SETTINGS = ("apodization", "polarization", "coating_file")
 # 局部优化 cycles 与迭代次数；auto 也有上限
 CYCLES = {"auto": 200, "1": 1, "5": 5, "10": 10, "50": 50}
@@ -220,6 +220,9 @@ class RtcBackend(Backend):
             if not self.standalone:
                 raise SaosError(ErrorCode.BAD_ARGS, "an rtc copy needs a lens file")
             return
+        if self.standalone:
+            self.load(self.path)
+            return
         try:
             lens = zmx.parse(self.path)
         except OSError as exc:
@@ -294,7 +297,7 @@ class RtcBackend(Backend):
         if self.standalone:
             from saos.backend import rtc_lens
 
-            # rtc 实例要写回 .zmx：不认识的面块行（拾取等求解、膜层）照算或丢掉都会让存盘的镜头与算的不同
+            # rtc 实例要写回 .zmx：不认识的面块行（例如未实现的拾取求解）照算或丢掉都会让存盘的镜头与算的不同
             out += [f"{line} (a .zmx line rtc neither models nor carries over)" for line in rtc_lens.unknown_surface_lines(lens)]
             if lens.aperture_type not in ("EPD", "FNO", "OBNA", "FLOA"):
                 out.append(f"system aperture {lens.aperture_type} (rtc has entrance pupil diameter, image space F/#, object space NA and "
@@ -724,8 +727,8 @@ class RtcBackend(Backend):
         return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, self.config, len(lens.active_wavelengths), rays)
 
     def carried_unread(self) -> list[str]:
-        """读入的 .zmx 里偏离 OpticStudio 缺省、rtc 原样带回不应用的设置（rtc_lens.unread_settings）；处方建的镜头一项都不写，为空。
-        Settings of the loaded .zmx that rtc carries over unread and that differ from OpticStudio's defaults
+        """读入的 .zmx 里偏离 OpticStudio 缺省、现有几何像质分析未使用的设置（rtc_lens.unread_settings）；处方建的镜头一项都不写，为空。
+        Settings of the loaded .zmx that geometric image analyses ignore and that differ from OpticStudio's defaults
         (rtc_lens.unread_settings); empty for a lens built from a prescription, which writes none of them."""
         from saos.backend import rtc_lens
 
@@ -859,7 +862,7 @@ class RtcBackend(Backend):
 
         try:
             text = zmx.decode_zmx_bytes(Path(path).read_bytes())
-            lens = zmx.parse(Path(path))
+            lens = zmx.parse_text(text, path=str(path))
         except OSError as exc:
             raise SaosError(ErrorCode.FILE_NOT_FOUND, f"cannot read {path}: {exc}") from exc
         except (MaterialInvalid, MaterialUnsupported) as exc:
@@ -938,7 +941,7 @@ class RtcBackend(Backend):
                 "material_source": self._material_source(s), "n": self._indices(i), "aperture": self._aperture_spec(s),
                 "params": [{"par": n, "name": f"Par {n}", "value": v, "solve": s.solves[f"par{n}"].kind if f"par{n}" in s.solves else "Variable" if n in s.variable_params else "Fixed"}
                            for n, v in sorted(s.params.items()) if v],
-                "tilt_decenter": self._tilt_decenter(s), "coating": "",
+                "tilt_decenter": self._tilt_decenter(s), "coating": s.coating,
                 "global_vertex": self.global_matrix(i)[1].tolist() if i or math.isfinite(s.thickness) else None,
             })
         fields = info["fields"]

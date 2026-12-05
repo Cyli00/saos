@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from . import zmx
     from .system import OpticalSystem
 
-PROVIDERS: tuple[str, ...] = (".operands", ".lens_data", ".surface_data")
+PROVIDERS: tuple[str, ...] = (".operands", ".lens_data", ".surface_data", ".analysis.transmission", ".coating_operands")
 
 
 class Source(Protocol):

@@ -5,6 +5,8 @@
 - :mod:`rtc.kernel`：numba 内核，矢高、求交、折射/反射/衍射、孔径、瞄准，带切向的单步只有这一份
 - :mod:`rtc.geometry`：把面参数排成内核的参数行，近轴曲率
 - :mod:`rtc.trace`：发射与瞄准约定、RayBlock、理想透镜相位
+- :mod:`rtc.coating` / :mod:`rtc.coating_operands` / :mod:`rtc.material.absorption`：薄膜、膜层约束与目录内透过率
+- :mod:`rtc.polarization` / :mod:`rtc.analysis.transmission` / :mod:`rtc.analysis.polarization_pupil`：逐面三维电场、逐光线权重、全瞳透过率、椭圆与 Jones 瞳
 - :mod:`rtc.psf`：出瞳、OPD、FFT/Huygens PSF、Strehl/STRH
 - :mod:`rtc.operands`：派生操作数
 - :mod:`rtc.analysis`：工程分析（扇形图、点列、场曲畸变、相对照度、波前、MTF……）
