@@ -188,7 +188,7 @@ def test_a_mirror_cannot_be_added_or_removed_on_a_built_lens():
 def test_operands_rtc_does_not_compute_are_refused():
     backend = _built(_singlet())
     with pytest.raises(SaosError) as exc:
-        backend.operand("MTFT", 0, 0, [])
+        backend.operand("MTHA", 0, 0, [])
     assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
     backend.operand("TOTR", 0, 0, [])
     prov = backend.provenance()

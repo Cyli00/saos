@@ -122,8 +122,7 @@ def propagate(system, block, start, *, catalog=None, polarization=None):
     if not np.isfinite(norm) or norm == 0:
         raise ValueError("expected finite nonzero Jones vector")
     jones /= norm
-    apodization = lens.raw.get("GFAC", "GFAC 0 0").split()
-    if len(apodization) >= 3 and int(apodization[2]) != 0:
+    if lens.pupil_apodization[1] != 0:
         raise NotImplementedError("nonuniform pupil apodization in polarization trace")
     incoming = np.broadcast_to(np.asarray(start[3]), (len(block.x), 3))
     s, p = _basis(incoming, pol.axis)

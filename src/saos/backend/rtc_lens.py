@@ -356,31 +356,19 @@ def carried_lines(text: str) -> dict[str, list[str]]:
     return {"header": header, "tail": tail}
 
 
-# OpticStudio 缺省存盘写的膜层文件
-DEFAULT_COATING_FILE = "COATING.DAT"
 # 读取器不认、但 OpticStudio 每次存盘都写的文件头行（EERA 见于仓库 836 份 .zmx 中的 738 份，NOTE 是备注），不影响任何计算
 SAVED_INERT_HEADER = frozenset({"EERA", "NOTE"})
 
 
 def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
-    """返回偏离缺省、几何像质分析仍忽略的设置。偏振分析单独读取 POLS 和 COFN。
-    Nondefault settings carried over by geometric image analyses. Polarization calculations read POLS and COFN."""
+    """原样带回的未知设置按原生文件头关键字报告。
+    Unknown settings carried over from the native file, named by header keyword."""
     from rtc import zmx
 
     out: list[str] = []
     for line in (carried or {}).get("header", []):
-        key, *values = line.split()
-        key = key.upper()
-        if key == "POLS":
-            if values[:1] != ["1"]:
-                out.append("polarization")
-        elif key == "GFAC" and len(values) >= 2 and values[1] != "0":
-            out.append("apodization")
-        elif key == "COFN":
-            files = [v.strip('"') for v in values if v != "QF"]
-            if files[:1] != [DEFAULT_COATING_FILE]:
-                out.append("coating_file")
-        elif key not in zmx.HEADER_KEYS and key not in SAVED_INERT_HEADER:
+        key = line.split()[0].upper()
+        if key not in zmx.HEADER_KEYS and key not in SAVED_INERT_HEADER:
             out.append(f"header line {key}")
     return sorted(set(out))
 

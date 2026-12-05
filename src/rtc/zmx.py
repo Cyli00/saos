@@ -263,6 +263,12 @@ class Lens:
         return clone
 
     @property
+    def pupil_apodization(self) -> tuple[float, int]:
+        """GFAC 给出的入瞳切趾因子与类型。缺省为均匀照明。"""
+        _, factor, kind, *_ = self.raw.get("GFAC", "GFAC 0 0").split()
+        return float(factor), int(kind)
+
+    @property
     def global_reference(self) -> int:
         """GLRS 第一列是全局参考面号。"""
         return int(self.raw.get("GLRS", "GLRS 1 0").split()[1])

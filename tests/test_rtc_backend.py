@@ -187,14 +187,12 @@ def test_a_check_reaching_for_ctx_system_on_rtc_is_filed_as_a_backend_gap():
     assert demand.error_kind(ValueError("bad geometry")) == "computation"
 
 
-def test_huygens_waits_for_reconciliation_on_rtc_while_wavefront_and_apertures_read(fast, recorded):
-    # rtc.psf.psf_huygens 已有，但没和 OpticStudio 对账前不给数，判定归为后端缺口
-    from saos import demand, kit
+def test_huygens_session_wavefront_and_apertures(fast, recorded):
+    from saos import kit
 
-    with pytest.raises(SaosError) as err:
-        with kit.huygens(fast):
-            pass
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and demand.error_kind(err.value) == "backend"
+    with kit.huygens(fast, pupil=32, image=32) as session:
+        psf = session.psf(1, .25)
+        assert psf.values.shape == (32, 32) and psf.dx == psf.dy == .25 and psf.peak() > 0
     # 波前 RMS 给数并记为未对账；按视场号和按坐标给同一个视场，结果相同
     fx, fy = fast.backend.lens.fields[-1][:2]
     by_number, by_point = kit.wavefront_rms(fast, [len(fast.backend.lens.fields), (fx, fy)])

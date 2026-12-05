@@ -122,7 +122,8 @@ def reference_sphere(system: OpticalSystem, block, chief_index: int = 0) -> tupl
 
 
 def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
-                   experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None, include_vignetted: bool = False):
+                   experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None,
+                   include_vignetted: bool = False, obscured_reference: bool = False):
     """从同一视场、包含主光线的追迹结果计算 OPD（mm），复用光程和像面交点。``hx``、``hy`` 必须是 block 的视场。
     include_vignetted=True 时也返回穿过遮挡后到达像面的几何光程差（对应逐条 OPDC）。
 
@@ -133,7 +134,7 @@ def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
     有限物距与折叠平面镜对账见 tests/rtc/test_geometry_truth.py。``experimental`` 只放开反射面。"""
     _check_opd(system, experimental)
     k_img = len(system.items) - 1
-    if int(block.error[chief_index]) != 0 or int(block.vig[chief_index]) != 0:
+    if int(block.error[chief_index]) != 0 or (block.vig[chief_index] and not obscured_reference):
         raise ValueError("主光线追不到像面或被拦截，没有参考球面")
     C, R, root_sign = reference_sphere(system, block, chief_index) if reference is None else reference
     incoming = _incoming_path(system, block, hx, hy)
@@ -194,6 +195,10 @@ def opd_map(system: OpticalSystem, px=None, py=None, n: int = 32, kind: str = "s
 
 def psf_fft(system: OpticalSystem, n: int = 64, pad: int = 2, kind: str = "square", *, experimental: bool = False):
     """FFT PSF：光瞳函数 A·exp(i2πW) 补零后做 FFT，取模方并归一化。"""
+    if kind == "square" and pad == 2:
+        from .analysis.diffraction import fft_image
+
+        return fft_image([(system, 1.)], n=n, normalize=True, experimental=experimental)[0]
     opd, mask, px, py = opd_map(system, n=n, kind=kind, wavefront=True, experimental=experimental)
     if not mask.any():
         raise ValueError("没有可用光瞳采样点，无法计算 PSF")
@@ -236,17 +241,32 @@ def _huygens_intensity(phase0, P, C, R, xs, ys, lam, reference: str = "planar", 
     return np.abs(field) ** 2
 
 
+def _planar_square(system, n, image_pixels, half_width):
+    from .analysis.huygens import planar_image
+    from .firstorder import wfno
+
+    pitch = (system.wavelength*wfno(system.primary_system())/np.sqrt(n) if half_width is None
+             else 2000*half_width/(image_pixels-1))
+    chief = trace(system, [0.], [0.])
+    coordinate = (np.arange(image_pixels)-image_pixels//2)*pitch*.001
+    intensity = planar_image(system, 0., 0., pupil=n, pixels=image_pixels, delta=pitch)
+    return intensity, coordinate+chief.x[0, -1], coordinate+chief.y[0, -1]
+
+
 def psf_huygens(system: OpticalSystem, n: int = 24, image_pixels: int = 48,
                 half_width: float | None = None, reference: str = "planar",
                 kind: str = "square", chunk: int = 16):
     """Huygens PSF：出瞳每个采样点向像面每个点叠加子波。
 
     ``reference``：
-    - ``planar``：相位只含 OPD（出瞳横跨像面时更稳，Codex 的实测结论）；
+    - ``planar``：方格光瞳按像面上的实际传播方向叠加平面波；
     - ``spherical``：再减去相对于参考球面的二次相位差 r²/(2R)。
 
     返回 ``(psf, xs, ys)``，xs/ys 是像面网格坐标（mm），psf 已归一化到峰值 1。
     """
+    if kind == "square" and reference == "planar":
+        intensity, xs, ys = _planar_square(system, n, image_pixels, half_width)
+        return intensity/intensity.max(), xs, ys
     opd, mask, P, C, R = _huygens_setup(system, n, kind)
     xs, ys = _image_grid(system, C, half_width, image_pixels)
     psf = _huygens_intensity(opd[mask], P, C, R, xs, ys, system.wavelength * 1e-3,
@@ -268,12 +288,15 @@ def _image_grid(system: OpticalSystem, C, half_width, image_pixels: int):
 def strehl_huygens(system: OpticalSystem, n: int = 24, image_pixels: int = 48,
                    half_width: float | None = None, reference: str = "planar",
                    kind: str = "square", chunk: int = 16) -> float:
-    """STRH：Huygens PSF 峰值 / 同一采样下无像差 PSF 峰值。
+    """单色 Huygens PSF 峰值与无像差峰值之比。评价函数 STRH 另用质心和半像元间距。
 
     分母用**同一组出瞳采样点、同一个像面网格、同一个参考相位设置**，只是把相位全置 0
     （即手册里"STRH 的结果受 Huygens 参考相位设置影响"的那一层要两边一致，否则比值无意义）。
     手册 §2.1.1.6.4 把 STRH 归为依赖 Huygens 积分的操作数。
     """
+    if kind == "square" and reference == "planar":
+        intensity, _, _ = _planar_square(system, n, image_pixels, half_width)
+        return float(intensity.max())
     opd, mask, P, C, R = _huygens_setup(system, n, kind)
     xs, ys = _image_grid(system, C, half_width, image_pixels)
     lam = system.wavelength * 1e-3
@@ -303,54 +326,25 @@ def rms_wavefront(system: OpticalSystem, n: int = 32, kind: str = "square", *, e
 
 
 def otf_fft(system: OpticalSystem, hx: float = 0.0, hy: float = 0.0, n: int = 64, aberrated: bool = True):
-    """单个视场、单个波长的 FFT OTF：光瞳函数 A·exp(i2πW) 在 n×n 方格上取样，自相关由补零 FFT 求得。
-    返回 (otf_y, otf_x, df)：沿光瞳 y、x 方向错开 s 个格点（s = 0…n−1）的复 OTF（已按零频归一化），
-    以及每错开一格对应的像方空间频率 df（cycles/mm）。``aberrated`` 为假时相位全置零（同一光瞳的衍射极限）。
+    """单色复 OTF 的切向、弧矢曲线和公用频率步长（cycles/mm），不同轴的物理步长由 otf_axes 单独给出。"""
+    from .analysis.diffraction import interpolate, otf_axes
 
-    频率定标：错开 s 格 = s·(2/(n−1))·r_xp 的出瞳位移，ν = 位移·n′/(λ·R)，r_xp 为近轴出瞳半径、R 为出瞳到像面距离、
-    n′ 为像方折射率；截止频率 2·r_xp·n′/(λ·R) 即近轴 2NA′/λ。与 OpticStudio FFT MTF 的取样与插值方式不同，尚未对账。
-    """
-    z_pos, r_xp = exit_pupil(system)
-    if not (np.isfinite(z_pos) and np.isfinite(r_xp)) or r_xp <= 0.0:
-        raise ValueError("出瞳在无穷远或没有光阑，FFT MTF 的频率没有定义")
-    opd, mask, px, py = opd_map(system, n=n, kind="square", wavefront=True, remove_tilt=True, hx=hx, hy=hy)
-    if mask.sum() < 4:
-        raise ValueError(f"视场 ({hx}, {hy}) 能通过的光线不足 4 条，算不出 MTF")
-    phase = opd if aberrated else np.zeros_like(opd)
-    pupil = np.zeros(n * n, dtype=complex)
-    pupil[mask] = np.exp(2j * np.pi * phase[mask])
-    # pupil_grid 的 meshgrid(v, v)：行是 py，列是 px
-    pupil = pupil.reshape(n, n)
-    spectrum = np.fft.fft2(pupil, s=(2 * n, 2 * n))
-    auto = np.fft.ifft2(np.abs(spectrum) ** 2)
-    auto = auto / auto[0, 0]
-    lam_mm = system.wavelength * 1e-3
-    n_img = system.items[-1].n_after
-    df = (2.0 / (n - 1)) * r_xp * n_img / (lam_mm * abs(z_pos))
-    return auto[:n, 0], auto[0, :n], df
+    (sagittal, sx), (tangential, sy) = otf_axes(system, hx, hy, n, aberrated)
+    if sx != sy:
+        sagittal = interpolate(sagittal, sx, sy*np.arange(n))
+    return tangential, sagittal, sy
 
 
-def mtf_fft(systems, hx: float = 0.0, hy: float = 0.0, frequencies=None, n: int = 64, aberrated: bool = True) -> dict:
-    """多色 FFT MTF：``systems`` 为 [(OpticalSystem, 权重)]，同一视场 (hx, hy)。各波长的复 OTF 线性插值到同一组频率后按权重平均，
-    再取模。子午取光瞳 y 方向、弧矢取 x 方向（y 轴上的视场与 OpticStudio 的约定一致）。各波长以自己的主光线为参考，
-    所以波长之间的垂轴色差不进 MTF；OpticStudio 以主波长主光线为参考，两者不同，尚未对账。
-    ``frequencies`` 省略时取 0 到各波长截止频率最大值之间 41 点。返回 {frequency, tangential, sagittal, cutoff}。
-    """
-    parts = [(otf_fft(s, hx, hy, n, aberrated), float(w)) for s, w in systems if float(w) > 0.0]
-    if not parts:
-        raise ValueError("没有权重为正的波长")
-    cutoff = max(df * (n - 1) for (_, _, df), _ in parts)
-    freq = np.linspace(0.0, cutoff, 41) if frequencies is None else np.asarray(frequencies, float)
-    total = sum(w for _, w in parts)
-    out = {}
-    for name, axis in (("tangential", 0), ("sagittal", 1)):
-        acc = np.zeros(len(freq), dtype=complex)
-        for (oy, ox, df), w in parts:
-            otf = oy if axis == 0 else ox
-            grid = df * np.arange(len(otf))
-            # 超出这一波长截止频率的部分为 0
-            re = np.interp(freq, grid, otf.real, right=0.0)
-            im = np.interp(freq, grid, otf.imag, right=0.0)
-            acc += w * (re + 1j * im)
-        out[name] = np.abs(acc / total)
-    return {"frequency": freq, "tangential": out["tangential"], "sagittal": out["sagittal"], "cutoff": float(cutoff)}
+def mtf_fft(systems, hx: float = 0.0, hy: float = 0.0, frequencies=None, n: int = 64, aberrated: bool = True,
+            *, method: str = "fft") -> dict:
+    """多色 FFT MTF，在指定频率上叠加各波长的复 OTF。单色参考本波长，复色参考主波长像点。
+    默认使用 FFT；pupil_autocorrelation 直接积分移位光瞳，能在任意频率求值，免去频率插值。"""
+    from .analysis.diffraction import autocorrelation, mtf
+
+    if method == "pupil_autocorrelation":
+        if frequencies is None:
+            raise ValueError("direct pupil autocorrelation needs the evaluation frequencies")
+        return autocorrelation(systems, hx, hy, frequencies, n=n, aberrated=aberrated)
+    if method != "fft":
+        raise ValueError("method must be fft or pupil_autocorrelation")
+    return mtf(systems, hx, hy, frequencies, n, aberrated)
