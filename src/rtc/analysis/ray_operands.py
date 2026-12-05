@@ -91,17 +91,26 @@ def _fan(request, name):
     return (coord[1, -1] - coord[0, -1]) / (2 * PUPIL_STEP)
 
 
+def path_span(first, last):
+    """PLEN 的零终面指首个实面；首面号最多取终面减一，零号包含物方光程。"""
+    if min(first, last) < 0:
+        raise ValueError("negative PLEN surface number")
+    last = max(last, 1)
+    return min(first, last - 1), last
+
+
 def _plen(request):
     system = request.system()
-    first, last = request.int1, request.int2 or system.items[-1].index
-    if first >= last:
-        first = 1
+    first, last = path_span(request.int1, request.int2)
     hx, hy, px, py = request.data[:4]
-    rays = trace(system, px, py, hx, hy)
+    rays = trace(system, [px, 0.] if not first else px, [py, 0.] if not first else py, hx, hy)
     if not reaches(rays, last, False)[0]:
         return 0.
     path = rays.opl[0] + rays.phase[0]
-    return path[_surface(system, last)] - path[_surface(system, first or 1)]
+    if first:
+        return path[_surface(system, last)] - path[_surface(system, first)]
+    incoming = _incoming_path(system, rays, hx, hy)
+    return path[_surface(system, last)] + incoming[0] - (0. if system.finite_object else incoming[1])
 
 
 def _surface_normal(request, name):
@@ -159,7 +168,8 @@ def _bound(request, name):
     return sum(v for _, v in found) if name.startswith("MX") else 0.
 
 
-def _extreme(request, name):
+def extreme_angle(request, name):
+    """返回入射角极值及对应的边缘光线、视场、波长、面号。"""
     field, symmetry, selector = request.data[:3]
     if not field.is_integer() or symmetry not in (0, 1, 2) or selector not in range(5):
         raise ValueError("invalid incidence-angle field, symmetry or data selector")
@@ -179,7 +189,11 @@ def _extreme(request, name):
                 for j in np.flatnonzero(reaches(rays, item.index, False)):
                     if (angles[j] < best[0] if name == "MNAI" else angles[j] > best[0]):
                         best = [angles[j], sample[j], f, wave, item.index]
-    return best[int(selector)]
+    return best
+
+
+def _extreme(request, name):
+    return extreme_angle(request, name)[int(request.data[2])]
 
 
 for _names, _func, _summary in ((HIT, _hit, "指定面和波长的实光线量；Data1–4 为 Hx、Hy、Px、Py"),

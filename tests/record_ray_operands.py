@@ -41,6 +41,14 @@ def _samples(lens):
     for w in (0, 1, 2, 3):
         yield "WLEN", w, 0, []
         yield "WLEN", 0, w, []
+    edge = [.2, .35, -.31, .25]
+    for i, j in ((0, 0), (1, 0), (2, 0), (0, 2), (3, 3), (3, 1), (3, 2)):
+        yield "PLEN", i, j, edge
+    for op in RAYS:
+        yield op, 2, 0, edge
+        yield op, end, 2, [.2, .1, 12., 8.]
+    for op in FANS:
+        yield op, 0, 2, [.2, .1, 12., 8.]
 
 
 def record(zos):

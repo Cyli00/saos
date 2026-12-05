@@ -980,6 +980,8 @@ def group_values(rows, group, lookup, key_of):
 
 
 def segment_gradients(p, segment, base, raw, components):
+    from rtc.analysis import ray_operands
+    from saos.backend import rtc_ray_jacobian
     problem = p.problem
     rows, key_of = problem.rows, problem.evaluator._key
     try:
@@ -1004,6 +1006,8 @@ def segment_gradients(p, segment, base, raw, components):
                         d = raw[r.int1 - 1]
                         if how == "ABSO":
                             d = np.sign(base.row_values[r.int1-1])*d
+                    elif op in ray_operands.BOUNDS:
+                        d = rtc_ray_jacobian.gradient(p, r, surface=int(label.split()[-1]))
                     elif label.startswith("surface "):
                         d = p.component(how, int(label.split()[-1]), r)
                     else:
@@ -1017,6 +1021,9 @@ def segment_gradients(p, segment, base, raw, components):
                 value = merit.rtc_math.evaluate(r, base.row_values,
                                                 lambda j: seeded(base.row_values[j], raw[j]))
                 grad = tangent(value)
+            elif (op in ray_operands.HIT or op in ray_operands.FAN or op in ray_operands.NORMAL
+                  or op in ("PLEN", "WLEN", "MXAI", "MNAI")):
+                grad = rtc_ray_jacobian.gradient(p, r)
             elif op == "TTHI":
                 lo, hi = sorted([r.int1, r.int2])
                 grad = sum((p.cell(k, "thickness") for k in range(lo, hi + 1)), p.zero)
