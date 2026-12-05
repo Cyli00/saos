@@ -717,7 +717,7 @@ class RtcBackend(Backend):
             except NotImplementedError as exc:
                 raise _unsupported(f"rtc: {exc}") from exc
 
-        return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, self.config, len(lens.active_wavelengths), rays)
+        return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, len(lens.active_wavelengths), rays)
 
     def carried_unread(self) -> list[str]:
         """读入的 .zmx 里偏离 OpticStudio 缺省、rtc 原样带回不应用的设置（rtc_lens.unread_settings）；处方建的镜头一项都不写，为空。
@@ -754,7 +754,11 @@ class RtcBackend(Backend):
             shape = geometry.make(surface)
             if not getattr(shape, "verified", False):
                 out.append(f"surface {surface.index} type {surface.type}")
-        if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces):
+        from saos.backend.rtc_lens import NON_ROTATIONAL_TYPES
+
+        if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces) and (
+                lens.ray_aiming or self._semi_sets_aperture() or np.any(lens.vignetting)
+                or any(s.has_pose or s.type in NON_ROTATIONAL_TYPES for s in lens.surfaces)):
             out.append(AUTO_SEMI)
         if any(any(v.kind == "MarginalRayHeight" and v.zone == 0 for v in s.solves.values()) for s in lens.surfaces):
             out.append("paraxial marginal ray height solves")

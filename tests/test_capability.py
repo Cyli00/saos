@@ -58,7 +58,7 @@ def test_the_table_says_what_the_backend_does(table):
     assert status["surface_type"]["coordinatebreak"] == "reconciled"
     assert status["surface_type"]["other"] == "refused"
     assert status["lens"]["decenter_tilt"] == "reconciled" and status["lens"]["mirror"] == "reconciled"
-    assert status["lens"]["automatic_semi_diameter"] == "unreconciled"
+    assert status["lens"]["automatic_semi_diameter"] == "reconciled"
     assert status["measurements"]["huygens"] == "refused"
     assert status["analyses"] == {"FftMtf": "unreconciled", "other": "refused"}
     # 表里拒绝的每一项，带它的镜头后台进程都不在 rtc 上建

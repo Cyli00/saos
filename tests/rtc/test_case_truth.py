@@ -219,14 +219,14 @@ def test_adaptive_semi_diameters_match_recorded_lde(name):
     lens = _lens(name)
     systems = _systems(lens)
     got = rtc_lens.auto_semi_diameters(
-        systems[lens.primary_wave], lens, lens.current_config, len(systems),
-        lambda wave, hx, hy, px, py: trace(systems[wave], px, py, hx, hy), experimental=True)
+        systems[lens.primary_wave], lens, len(systems),
+        lambda wave, hx, hy, px, py: trace(systems[wave], px, py, hx, hy))
     for surface, (expected, solve) in _truth(name)["semi_diameters"].items():
         if solve == "Automatic":
             assert got[int(surface)] == pytest.approx(expected, abs=1e-6, rel=0), (name, surface)
 
 
-def test_experimental_adaptive_sampling_is_bounded():
+def test_automatic_semi_sampling_is_bounded():
     lens = _lens("iris_fast_off")
     systems = _systems(lens)
     counts = []
@@ -235,7 +235,7 @@ def test_experimental_adaptive_sampling_is_bounded():
         counts.append(len(px))
         return trace(systems[wave], px, py, hx, hy)
 
-    rtc_lens.auto_semi_diameters(systems[lens.primary_wave], lens, lens.current_config, len(systems), measured, experimental=True)
+    rtc_lens.auto_semi_diameters(systems[lens.primary_wave], lens, len(systems), measured)
     assert sum(counts) <= len(lens.fields) * len(systems) * 256 * 20
 
 

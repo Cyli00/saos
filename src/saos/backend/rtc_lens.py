@@ -30,8 +30,6 @@ SURFACE_APERTURES = {"circular": ("CLAP", 1), "circular_obscuration": ("OBSC", 2
                      "elliptical": ("ELAP", 6), "elliptical_obscuration": ("ELOB", 7)}
 # 类型码 → .zmx 行名（写回用）
 APERTURE_LINES_BY_CODE = {code: line for line, code in SURFACE_APERTURES.values()} | {10: "FLAP"}
-# 自动半口径：每个视场、每个波长沿光瞳边缘取这么多条光线
-RIM_RAYS = 16
 NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL")
 # 处方 configurations 里 rtc 接受的操作数；视场、波长等逐结构变化还没有接入内核
 PRESCRIPTION_ROWS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "GLSS", "TEMP", "PRES"})
@@ -226,36 +224,12 @@ def _surface(k: int, s: dict[str, Any]):
 
 # ---- OpticStudio 会重算的量
 
-def auto_semi_diameters(system, lens, config: int, waves: int, trace, *, experimental: bool = False) -> dict[int, float]:
-    """自动半口径：各视场、各波长沿光瞳边缘的光线在每面的最大径向高度（OpticStudio 自动半口径的口径定义，未与它对账）。
-    trace(wave, hx, hy, px, py) → rtc RayBlock。
-    Automatic semi-diameters: the largest radial height of the pupil-rim rays of every field and wavelength."""
-    if experimental or system.has_pose:
-        return _adaptive_semi_diameters(system, lens, waves, trace)
-    sx, sy = system._field_scale()
-    angles = np.linspace(0.0, 2.0 * np.pi, RIM_RAYS, endpoint=False)
-    px, py = np.cos(angles), np.sin(angles)
-    hx = np.repeat([x / sx if sx else 0.0 for x, _, _ in lens.fields], RIM_RAYS)
-    hy = np.repeat([y / sy if sy else 0.0 for _, y, _ in lens.fields], RIM_RAYS)
-    px, py = np.tile(px, len(lens.fields)), np.tile(py, len(lens.fields))
-    best: dict[int, float] = {}
-    for w in range(1, waves + 1):
-        block = trace(w, hx, hy, px, py)
-        ok = block.error == 0
-        if not ok.any():
-            continue
-        radius = np.fmax.reduce(np.hypot(block.x[ok], block.y[ok]), axis=0)
-        for index, r in zip(block.surface_index, radius.tolist()):
-            if math.isfinite(r):
-                best[index] = max(best.get(index, 0.0), r)
-    return best
-
-
 def _widen_to_rim(local, trace, wave: int, hx: float, hy: float, px, py) -> None:
     """用这些光瞳方向的光线加宽 local（各面径向高度）；追迹失败的光线缩小光瞳重试。"""
     for retry in range(20):
         scale = 1.0 - 0.05 * retry
-        block = trace(wave, np.full(px.size, hx), np.full(px.size, hy), scale * px, scale * py)
+        hx, hy, px, py = np.broadcast_arrays(hx, hy, px, py)
+        block = trace(wave, hx, hy, scale * px, scale * py)
         for k, index in enumerate(block.surface_index):
             # 后面的面失败不能抹掉前面已经到达的交点；失败面及其后不计。
             ok = (block.error == 0) | (np.abs(block.error) > index)
@@ -266,11 +240,11 @@ def _widen_to_rim(local, trace, wave: int, hx: float, hy: float, px, py) -> None
         failed = block.error != 0
         if not failed.any():
             return
-        px, py = px[failed], py[failed]
+        hx, hy, px, py = hx[failed], hy[failed], px[failed], py[failed]
 
 
-def _adaptive_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
-    """按 SDMA 的采样与余量求半口径；非同轴镜头默认使用。
+def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
+    """按 SDMA 的采样与余量求半口径。
     倾斜或偏心时从视场子午方向开始，嵌套采样至 128 个方向，比较各视场和波长累计的最大局部径向高度。
 
     旋转对称系统只沿 ±视场方向取边缘光线（轴上视场取 ±y）：truth.json 的 34 个旋转对称变体逐面相差不超过 3.4e-10 mm，
@@ -288,31 +262,38 @@ def _adaptive_semi_diameters(system, lens, waves: int, trace) -> dict[int, float
     sx, sy = system._field_scale()
     rotational = not system.has_pose and not any(s.type.upper() in NON_ROTATIONAL_TYPES for s in lens.surfaces)
     best = np.zeros(len(system.items))
-    for x, y, _ in lens.fields:
-        hx, hy = x / sx if sx else 0.0, y / sy if sy else 0.0
+    if rotational:
+        xy = np.array([(x, y) for x, y, _ in lens.fields])
+        normalized = xy / [sx or 1., sy or 1.]
+        length = np.hypot(*normalized.T)
+        unit = normalized / np.where(length, length, 1.)[:, None]
+        unit[length == 0] = (0, 1)
+        hx, hy = np.repeat(normalized, 2, axis=0).T
+        px, py = np.stack((unit, -unit), axis=1).reshape(-1, 2).T
         for wave in range(1, waves + 1):
-            local = np.zeros_like(best)
-            if system.has_pose:
-                local = best
-                base = math.atan2(y, x) if x or y else np.pi / 2
-                for count in (1, 2, 4, 8, 16, 32, 64, 128):
-                    previous = local.copy()
-                    angles = np.array([base]) if count == 1 else base + np.arange(1, count, 2) * (2 * np.pi / count)
-                    _widen_to_rim(local, trace, wave, hx, hy, np.cos(angles), np.sin(angles))
-                    if fast and count >= 2 and np.all(local <= previous * 1.0001):
-                        break
-            elif rotational:
-                length = math.hypot(hx, hy)
-                ux, uy = (hx / length, hy / length) if length else (0.0, 1.0)
-                _widen_to_rim(local, trace, wave, hx, hy, np.array([ux, -ux]), np.array([uy, -uy]))
-            else:
-                for count in (2, 4, 8, 16, 32, 64, 128, 256):
-                    previous = local.copy()
-                    angles = np.array([0.0, np.pi]) if count == 2 else np.arange(1, count, 2) * (2 * np.pi / count)
-                    _widen_to_rim(local, trace, wave, hx, hy, np.cos(angles), np.sin(angles))
-                    if fast and count >= 32 and np.all(local <= previous * 1.0001):
-                        break
-            best = np.maximum(best, local)
+            _widen_to_rim(best, trace, wave, hx, hy, px, py)
+    else:
+        for x, y, _ in lens.fields:
+            hx, hy = x / sx if sx else 0.0, y / sy if sy else 0.0
+            for wave in range(1, waves + 1):
+                local = np.zeros_like(best)
+                if system.has_pose:
+                    local = best
+                    base = math.atan2(y, x) if x or y else np.pi / 2
+                    for count in (1, 2, 4, 8, 16, 32, 64, 128):
+                        previous = local.copy()
+                        angles = np.array([base]) if count == 1 else base + np.arange(1, count, 2) * (2 * np.pi / count)
+                        _widen_to_rim(local, trace, wave, hx, hy, np.cos(angles), np.sin(angles))
+                        if fast and count >= 2 and np.all(local <= previous * 1.0001):
+                            break
+                else:
+                    for count in (2, 4, 8, 16, 32, 64, 128, 256):
+                        previous = local.copy()
+                        angles = np.array([0.0, np.pi]) if count == 2 else np.arange(1, count, 2) * (2 * np.pi / count)
+                        _widen_to_rim(local, trace, wave, hx, hy, np.cos(angles), np.sin(angles))
+                        if fast and count >= 32 and np.all(local <= previous * 1.0001):
+                            break
+                best = np.maximum(best, local)
     out = {}
     for it, radius in zip(system.items, best):
         if it.type == "COORDBRK":
