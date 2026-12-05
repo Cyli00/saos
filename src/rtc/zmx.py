@@ -1,11 +1,8 @@
-"""OpticStudio ``.zmx`` 读取：只解析复现范围内用到的字段。
+"""读取 OpticStudio 顺序 .zmx。未识别的记录保存在 Surface.raw 或 Lens.raw 中。
 
-设计原则：
-- 只读。绝不写回 ``.zmx``（权威文件由 OpticStudio 保存）。
-- 未识别的关键字一律保留在 ``Surface.raw`` / ``Lens.raw`` 里，不静默丢弃，
-  这样扫描脚本能如实报告"文件里存在但我没处理"的东西。
-- XDAT 表按 ``XDAT_i == 参数(12+i)`` 处理（见 rtc.geometry 模块说明），
-  这是从三件镜头里 BICONICZ / TOROIDAL 的取值反推出来的，仍需 SSAG 实测确认。
+Lens.import_surface_dat 与 Lens.export_surface_dat 处理网格和扩展样条的外部文件。
+.zmx 的写出入口是 saos.backend.rtc_lens.write。XDAT 第 i 项对应面参数 12+i，
+网格数据由 GDAT 和 GARR 记录保存。字段约定和真值来源见 rtc.geometry。
 """
 
 from __future__ import annotations
