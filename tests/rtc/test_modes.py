@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from rtc import adtrace, zmx
+from rtc.operands import Operands
 from rtc.system import OpticalSystem
 from rtc.trace import trace
 
@@ -38,6 +39,10 @@ def test_finite_conjugate_rays(name):
             np.testing.assert_allclose(actual[:, :3], expected[:, 7:10], atol=limit, rtol=0)
             np.testing.assert_allclose(actual[:, 3:], expected[:, 10:], atol=1e-9, rtol=0)
         np.testing.assert_allclose(2 * system.pupil_reference()[1], data["operands"]["EPDI"], rtol=1e-9, atol=0)
+
+    if not lens.ray_aiming:
+        op = Operands(system.primary_system())
+        np.testing.assert_allclose((op.expp(), op.expd()), [data["operands"][key] for key in ("EXPP", "EXPD")], atol=0, rtol=1e-9)
 
 
 @pytest.mark.parametrize("name", ["vignetting", "object_na-distance--30", "float_by_stop-distance-0"])

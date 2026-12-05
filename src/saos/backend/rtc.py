@@ -774,7 +774,7 @@ class RtcBackend(Backend):
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         known = RECONCILED_OPERANDS
-        if self.lens and (any(s.has_pose for s in self.lens.surfaces) or math.isfinite(self.lens.surface(0).thickness)):
+        if self.lens and (any(s.has_pose for s in self.lens.surfaces) or self.lens.ray_aiming or self.lens.field_type not in ("ANGLE", "OP1", "OP4")):
             known = known - {"EXPP", "EXPD"}
         return sorted(set(used) - known)
 

@@ -133,8 +133,9 @@ EXIT_PUPIL_NAMES = [pytest.param(name, marks=pytest.mark.xfail(strict=True, reas
 def test_exit_pupil_matches_opticstudio(name):
     want = _truth(name)["operands"]
     operands = Operands(_primary(_lens(name)))
-    assert operands.expp() == pytest.approx(want["EXPP"], rel=1e-6)
-    assert operands.expd() == pytest.approx(want["EXPD"], rel=1e-6)
+    tol = 1e-6 if _lens(name).ray_aiming else 1e-9
+    assert operands.expp() == pytest.approx(want["EXPP"], rel=tol, abs=0)
+    assert operands.expd() == pytest.approx(want["EXPD"], rel=tol, abs=0)
 
 
 def test_real_aiming_changes_the_recorded_expd():

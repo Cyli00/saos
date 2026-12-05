@@ -254,7 +254,7 @@ class OpticalSystem:
             z += step
         self.image_z = z
         self._update_poses()
-        for name in ("_packed", "_entrance_pupil", "_exit_position", "_stop_radius", "_stop_hits", "_float_pupil_radius", "_fno_pupil_radius"):
+        for name in ("_packed", "_entrance_pupil", "_exit_position", "_exit_pupil", "_stop_radius", "_stop_hits", "_float_pupil_radius", "_fno_pupil_radius"):
             self.__dict__.pop(name, None)
         self.primary = None
 
@@ -515,8 +515,8 @@ class OpticalSystem:
             field = np.array([height, -height])
             if self.finite_object:
                 z = np.full(2, -self.object_thickness)
-                y = field
                 span = self.object_thickness + ep
+                y = -span * np.tan(np.deg2rad(field)) if not self.has_pose and self.lens.field_type in ("ANGLE", "OP4") else field
                 if span == 0:
                     raise NotImplementedError("exit pupil probe at an object coincident with the entrance pupil")
                 slopes = -y / span
@@ -547,6 +547,9 @@ class OpticalSystem:
                 raise ValueError("exit pupil chief ray misses a surface")
             directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
         positions = np.column_stack((block.x[:, -1], block.y[:, -1], block.z[:, -1]))
+        if not self.has_pose:
+            m, n = directions[0, 1:]
+            return positions[0, 2] - positions[0, 1] * n / m if m else -np.inf
         parameters, _, rank, _ = np.linalg.lstsq(directions.T * [1.0, -1.0], positions[1] - positions[0], rcond=None)
         self._exit_position = positions[1, 2] + parameters[1] * directions[1, 2] if rank == 2 else -np.inf
         return self._exit_position
@@ -554,17 +557,32 @@ class OpticalSystem:
     def exit_pupil(self) -> tuple[float, float]:
         """出瞳：光阑被其后各面成像。返回 (相对像面的位置, 相对光阑半口径的放大率)。
 
-        非同轴镜头用轴旁主光线求位置，见 rtc.geometry；放大率仍是近轴值。
-        同轴镜头采用近轴定义。OpticStudio 的 EXPP、EXPD 不是纯近轴量（2026-11-05 实测）：
-        - EXPP，瞄准关：一条 0.01° 的实主光线，发向主波长的近轴入瞳中心，取它在像方与光轴的交点；11 组真值里 10 组差 ≤ 1.7e-13 mm。
-          面很强时角度降到 0.001°、0.0001°，随曲率和光线高度变，确切规则未定。
-        - EXPD，瞄准关：从光阑面高度 1e-3·R 平行出发的实光线在出瞳面上的高度比，再乘 2R。
-        - 瞄准开：EXPP 随最大视场变（iris 上 0.1° 偏 7.8e-6，10° 偏 1.0e-4），规则未定，iris_real 的用例因此标 xfail。
-        近轴定义与它的差距：真值变体的 EXPP 相对差 ≤ 3.9e-8（iris_real 4.0e-6），面很强的样例到 0.4%；EXPD ≤ 8.3e-8，到 0.8%。
-        不改用实光线的原因：强面的情形要先定出角度规则，固定用 0.01° 反而偏 2.8e-3 mm，比近轴差两个量级。
+        同轴且关闭瞄准时，轴旁主光线确定出瞳平面，轴上 Py=0.001 的实光线确定直径。
+        两条探针都忽略视场渐晕。非同轴位置取两条轴旁主光线的最近处，放大率仍用近轴值。
         """
         if self.stop is None:
             return 0.0, 1.0
+        if not self.has_pose and not self.lens.ray_aiming and self.lens.field_type in ("ANGLE", "OP1", "OP4"):
+            from .trace import _trace_block, launch
+
+            primary = self.primary_system()
+            if primary is not self:
+                return primary.exit_pupil()
+            if hasattr(self, "_exit_pupil"):
+                return self._exit_pupil
+            z = self._real_exit_position()
+            if not np.isfinite(z):
+                return z, float("inf")
+            px, py = np.zeros(1), np.array([0.001])
+            block = _trace_block(self, px, py, start=launch(self, px, py))
+            if block.error[0] or block.n[0, -1] == 0:
+                raise NotImplementedError("exit pupil marginal probe cannot reach the image")
+            height = block.y[0, -1] + (z - block.z[0, -1]) * block.m[0, -1] / block.n[0, -1]
+            stop_radius = self.stop_pupil_radius()
+            if not stop_radius:
+                raise NotImplementedError("exit pupil magnification is undefined for zero stop radius")
+            self._exit_pupil = z, abs(height) / (py[0] * stop_radius)
+            return self._exit_pupil
         r1 = self._paraxial(1.0, 0.0, k0=self.stop)
         r2 = self._paraxial(0.0, 1.0, k0=self.stop)
         # 最后一面之后还有一段到像面（像面就是最后一项），用像面处的光线
