@@ -114,6 +114,7 @@ class Surface:
     grid: GridData | None = None
     component_records: list[str] = field(default_factory=list)
     grid_records: list[str] = field(default_factory=list)
+    variable_grid: set[int] = field(default_factory=set)
 
     @property
     def has_pose(self) -> bool:

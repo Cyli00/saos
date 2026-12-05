@@ -2057,6 +2057,8 @@ class ZosBackend(Backend):
         the best system found. Neither ends on its own and TargetRunTimeM does not stop them. Hammer's automatic mode does
         end, but on the Cooke triplet it stopped after 2 s and 704 systems, substituted no glass and matched the local
         optimum, so it is not used (measured 2026-10-18)."""
+        if kind == "escape":
+            raise SaosError(ErrorCode.BACKEND_UNSUPPORTED, "escape-function search requires the rtc backend")
         zosapi = _load_zosapi(self.root)
         opt = zosapi.Tools.Optimization
         tools = self.system.Tools

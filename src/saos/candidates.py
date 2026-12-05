@@ -16,7 +16,7 @@ from saos.protocol import ErrorCode, SaosError, finite, jsonable, write_json, wr
 
 MIN_CANDIDATES = 1
 MAX_CANDIDATES = 12
-STAGE_KINDS = ("local", "hammer", "global")
+STAGE_KINDS = ("local", "hammer", "global", "escape")
 CYCLES = ("auto", "1", "5", "10", "50")
 # 候选允许的附加字段：写在候选里，原样进入 plan 与结果
 EXTRA_FIELDS = ("form", "provenance", "prediction", "constraints")

@@ -5,7 +5,7 @@ references, batch trace results and pupil sampling. It depends on protocol only.
 参数键 / parameter keys:
     "<面>.<参数>"   面是序号（"3"、"-1" 为像面）或 Lens Data 的注释（"lens1 back"）；
                     参数：radius、curvature（1/R，0 为平面）、thickness、conic、semi_diameter、mech_semi_diameter（零件外缘）、
-                    material、comment、nd、vd、dpgf、par<N>
+                    material、comment、nd、vd、dpgf、par<N>；rtc 的 grid<N> 按行索引格点，首点为 grid0
     "aperture"      系统孔径值 / the system aperture value
     "field.<n>.x"、"field.<n>.y"、"wave.<n>"   第 n 个视场坐标、第 n 个波长（µm）/ field n coordinates, wavelength n (µm)
     "config.<c>.<r>" 多重结构第 r 行在结构 c 的值（变焦间隔、温度等）/ multi-configuration row r in configuration c
@@ -28,11 +28,12 @@ from saos.protocol import ErrorCode, SaosError
 PARAMS = ("radius", "curvature", "thickness", "conic", "semi_diameter", "mech_semi_diameter", "material", "comment", "nd", "vd", "dpgf")
 # 面型参数列（非球面系数、坐标断点的偏心和倾斜、菲涅尔基底等），按 Lens Data 的 Par 列号
 PAR_RE = re.compile(r"^par([1-9]\d{0,2})$")
+GRID_RE = re.compile(r"^grid(0|[1-9][0-9]*)$")
 INT_RE = re.compile(r"^-?\d+$")
 _SYSTEM_RE = re.compile(r"^(aperture|wave\.(\d+)|field\.(\d+)\.([xy])|config\.(\d+)\.(\d+))$")
 
 
-def parse_key(key: str) -> tuple[str, Any, str]:
+def parse_key(key: str, *, grid_nodes: bool = False) -> tuple[str, Any, str]:
     """("system", 名, 序号)、("surface", 面, 参数) 或 ("object", 物体, 参数)。
     ("system", name, n), ("surface", ref, param) or ("object", ref, param)."""
     key = str(key).strip()
@@ -51,7 +52,7 @@ def parse_key(key: str) -> tuple[str, Any, str]:
             return "system", "config", f"{m.group(5)}.{m.group(6)}"
         return "system", f"field_{m.group(4)}", m.group(3)
     ref, sep, param = key.rpartition(".")
-    if not sep or not ref or not (param in PARAMS or PAR_RE.match(param)):
+    if not sep or not ref or not (param in PARAMS or PAR_RE.match(param) or (grid_nodes and GRID_RE.fullmatch(param))):
         raise SaosError(ErrorCode.BAD_ARGS, f"parameter key {key!r}: use <surface>.<param> with param in {PARAMS} or par<N>, "
                                             "or aperture, field.<n>.x|y, wave.<n>, config.<c>.<row>")
     return "surface", ref, param

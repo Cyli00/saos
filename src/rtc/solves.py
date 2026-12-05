@@ -24,6 +24,8 @@ class Solve:
     offset: float = 0.0
     source: int = 0
     native: str = ""
+    field: int = 1
+    wave: int = 0
 
 
 def column_order(col):
@@ -68,6 +70,11 @@ def read_record(surface, parts):
             solve = Solve(kind, reference=_index(parts[1]), value=float(parts[2]))
         else:
             solve = Solve(kind, value=float(parts[1]), zone=float(parts[2]))
+    elif key == "PPAR" and float(parts[2]) == -1:
+        if len(parts) != 5 or parts[1] not in ("1", "2", "3", "4"):
+            raise ValueError("chief ray PPAR requires parameter 1–4, field and wavelength")
+        col = f"par{parts[1]}"
+        solve = Solve("PickupChiefRay", field=_index(parts[3]), wave=_index(parts[4]))
     elif key in ("PZUP", "PPAR", "PKUP"):
         if key == "PZUP" and len(parts) != 5:
             raise ValueError("PZUP requires reference, scale, offset and column")
@@ -86,6 +93,8 @@ def record(column, solve):
     if solve.native:
         return solve.native
     kind = solve.kind
+    if kind == "PickupChiefRay":
+        return f"PPAR {column[3:]} -1 {solve.field} {solve.wave}"
     if column == "radius":
         arg = solve.reference if kind in ("SurfacePickup", "CocentricSurface", "CocentricRadius") else solve.value
         scale = solve.scale if kind == "SurfacePickup" else 0
@@ -128,7 +137,7 @@ SPEC_TYPES = {
 }
 
 
-_KNOWN = frozenset({entry[1] for entry in SPEC_TYPES.values()} | {"SurfacePickup"})
+_KNOWN = frozenset({entry[1] for entry in SPEC_TYPES.values()} | {"SurfacePickup", "PickupChiefRay"})
 
 
 def recompute_issue(lens, index, solve):
@@ -136,6 +145,14 @@ def recompute_issue(lens, index, solve):
     kind = solve.kind
     if kind not in _KNOWN:
         return f"unknown solve {kind}"
+    if kind == "PickupChiefRay":
+        if lens.surface(index).type != "COORDBRK":
+            return "chief ray parameter solve requires a coordinate break"
+        if lens.ray_aiming and any(s.is_stop and s.index > index for s in lens.surfaces):
+            return "chief ray parameter solve with aiming requires the stop at or before the coordinate break"
+        if not (1 <= solve.field <= len(lens.fields) and 0 <= solve.wave <= len(lens.active_wavelengths)):
+            return "chief ray parameter solve field or wavelength out of range"
+        return None
     if kind in ("SurfacePickup", "Compensator", "Maximum"):
         return None
     ref = solve.reference
@@ -160,6 +177,10 @@ def recompute_issue(lens, index, solve):
 
 def from_spec(col, spec):
     kind = spec.get("type")
+    if kind == "pickup_chief_ray":
+        if col not in ("par1", "par2", "par3", "par4") or set(spec) - {"type", "field", "wave"}:
+            raise ValueError("pickup_chief_ray requires par1–par4, a field number and an optional wavelength number")
+        return Solve("PickupChiefRay", field=_index(spec.get("field", 1)), wave=_index(spec.get("wave", 0)))
     if kind == "pickup":
         if not (col in COLUMNS or col.startswith("par") and col[3:].isdigit()):
             raise ValueError(f"invalid pickup column {col}")
@@ -204,6 +225,93 @@ def _pickup(lens, config, index, col, solve):
     else:
         value = getattr(s, "curvature" if source == "radius" and col == "radius" else source)
     return solve.offset + solve.scale * value
+
+
+def _chief_ray_targets(system, index):
+    from .system import OpticalSystem
+
+    by_ray = {}
+    systems = {system.lens.primary_wave: system}
+    for col, solve in system.lens.surface(index).solves.items():
+        if solve.kind != "PickupChiefRay":
+            continue
+        wave = solve.wave or system.lens.primary_wave
+        if wave not in systems:
+            systems[wave] = OpticalSystem(system.lens, system.lens.active_wavelengths[wave - 1][0], config=system.config,
+                                          aim_scale=system.aim_scale, glasses=system.glasses, media=system._media,
+                                          primary=system, allow_unverified=system.allow_unverified)
+        by_ray.setdefault((solve.field, wave), []).append(int(col[3:]) - 1)
+    for (field, wave), axes in by_ray.items():
+        traced = systems[wave]
+        x, y, _ = traced.lens.fields[field - 1]
+        sx, sy = traced._field_scale()
+        yield traced, x / (sx or 1.), y / (sy or 1.), axes
+
+
+def _chief_ray_parameter(system, index, col):
+    import numpy as np
+    from scipy.optimize import least_squares
+
+    from . import geometry
+    from .trace import trace
+    from .zmx import TiltDecenter
+
+    surface = system.lens.surface(index)
+    initial = np.array([surface.params.get(i, 0.) for i in range(1, 6)])
+    order = int(surface.params.get(6, 0) != 0)
+    pose = geometry.transform(TiltDecenter(*initial, order))
+    controls, origins, directions = [], [], []
+    for traced, hx, hy, axes in _chief_ray_targets(system, index):
+        block = trace(traced, 0., 0., hx, hy)
+        if 0 < abs(block.error[0]) <= index:
+            raise ValueError("chief ray did not reach the coordinate break")
+        ray = block.at(index)
+        point, direction = (np.array([ray[k][0] for k in keys]) for keys in ("xyz", "lmn"))
+        if not np.isfinite(point).all() or not np.isfinite(direction).all():
+            raise ValueError("chief ray did not reach the coordinate break")
+        controls.extend(axes)
+        origins.extend([pose[:3, :3] @ point + pose[:3, 3]] * len(axes))
+        directions.extend([pose[:3, :3] @ direction] * len(axes))
+    origins, directions = np.asarray(origins), np.asarray(directions)
+
+    def equations(values):
+        params = initial.astype(values.dtype)
+        params[controls] = values
+        frame = geometry.transform(TiltDecenter(*params, order))
+        points = (origins - frame[:3, 3]) @ frame[:3, :3]
+        slopes = directions @ frame[:3, :3]
+        return np.asarray([points[i, axis] - points[i, 2] * slopes[i, axis] / slopes[i, 2] if axis < 2
+                           else slopes[i, 3 - axis] for i, axis in enumerate(controls)])
+
+    fit = least_squares(equations, initial[controls], jac="cs", gtol=1e-15, xtol=1e-15, ftol=1e-15, max_nfev=60)
+    if not fit.success or max(abs(fit.fun)) > 1e-11:
+        raise ValueError("chief ray parameter solve did not converge")
+    return float(fit.x[controls.index(int(col[3:]) - 1)])
+
+
+def chief_ray_parameter_derivatives(system, index, variables):
+    """对局部交点、方向余弦的联立零点作隐式微分，返回各求解参数对给定变量的导数。"""
+    import numpy as np
+
+    from . import adtrace
+
+    k = next(k for k, it in enumerate(system.items) if it.index == index)
+    targets = list(_chief_ray_targets(system, index))
+    controls = [axis for _, _, _, axes in targets for axis in axes]
+    extra = [adtrace.Variable(k, "param", axis + 1) for axis in controls]
+    if any(v in variables for v in extra):
+        raise ValueError("a chief ray solve cannot also be an independent variable")
+    derivatives = []
+    for traced, hx, hy, axes in targets:
+        at = adtrace.trace_at(traced, 0., 0., [*variables, *extra], hx, hy, surfaces=[index]).at(index)
+        derivatives.extend(at["xyml"[axis]].d[:, 0] for axis in axes)
+    jacobian = np.asarray(derivatives)
+    n = len(variables)
+    try:
+        implicit = np.linalg.solve(jacobian[:, n:], -jacobian[:, :n])
+    except np.linalg.LinAlgError as exc:
+        raise NotImplementedError("chief ray parameter derivatives require independent solve equations") from exc
+    return {f"par{axis + 1}": row for axis, row in zip(controls, implicit, strict=True)}
 
 
 def _height(system, k, solve):
@@ -274,6 +382,8 @@ def evaluate(lens, config, index, col, solve, optical_system, *, chief_steps=10)
             return radius
         return 0.0 if radius == 0 else 1.0 / radius
     system = optical_system()
+    if kind == "PickupChiefRay":
+        return _chief_ray_parameter(system, index, col)
     k = next(i for i, item in enumerate(system.items) if item.index == index)
     if kind in ("MarginalRayHeight", "ChiefRayHeight"):
         return _height(system, k, solve)
