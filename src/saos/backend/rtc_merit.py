@@ -146,7 +146,7 @@ def merit_operands() -> frozenset[str]:
     """rtc 的评价函数能算的全部操作数。/ Every operand rtc's merit function computes."""
     from saos.backend.rtc import RAY_OPERANDS, SYSTEM_OPERANDS
 
-    return INERT | CONTROL | STATE | {"CONF", "MCOV", "OOFF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
+    return INERT | CONTROL | STATE | {"CONF", "MCOV", "OOFF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | (SYSTEM_OPERANDS - {"CEHX", "CEHY"}) | {"TTHI", "TOTR"}
 
 
 def unsupported(message: str, rows: list[int] | None = None) -> SaosError:
@@ -273,6 +273,12 @@ class Evaluator:
             raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}). {details}. "
                               "Replace those rows, or run this merit function on an OpticStudio instance", bad)
         for k, r in enumerate(rows, 1):
+            if r.type in {"MTHA", "MTHN", "MTHS", "MTHT", "MTHX"}:
+                field, freq, pol, all_configs, pitch = r.data[:5]
+                if not (r.int1 in (1, 2) and r.int2 > 0 and field in (1, 2)
+                        and 0 <= freq <= 25 and pol == all_configs == pitch == 0):
+                    raise unsupported(f"row {k} {r.type}: strict merit replay covers monochromatic fields 1–2, "
+                                      "32/64 sampling, default image delta and 0–25 cycles/mm", [k])
             if r.type in {"ANAR", "ANAX", "ANAY", "TRAD", "TRAE"}:
                 if r.int1 != 0 or r.int2 < 0:
                     raise unsupported(f"row {k} {r.type} requires Int1 = 0 and a nonnegative wavelength number", [k])

@@ -113,6 +113,8 @@ def unreconciled_reason(name: str) -> str | None:
         return "Gradient 1 produces nonzero local indices; rtc cannot trace this medium on this integration base"
     if name in {"MSWA", "MSWN", "MSWS", "MSWT", "MSWX"}:
         return "square-wave harmonic synthesis disagrees with the native sampled MTF at nonzero frequencies"
+    if name in ("CEHX", "CEHY"):
+        return "Huygens centroid synthesis misses strict relative tolerance near zero; inspect the standalone analysis"
     if name in {"SCUR","SCRV"}:
         return "directional curvature and cancellation near zero differ from the native sag stencil"
     return {

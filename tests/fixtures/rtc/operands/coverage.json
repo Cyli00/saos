@@ -362,9 +362,12 @@
       "MTHT",
       "MTHX"
     ],
-    "Huygens centroid": [
-      "CEHX",
-      "CEHY"
+    "Huygens centroid": [],
+    "temporary merit state": [
+      "FDMO",
+      "FDRE",
+      "IMSF",
+      "PRIM"
     ]
   },
   "parallel": {
@@ -434,15 +437,7 @@
     ]
   },
   "missing": {
-    "no reconciled sequential implementation": [
-      "CVIG",
-      "ERFP",
-      "FDMO",
-      "FDRE",
-      "IMSF",
-      "PRIM",
-      "SVIG"
-    ],
+    "no reconciled sequential implementation": [],
     "Gradient 1 has nonzero indices at six sample points; this integration base cannot build Gradient 1": [
       "DLTN",
       "GRMN",
@@ -492,6 +487,17 @@
     ],
     "Averaging traced sagittal and tangential shear values misses the native wave difference by up to 5e-11 waves, 1.2e-8 relative": [
       "MECA"
+    ],
+    "Standalone Huygens centroid available; strict merit admission withheld because nonzero off-axis values miss the relative tolerance": [
+      "CEHX",
+      "CEHY"
+    ],
+    "Native field vignetting edits and their weights are not fully reconciled": [
+      "CVIG",
+      "SVIG"
+    ],
+    "Native edge-response inversion window and fractional interpolation are unverified": [
+      "ERFP"
     ]
   }
 }
