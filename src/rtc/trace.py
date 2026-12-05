@@ -43,6 +43,10 @@ class RayBlock:
     vig: np.ndarray    # int，0 = 未渐晕·未遮挡
     surface_index: list[int]
 
+    def image_angles(self):
+        """出射方向在 xz、yz 平面内的投影角（弧度）。"""
+        return np.arctan2(np.column_stack((self.l[:, -1], self.m[:, -1])), self.n[:, -1, None])
+
     def part(self, rays: slice) -> "RayBlock":
         """一段连续光线的视图，不复制。"""
         return RayBlock(self.x[rays], self.y[rays], self.z[rays], self.l[rays], self.m[rays], self.n[rays], self.opl[rays],

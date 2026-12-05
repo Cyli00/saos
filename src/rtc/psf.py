@@ -16,6 +16,7 @@ import numpy as np
 
 from .system import OpticalSystem
 from .trace import trace
+from .zmx import RADIANS_PER_UNIT
 
 
 def exit_pupil(system: OpticalSystem) -> tuple[float, float]:
@@ -122,7 +123,7 @@ def reference_sphere(system: OpticalSystem, block, chief_index: int = 0) -> tupl
 
 
 def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
-                   experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None, include_vignetted: bool = False):
+                   experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None, include_vignetted: bool = False, plane_normal=None):
     """从同一视场、包含主光线的追迹结果计算 OPD（mm），复用光程和像面交点。``hx``、``hy`` 必须是 block 的视场。
     include_vignetted=True 时也返回穿过遮挡后到达像面的几何光程差（对应逐条 OPDC）。
 
@@ -145,6 +146,16 @@ def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
         d = sign * np.stack([b.l[:, k_img], b.m[:, k_img], b.n[:, k_img]], axis=-1)
         P = np.stack([b.x[:, k_img], b.y[:, k_img], b.z[:, k_img]], axis=-1)
         diff = P - C[None, :]
+        if system.lens.afocal_unit:
+            normal = plane_normal
+            if normal is None:
+                if reference is None or system is system.primary_system():
+                    normal = d[chief_index]
+                else:
+                    chief = trace(system.primary_system(), [0.], [0.], hx, hy)
+                    normal = sign * np.array([chief.l[0, -1], chief.m[0, -1], chief.n[0, -1]])
+            distance = (root_sign * R - diff @ normal) / (d @ normal)
+            return -(opl + n_img * distance)
         bq = -(diff * d).sum(axis=1)
         cq = (diff * diff).sum(axis=1) - R * R
         # 延长到参考球面：s² − 2·bq·s + cq = 0，取出瞳所在一侧的根
@@ -305,7 +316,7 @@ def rms_wavefront(system: OpticalSystem, n: int = 32, kind: str = "square", *, e
 def otf_fft(system: OpticalSystem, hx: float = 0.0, hy: float = 0.0, n: int = 64, aberrated: bool = True):
     """单个视场、单个波长的 FFT OTF：光瞳函数 A·exp(i2πW) 在 n×n 方格上取样，自相关由补零 FFT 求得。
     返回 (otf_y, otf_x, df)：沿光瞳 y、x 方向错开 s 个格点（s = 0…n−1）的复 OTF（已按零频归一化），
-    以及每错开一格对应的像方空间频率 df（cycles/mm）。``aberrated`` 为假时相位全置零（同一光瞳的衍射极限）。
+    以及每错开一格对应的像方空间频率 df（有焦为 cycles/mm，无焦为每系统角度单位的周期数）。``aberrated`` 为假时相位全置零（同一光瞳的衍射极限）。
 
     频率定标：错开 s 格 = s·(2/(n−1))·r_xp 的出瞳位移，ν = 位移·n′/(λ·R)，r_xp 为近轴出瞳半径、R 为出瞳到像面距离、
     n′ 为像方折射率；截止频率 2·r_xp·n′/(λ·R) 即近轴 2NA′/λ。与 OpticStudio FFT MTF 的取样与插值方式不同，尚未对账。
@@ -326,7 +337,12 @@ def otf_fft(system: OpticalSystem, hx: float = 0.0, hy: float = 0.0, n: int = 64
     auto = auto / auto[0, 0]
     lam_mm = system.wavelength * 1e-3
     n_img = system.items[-1].n_after
-    df = (2.0 / (n - 1)) * r_xp * n_img / (lam_mm * abs(z_pos))
+    if system.lens.afocal_unit:
+        _, magnification = system.exit_pupil()
+        diameter = 2 * magnification * system.stop_pupil_radius()
+        df = diameter * RADIANS_PER_UNIT[system.lens.afocal_unit] / (lam_mm * (n - 1))
+    else:
+        df = (2.0 / (n - 1)) * r_xp * n_img / (lam_mm * abs(z_pos))
     return auto[:n, 0], auto[0, :n], df
 
 

@@ -93,8 +93,7 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     options = p.get("ray_aiming_options") or {}
     if set(options) - {"cache", "pupil_shift", "auto_pupil_shift"} or any((options.get("pupil_shift") or [0, 0])[:2]):
         problems.append("ray_aiming_options (rtc supports cache and axial pupil shift)")
-    for key in ("afocal", "polarization", "coating_file"):
-        # 写了就算：afocal: true 归一化成 {}，按真值判断会漏过去
+    for key in ("polarization", "coating_file"):
         if p.get(key) is not None:
             problems.append(f"{key} (not reproduced or written by rtc)")
     if p.get("nsc"):
@@ -130,6 +129,8 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     if apod := p.get("apodization"):
         lens.apodization = {"uniform": "Uniform", "gaussian": "Gaussian", "cosine_cubed": "CosineCubed"}[apod["type"]]
         lens.apodization_factor = apod.get("factor", 0.)
+    if p.get("afocal") is not None:
+        lens.afocal_unit = p["afocal"].get("units", "milliradians")
     lens.telecentric_object = p["telecentric_object"]
     lens.ray_aiming = 0 if lens.telecentric_object else AIMING[p["ray_aiming"]]
     lens.aiming_cache = options.get("cache", True)
@@ -408,9 +409,10 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     An rtc lens → .zmx text in the line format OpticStudio 24.1 saves: what the rtc lens model holds plus the lines in
     carried (from carried_lines); OpticStudio takes defaults for the rest."""
     from rtc.material.types import Catalog, Mirror, Model
-    from rtc.zmx import TiltDecenter
+    from rtc.zmx import AFOCAL_CODES, TiltDecenter
 
-    lines = ["VERS 231205 0 20120530 20120530", "MODE SEQ", f"NAME {title if title is not None else lens.name}", "UNIT MM X W X CM MR CPMM"]
+    unit = next((k for k, v in AFOCAL_CODES.items() if v == lens.afocal_unit), "MR")
+    lines = ["VERS 231205 0 20120530 20120530", "MODE SEQ", f"NAME {title if title is not None else lens.name}", f"UNIT MM X W X CM {unit} CPMM"]
     if lens.aperture_type in ("OBNA", "CONE"):
         lines.append(f"OBNA {_num(lens.aperture_value)} {int(lens.aperture_type == 'CONE')}")
     elif lens.aperture_type in ("FNO", "WFNO"):
@@ -436,7 +438,7 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     nf, nw = len(lens.fields), len(lens.active_wavelengths)
     ftype = next(code for key, code in FIELD_TYPES.values() if key == lens.field_type)
     norm = 1 if lens.field_normalization == "rectangular" else 0
-    lines.append(f"FTYP {ftype} {int(lens.telecentric_object)} {nf} {nw} {norm} 0 0 {nf}")
+    lines.append(f"FTYP {ftype} {int(lens.telecentric_object)} {nf} {nw} {norm} 0 {int(lens.afocal_unit is not None)} {nf}")
     lines.append("XFLN " + " ".join(_num(x) for x, _, _ in lens.fields))
     lines.append("YFLN " + " ".join(_num(y) for _, y, _ in lens.fields))
     lines.append("FWGN " + " ".join(_num(w) for _, _, w in lens.fields))

@@ -77,11 +77,10 @@ def test_geometric_analyses_respect_saved_image_space_and_pupil_settings():
     from rtc.analysis.spot import standard_spot
 
     lens = zmx.parse(CASES / "sequential.zmx")
-    lens.raw["FTYP"] = "FTYP 0 0 3 3 0 0 1 3"
-    for analysis in (ray_fans, standard_spot, longitudinal_aberration):
-        with pytest.raises(NotImplementedError, match="afocal"):
-            analysis(lens)
-    lens.raw["FTYP"] = "FTYP 0 0 3 3 0 0 0 3"
+    lens.afocal_unit = "milliradians"
+    with pytest.raises(NotImplementedError, match="afocal"):
+        longitudinal_aberration(lens)
+    lens.afocal_unit = None
     uniform = standard_spot(lens)
     lens.apodization, lens.apodization_factor = "Gaussian", 1.0
     assert standard_spot(lens)[0].rms < uniform[0].rms

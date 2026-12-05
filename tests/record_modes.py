@@ -42,6 +42,18 @@ def record_apodization(zos, image, text_path):
             "operands": ops, **samples(analyses)}
 
 
+AFOCAL_ANALYSES = {"RayFan": {"NumberOfRays": 4}, "OpticalPathFan": {"NumberOfRays": 4},
+                   "StandardSpot": {"RayDensity": 3}, "FftMtf": {"SampleSize": "S_32x32"}}
+
+
+def afocal_samples(analyses):
+    spot = analyses["StandardSpot"]["spot"]
+    mtf = analyses["FftMtf"]["series"][0]
+    return {"fans": {k: [next(iter(curve["y"].values())) for curve in analyses[k]["series"]] for k in ("RayFan", "OpticalPathFan")},
+            "spot": [spot[k][2][0] for k in ("rms_radius", "geo_radius")],
+            "mtf": {"x_label": mtf["x_label"], "x": mtf["x"][::30], "y": {k: v[::30] for k, v in mtf["y"].items()}}}
+
+
 def variants():
     for aperture, field, aiming in product(("entrance_pupil_diameter", "object_na", "float_by_stop"),
                                           ("angle", "object_height"), ("off", "paraxial", "real")):
@@ -107,6 +119,10 @@ def record(zos, names, ctx, trace_rows):
         p["ray_aiming"] = "real"
         p["ray_aiming_options"] = {"cache": True} if shift is None else {"pupil_shift": [0, 0, shift], "cache": False}
         cases[f"pupil-{base}-{radius}-{site}-{shift}"] = p
+    for unit in prescription.AFOCAL_UNITS:
+        p = settings("entrance_pupil_diameter", "angle", "off")
+        p["afocal"] = {"units": unit}
+        cases[f"afocal-{unit}"] = p
     missing = set(names) - cases.keys()
     if missing:
         raise ValueError(f"unknown modes variants: {sorted(missing)}")
@@ -126,6 +142,10 @@ def record(zos, names, ctx, trace_rows):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "rays": {s: trace_rows(ctx, rows, s) for s in (1, lens.stop_index, ctx.surface(-1))},
                      "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("ENPP", "EPDI", "EXPP", "EXPD")}}
+        if name.startswith("afocal-"):
+            with tempfile.TemporaryDirectory() as folder:
+                analyses = {k: zos.analysis(k, {"Field": 3, "Wavelength": 2, **v}, Path(folder) / f"{k}.txt") for k, v in AFOCAL_ANALYSES.items()}
+            truth["afocal"] = afocal_samples(analyses)
         if name in ("uniform", "gaussian", "cosine_cubed"):
             with tempfile.TemporaryDirectory() as folder:
                 truth["photometry"] = record_apodization(zos, ctx.surface(-1), Path(folder) / "analysis.txt")

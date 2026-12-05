@@ -11,8 +11,7 @@ from ..system import OpticalSystem
 
 def require_focal(lens):
     """要求像面数据以长度表示。FTYP 的第七个数为无焦像空间开关。"""
-    fields = lens.raw.get("FTYP", "").split()
-    if len(fields) > 7 and int(fields[7]):
+    if lens.afocal_unit:
         raise NotImplementedError("afocal image-space analysis units are unsupported")
 
 

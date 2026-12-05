@@ -119,3 +119,22 @@ def test_cached_and_shifted_coaxial_exit_pupils(name):
     lens = zmx.parse_text(truth["zmx"])
     op = Operands(OpticalSystem(lens, allow_unverified=True))
     np.testing.assert_allclose([op.expp(), op.expd()], [truth["operands"][k] for k in ("EXPP", "EXPD")], rtol=1e-9, atol=0)
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("afocal-*.json")))
+def test_afocal_fans_spot_and_angular_frequency(name):
+    from rtc import psf
+    from rtc.analysis.fans import ray_fans
+    from rtc.analysis.spot import standard_spot
+
+    data = read(name)
+    lens = zmx.parse_text(data["zmx"])
+    truth = data["afocal"]
+    for kind, key in (("transverse", "RayFan"), ("opd", "OpticalPathFan")):
+        fans = ray_fans(lens, kind, field=3, wave=2, rays=4)
+        np.testing.assert_allclose([f.values for f in fans], truth["fans"][key], atol=1e-7, rtol=1e-9)
+    spot, = standard_spot(lens, field=3, wave=2, density=3)
+    np.testing.assert_allclose([spot.rms, spot.geo], truth["spot"], atol=0., rtol=1e-9)
+    system = OpticalSystem(lens, lens.active_wavelengths[1][0])
+    _, _, step = psf.otf_fft(system, 0, 1, n=32)
+    assert 31*step == pytest.approx(data["operands"]["EXPD"] / (.001*system.wavelength) * zmx.RADIANS_PER_UNIT[lens.afocal_unit], rel=1e-9)

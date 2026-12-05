@@ -170,7 +170,7 @@ def test_paths_without_opticstudio_truth_are_refused(raw, words):
     (_mirror_lens(ray_aiming="real"), "mirrors with real ray aiming"),
     (_mirror_lens(aperture={"type": "float_by_stop"}, ray_aiming="real",
                   surfaces=[{"radius": 40, "thickness": 5, "material": {"model": {"nd": 1.5, "vd": 60}}},
-                            {"radius": "inf", "thickness": 40, "stop": True, "semi_diameter": 2}]), "float by stop size"),
+                            {"radius": "inf", "thickness": 40, "stop": True, "semi_diameter": 2}]), "automatic pupil shift"),
 ])
 def test_real_aiming_on_a_stop_defined_aperture_or_a_mirror_is_built_and_labelled(raw, words):
     backend = _built(raw)

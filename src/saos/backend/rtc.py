@@ -445,6 +445,8 @@ class RtcBackend(Backend):
         if apod and (apod.get("type") != lens.apodization or
                      (lens.apodization == "Gaussian" and not _same(float(apod.get("factor", 0)), lens.apodization_factor))):
             out.append("pupil apodization differs from file")
+        if bool(ap.get("afocal_image")) != bool(lens.afocal_unit) or (ap.get("afocal_units") and ap["afocal_units"].lower() != lens.afocal_unit):
+            out.append("afocal image space or angular units differ from file")
         want_ap = APERTURE_TYPES.get(ap.get("type"))
         if want_ap != lens.aperture_type or not _same(float(ap.get("value", 0.0)), _aperture_value(lens)):
             out.append(f"aperture {ap.get('type')} {ap.get('value')} vs file {lens.aperture_type} {_aperture_value(lens)}")
@@ -757,6 +759,8 @@ class RtcBackend(Backend):
         out = []
         if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
+        if lens.afocal_unit:
+            out.append("afocal FFT MTF amplitudes, polychromatic OPD and merit operands require reconciliation")
         if lens.apodization != "Uniform":
             out.append("apodized pupil: diffraction and relative illumination require reconciliation")
         if lens.field_type == "OP3" and math.isfinite(lens.surface(0).thickness):
@@ -1242,7 +1246,8 @@ class RtcBackend(Backend):
             nonlocal freq
             result = mtf_fft(systems, hx, hy, frequencies=freq, n=n, aberrated=aberrated)
             freq = result["frequency"]
-            return {"description": label, "x_label": "Spatial Frequency in cycles per mm", "x": [float(v) for v in freq],
+            frequency_label = f"Angular Frequency in cycles per {lens.afocal_unit}" if lens.afocal_unit else "Spatial Frequency in cycles per mm"
+            return {"description": label, "x_label": frequency_label, "x": [float(v) for v in freq],
                     "y": {"Tangential": [float(v) for v in result["tangential"]], "Sagittal": [float(v) for v in result["sagittal"]]}}
 
         if diffraction:
@@ -1260,12 +1265,14 @@ class RtcBackend(Backend):
 
     def system_info(self) -> dict[str, Any]:
         lens = self._need_lens()
-        ap = (self.model or {}).get("aperture", {})
+        from saos.prescription import AFOCAL_UNITS
+
         return {
             **self.identity(), "file": str(self.path) if self.path else None, "lens_units": "Millimeters", "title": lens.name,
             "mode": "sequential", "object_thickness": lens.surface(0).thickness,
             "aperture": {"type": APERTURE_NAMES[lens.aperture_type], "value": _aperture_value(lens),
-                         "telecentric_object": lens.telecentric_object, "afocal_image": bool(ap.get("afocal_image"))},
+                         "telecentric_object": lens.telecentric_object, "afocal_image": bool(lens.afocal_unit),
+                         **({"afocal_units": AFOCAL_UNITS[lens.afocal_unit]} if lens.afocal_unit else {})},
             "fields": {"type": FIELD_NAMES.get(lens.field_type, lens.field_type),
                        "normalization": lens.field_normalization.capitalize(),
                        "items": [{"x": x, "y": y, "weight": w,
@@ -2305,6 +2312,8 @@ class RtcBackend(Backend):
         from rtc.trace import trace
 
         lens = self.lens
+        if lens.afocal_unit:
+            raise NotImplementedError("the layout spot plot uses length axes; angular results are available from standard_spot")
         grid = np.array([2 * k / (pupil_grid - 1) - 1 for k in range(pupil_grid)])
         px, py = np.meshgrid(grid, grid)
         inside = px * px + py * py <= 1.0
@@ -2338,6 +2347,8 @@ class RtcBackend(Backend):
         from rtc.trace import trace
 
         lens = self.lens
+        if lens.afocal_unit:
+            raise NotImplementedError("the layout fan plot uses length axes; angular results are available from ray_fans")
         pupil = [2 * k / (points - 1) - 1 for k in range(points)]
         zero = np.zeros(points)
         p = np.array(pupil)

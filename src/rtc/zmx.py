@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import dataclass, field
-from math import isfinite
+from math import isfinite, pi
 from pathlib import Path
 from typing import Any, Callable
 
@@ -32,6 +32,9 @@ def decode_zmx_bytes(data: bytes) -> str:
 
 # ---------------------------------------------------------------- 数据模型
 
+
+AFOCAL_CODES = {"RR": "radians", "MR": "milliradians", "UR": "microradians", "DG": "degrees", "AM": "arcminutes", "AS": "arcseconds"}
+RADIANS_PER_UNIT = {"radians": 1., "milliradians": .001, "microradians": 1e-6, "degrees": pi/180, "arcminutes": pi/10800, "arcseconds": pi/648000}
 
 TILT_FIELDS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z")
 
@@ -220,6 +223,7 @@ class Lens:
     primary_wave: int = 1
     ray_aiming: int = 0          # 0 关 / 1 近轴 / 2 实际（RAIM 第 2 列）
     aiming_cache: bool = True
+    afocal_unit: str | None = None
     apodization: str = "Uniform"
     apodization_factor: float = 0.
     telecentric_object: bool = False
@@ -536,6 +540,7 @@ def parse_text(text: str, path: str = "") -> Lens:
             lens.name = raw_line.strip()[len("NAME"):].strip()
         elif key == "UNIT":
             lens.units = parts[1]
+            lens.raw[key] = raw_line.strip()
         elif key == "ENPD":
             lens.aperture_type, lens.aperture_value = "EPD", float(parts[1])
         elif key == "FLOA":
@@ -596,6 +601,12 @@ def parse_text(text: str, path: str = "") -> Lens:
 
 def _system_settings_from_raw(lens):
     ft = lens.raw.get("FTYP", "").split()
+    if len(ft) > 7 and int(ft[7]):
+        units = lens.raw.get("UNIT", "").split()
+        code = units[6] if len(units) > 6 else "MR"
+        if code not in AFOCAL_CODES:
+            raise ValueError(f"unknown afocal unit {code}")
+        lens.afocal_unit = AFOCAL_CODES[code]
     lens.telecentric_object = len(ft) > 2 and int(ft[2]) == 1
     parts = lens.raw.get("GFAC", "GFAC 0 0").split()
     if len(parts) != 3 or parts[2] not in ("0", "1", "2"):

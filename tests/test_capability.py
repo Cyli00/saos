@@ -91,12 +91,14 @@ def test_operand_statuses_follow_the_rule_computed_by_uses(table):
     assert {"TRAC", "OPDX"} <= set(merit["unreconciled"]) and "MNEG" in merit["reconciled"] and "BLNK" not in merit["unreconciled"]
 
 
-def test_afocal_is_refused_not_dropped():
-    # afocal: true 归一化成 {}；rtc 曾按真值判断，把它当没写，照非无焦系统去算
-    raw = _probe(lambda p: p.update(afocal=True))
-    with pytest.raises(SaosError) as err:
-        rtc_lens.from_prescription(prescription.normalize(raw))
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "afocal" in err.value.message
+@pytest.mark.parametrize("setting, expected", [(True, "Milliradians"), ({"units": "arcminutes"}, "ArcMinutes")])
+def test_afocal_aperture_survives_native_round_trip(tmp_path, setting, expected):
+    backend = RtcBackend(None, standalone=True)
+    backend.build(prescription.normalize(_probe(lambda p: p.update(afocal=setting))))
+    backend.save_as(tmp_path / "afocal.zmx")
+    backend.load(tmp_path / "afocal.zmx")
+    aperture = backend.system_info()["aperture"]
+    assert aperture["afocal_image"] and aperture["afocal_units"] == expected
 
 
 def _built_on(raw: dict, name: str = "route") -> tuple[str, dict | None]:
