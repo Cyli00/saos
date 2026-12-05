@@ -28,6 +28,7 @@ from saos.protocol import ErrorCode, SaosError
 
 # 不参与评价函数值的行
 INERT = frozenset({"BLNK", "DMFS", "USYM"})
+CONTROL = frozenset({"ENDX", "GOTO", "SKIS", "SKIN"})
 # 边界类：(实际值的取法, 方向)；方向 ">" 为下限、"<" 为上限
 VALUE_BOUNDS = {prefix+"VA" for prefix in (*[f"P{i}" for i in range(1, 9)], *[f"I{i}" for i in range(1, 7)], "TC", "XD")
                 if prefix+"VA" in registry.OPERANDS.table()}
@@ -139,7 +140,7 @@ def merit_operands() -> frozenset[str]:
     """rtc 的评价函数能算的全部操作数。/ Every operand rtc's merit function computes."""
     from saos.backend.rtc import RAY_OPERANDS, SYSTEM_OPERANDS
 
-    return INERT | {"CONF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
+    return INERT | CONTROL | {"CONF"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | SYSTEM_OPERANDS | {"TTHI", "TOTR"}
 
 
 def unsupported(message: str, rows: list[int] | None = None) -> SaosError:
@@ -171,6 +172,39 @@ class Segment:
     batches: dict[int, tuple[np.ndarray, ...]]
 
 
+def _execution_rows(backend, rows):
+    if not any(r.type in CONTROL for r in rows):
+        return rows
+    from rtc.sizing import NON_ROTATIONAL_TYPES
+
+    effective = list(rows)
+    config = backend.config
+    k = 0
+    while k < len(rows):
+        row = rows[k]
+        k += 1
+        if row.type == "CONF":
+            config = row.int1
+        if row.type not in CONTROL:
+            continue
+        effective[k-1] = Row("BLNK")
+        stop = len(rows)
+        if row.type in ("SKIS", "SKIN"):
+            surfaces = backend.lens.configured(config).surfaces
+            asymmetric = any(s.has_pose or s.type in NON_ROTATIONAL_TYPES or s.ap_dx or s.ap_dy for s in surfaces)
+            if (row.type == "SKIS") == asymmetric:
+                continue
+        ended = row.type == "ENDX"
+        if not ended:
+            if row.int1 <= k:
+                raise unsupported(f"row {k} {row.type} requires a forward destination")
+            stop = min(row.int1, len(rows))-1
+        for j in range(k, stop):
+            effective[j] = Row("CONS", target=0. if ended else rows[j].target)
+        k = max(k, stop)
+    return effective
+
+
 class Evaluator:
     """在 RtcBackend 上逐行求值；CONF 行切换后面各行的结构，结束时回到原结构。
     Evaluates rows on an RtcBackend; a CONF row switches the configuration of the rows after it."""
@@ -178,7 +212,8 @@ class Evaluator:
     def __init__(self, backend, rows: list[Row]):
         self.check(rows)
         self.backend = backend
-        self.rows = rows
+        self.controls = [i for i, row in enumerate(rows) if row.type in CONTROL]
+        rows = self.rows = _execution_rows(backend, rows)
         self.segments = []
         lo = 0
         for k in range(len(rows) + 1):
@@ -251,6 +286,9 @@ class Evaluator:
         finally:
             backend.select_configuration(start)
         merit, contributions = merit_value(rows, values)
+        for i in self.controls:
+            if self.rows[i].type == "BLNK":
+                values[i] = None
         return Result(values, actual, failed, merit, contributions)
 
     def _segment(self, rows, segment, values, actual, failed) -> None:

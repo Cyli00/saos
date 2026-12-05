@@ -57,3 +57,30 @@ def test_math_jacobian_of_variable_referenced_by_later_rows(case):
     np.testing.assert_allclose(np.array(analytic["variable_effects"]["rows"])[:, 0], numerical, rtol=1e-7, atol=1e-8)
     np.testing.assert_allclose(np.array(analytic["constraints"]["jacobian"])[:, 0], [1., -1., 1., -1.])
     assert not analytic["differenced_rows"]
+
+
+@pytest.mark.parametrize("case", ["sequential", "folded"])
+def test_forward_control_rows_preserve_values_and_merit_weights(case):
+    groups = json.loads((FIXTURES / "rtc" / "operands" / "math" / f"{case}.json").read_bytes())["groups"]
+    backend = RtcBackend(FIXTURES / "cases" / f"{case}.zmx", standalone=True)
+    for name in ("GOTO", "ENDX", "SKIN", "SKIS", "goto_3", "goto_9", "usym"):
+        group = groups[name]
+        backend.merit_clear()
+        backend.merit_append([dict(zip(("type", "params", "target", "weight"), r[:4])) for r in group["rows"]])
+        for row, expected in zip(backend.merit_rows(), group["rows"], strict=True):
+            if isinstance(expected[4], float):
+                assert row["value"] == expected[4]
+                assert row["contribution"] == pytest.approx(expected[5], rel=1e-9)
+            elif expected[0] != "USYM":
+                assert row["value"] is None
+        assert backend.merit_value() == pytest.approx(group["merit"], rel=1e-9)
+
+    backend.merit_clear()
+    backend.vary(1, "curvature", True)
+    backend.merit_append([
+        {"type": "CVVA", "int1": 1, "weight": 0.}, {"type": "GOTO", "int1": 4},
+        {"type": "OPVA", "int1": 1, "weight": 8.}, {"type": "OPVA", "int1": 1, "weight": 4.},
+    ])
+    jacobian = backend.merit_jacobian()
+    assert jacobian["rows"] == [4]
+    np.testing.assert_allclose(jacobian["jacobian"], [[2.]])
