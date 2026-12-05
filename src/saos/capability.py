@@ -132,7 +132,7 @@ def _probes() -> dict[str, dict[str, Callable[[dict[str, Any]], None]]]:
         "fields": {name: _field(name) for name in prescription.FIELDS},
         "ray_aiming": {name: _aiming(name) for name in prescription.RAY_AIMING},
         "surface_type": {**{name: _surface_type(name) for name in types.values()},
-                         "other": _surface_type("OddAsphere")},
+                         "other": _surface_type("UserDefined")},
         "surface_aperture": {name: _surface_aperture(name) for name in prescription.SURFACE_APERTURES},
         "solve": {name: _solve(name) for name in prescription.SOLVES},
         "lens": {

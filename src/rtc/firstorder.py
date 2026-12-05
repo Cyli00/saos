@@ -33,10 +33,10 @@ def entrance_pupil_position(system: OpticalSystem) -> float:
 
 def effl(system: OpticalSystem) -> float:
     """EFFL。手册 §14.10：从无穷远追一条轴上的近轴附近光线（parabasal ray），用它在像方的边缘光线角求后主面，
-    EFL = f′/n′（f′ 是像方焦距）。用实光线而不是 y-nu 近轴追迹，偶次非球面的 r² 项、双锥面的 y 截面都自动计入。"""
+    EFL = f′/n′（f′ 是像方焦距）。扩展面使用实测的 Y 向近轴光焦度；使用有限高度探针的面型计入该高度的实际斜率。"""
     from .trace import _trace_block
 
-    if system.has_pose:
+    if system.has_pose or any(getattr(it.shape, "analytic_paraxial", False) for it in system.items):
         if system.consider_breaks:
             aperture = system.lens.aperture_type
             if aperture == "EPD":

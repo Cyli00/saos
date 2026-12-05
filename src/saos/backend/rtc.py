@@ -26,6 +26,7 @@ import numpy as np
 
 from rtc import registry as rtc_registry
 
+from saos.backend import rtc_lens
 from saos.backend.base import DEFAULT_SUBSTITUTE_CATALOG, MATERIAL_MODES, Backend, check_field, check_size, parse_numeric
 from saos.protocol import ErrorCode, SaosError
 
@@ -36,7 +37,8 @@ SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2,
 APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA"}
 APERTURE_NAMES = {v: k for k, v in APERTURE_TYPES.items()}
 # 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）；rtc 另有的 BINARY_2、FRESNELS 只在几个小样本上对过，没有真值回归，一律拒绝
-RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "PARAXIAL", "COORDBRK")
+RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "PARAXIAL", "COORDBRK",
+                    *rtc_lens.SERIES_TYPES)
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
@@ -72,7 +74,9 @@ WAVEFRONT_GRID = 64
 THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN", "GLSS", "TEMP", "PRES", "MOFF"})
 # .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）；BICONICZ 的名字没有实测过
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
-              "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike"}
+              "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
+              "ODDASPHE": "Odd Asphere", "XASPHERE": "Extended Asphere", "XOSPHERE": "Extended Odd Asphere",
+              "XPOLYNOM": "Extended Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere"}
 # rtc 读不出、也改不了的系统设置：存盘时原样带过去，结构指纹不比较，交付前在 OpticStudio 上复测时才核对
 UNREAD_SETTINGS = ("apodization", "polarization", "coating_file")
 # 局部优化 cycles 与迭代次数；auto 也有上限
@@ -329,8 +333,8 @@ class RtcBackend(Backend):
                 out.append(f"surface {s.index} type {s.type} (not reconciled with OpticStudio)")
                 continue
             try:
-                geometry.make(s)
-            except NotImplementedError as exc:
+                geometry.make(s).row()
+            except (ValueError, NotImplementedError) as exc:
                 out.append(f"surface {s.index} type {s.type}: {exc}")
         return out
 
@@ -1690,11 +1694,11 @@ class RtcBackend(Backend):
         return "MaterialSubstitute"
 
     # 面型的 SurfaceType 名（ZosBackend.change_surface_type 的返回值）
-    SURFACE_TYPES = {"STANDARD": "Standard", "EVENASPH": "EvenAspheric"}
+    SURFACE_TYPES = {"STANDARD": "Standard", "EVENASPH": "EvenAspheric", **rtc_lens.SERIES_TYPES}
 
     def change_surface_type(self, index: int, surface_type: str) -> str:
-        """Standard 与 EvenAspheric 之间换面型：换成偶次非球面时系数为 0（光学上不变），换回标准面时去掉系数。
-        Switch between Standard and EvenAspheric: zero coefficients going aspheric, coefficients dropped going back."""
+        """更换面型并恢复目标面参数的默认值。
+        Switch surface type and reset its parameter columns to their defaults."""
         from saos.backend import rtc_lens
 
         lens = self._designing("changing a surface type")
@@ -1705,15 +1709,19 @@ class RtcBackend(Backend):
         if s.mirror:
             raise _unsupported(f"surface {index} is a mirror; only standard surfaces are reconciled as mirrors")
         if kind not in self.SURFACE_TYPES or s.type.upper() not in self.SURFACE_TYPES:
-            raise _unsupported(f"rtc switches surfaces between Standard and EvenAspheric only; surface {index} is {s.type}, "
+            raise _unsupported(f"rtc switches among {sorted(self.SURFACE_TYPES.values())}; surface {index} is {s.type}, "
                                f"asked for {surface_type}")
         if kind != s.type.upper():
             if any(r.op == "CONN" and r.surface == index for r in lens.mce):
                 raise _unsupported(f"surface {index} has CONN rows; change its type before adding them")
             if kind == "EVENASPH" and any(r.op == "PRAM" and r.surface == index for r in lens.mce):
                 raise _unsupported(f"surface {index} already has PRAM rows")
+            if kind in rtc_lens.SERIES_TYPES and not lens.plain_configurations:
+                raise _unsupported(f"surface {index}: thermal rows for {kind} have not been reconciled")
             s.type = kind
-            s.params, s.extra, s.variable_params = {}, {}, set()
+            s.params, s.extra, s.variable_params = dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})), {}, set()
+            if kind == "TILTSURF":
+                s.curvature = s.conic = 0.0
             self._asphere_rows(index, kind)
             self._changed()
         return self.SURFACE_TYPES[kind]

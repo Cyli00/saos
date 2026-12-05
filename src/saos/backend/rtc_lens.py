@@ -20,6 +20,11 @@ from saos.protocol import ErrorCode, SaosError
 # 处方面型（小写去分隔符）→ .zmx 的 TYPE
 TYPES = {"standard": "STANDARD", "paraxial": "PARAXIAL", "evenaspheric": "EVENASPH", "evenasphere": "EVENASPH",
          "biconic": "BICONICX", "toroidal": "TOROIDAL", "coordinatebreak": "COORDBRK"}
+SERIES_TYPES = {"ODDASPHE": "OddAsphere", "XASPHERE": "ExtendedAsphere", "XOSPHERE": "ExtendedOddAsphere",
+                "XPOLYNOM": "ExtendedPolynomial", "TILTSURF": "Tilted", "QED_TYPE": "QTypeAsphere"}
+PARAM_DEFAULTS = {kind: {13: 0.0, 14: 100.0} for kind in ("XASPHERE", "XOSPHERE", "XPOLYNOM")}
+PARAM_DEFAULTS["QED_TYPE"] = {13: 0.0, 14: 2.0, 15: 1.0}
+TYPES.update({name.lower(): kind for kind, name in SERIES_TYPES.items()})
 APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA"}
 FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1)}
 AIMING = {"off": 0, "paraxial": 1, "real": 2}
@@ -31,7 +36,7 @@ SURFACE_APERTURES = {"circular": ("CLAP", 1), "circular_obscuration": ("OBSC", 2
 APERTURE_LINES_BY_CODE = {code: line for line, code in SURFACE_APERTURES.values()} | {10: "FLAP"}
 # 自动半口径：每个视场、每个波长沿光瞳边缘取这么多条光线
 RIM_RAYS = 16
-NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL")
+NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "TILTSURF", "XPOLYNOM")
 # 处方 configurations 里 rtc 接受的操作数；视场、波长等逐结构变化还没有接入内核
 PRESCRIPTION_ROWS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "GLSS", "TEMP", "PRES"})
 # UTF-16LE 的字节序标记
@@ -166,6 +171,7 @@ def _surface(k: int, s: dict[str, Any]):
         if s.get(key):
             raise unsupported(f"{where} {key}")
     out = zmx.Surface(index=k, type=kind, comment=s.get("comment", ""))
+    out.params.update(PARAM_DEFAULTS.get(kind, {}))
     transform = s.get("decenter_tilt") or {}
     for side, spec in transform.items():
         if spec == "reverse":

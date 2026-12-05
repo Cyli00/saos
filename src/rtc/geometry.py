@@ -222,7 +222,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import dual as D
-from . import kernel
+from . import forbes, kernel, surface_series
 from .zmx import Surface, TiltDecenter
 
 
@@ -352,6 +352,145 @@ class EvenAsphere(Shape):
     def vertex_curvature(self, axis: str):
         # 矢高里的 α₁r² 项改变顶点曲率：z ≈ (c/2 + α₁)r²
         return self.surface.curvature + 2.0 * self.surface.params.get(1, 0.0)
+
+
+class ExtendedAsphere(Shape):
+    """归一化径向幂级数，系数按 LDE 的最大项数截取。"""
+
+    kind = "XASPHERE"
+    mode = kernel.ASPHERE
+    analytic_paraxial = True
+    verified = True
+    basis = surface_series.EVEN
+    first = 15
+    count_param = 13
+    radius_param = 14
+    default_count = 0
+    default_radius = 100.0
+    limit = 240
+
+    def count(self):
+        n = self.surface.params.get(self.count_param, self.default_count)
+        if not 0 <= n <= self.limit or n != int(n):
+            raise ValueError(f"{self.kind}: maximum term must be an integer in [0, {self.limit}]")
+        return int(n)
+
+    def radius(self):
+        radius = self.surface.params.get(self.radius_param, self.default_radius)
+        return radius if _val(radius) != 0 else self.default_radius
+
+    def row(self):
+        n = self.count()
+        radius = self.radius()
+        if not np.isfinite(radius) or radius <= 0:
+            raise NotImplementedError(f"{self.kind}: normalization radius must be positive and finite")
+        row = np.empty(surface_series.COEFF + n)
+        row[:kernel.ROW] = super().row()
+        row[kernel.HAS_XY] = 1
+        row[surface_series.BASIS] = self.basis
+        row[surface_series.RADIUS] = radius
+        for i in range(n):
+            row[surface_series.COEFF + i] = self.surface.params.get(self.first + i, 0.0)
+        return row
+
+    def links(self, field, param=0):
+        if field == "param":
+            if self.first <= param < self.first + self.count():
+                return [(surface_series.COEFF + param - self.first, 1.0)]
+            if param == self.radius_param:
+                return [(surface_series.RADIUS, 1.0)]
+            if param == self.count_param:
+                raise ValueError(f"{self.kind}: maximum term is a discrete parameter")
+        return super().links(field, param)
+
+    def quadratic_term(self, axis):
+        return 1
+
+    def vertex_curvature(self, axis):
+        term = self.quadratic_term(axis)
+        if term > self.count():
+            return self.surface.curvature
+        radius = self.radius()
+        return self.surface.curvature + 2 * self.surface.params.get(self.first + term - 1, 0.0) / (radius * radius)
+
+
+class ExtendedOddAsphere(ExtendedAsphere):
+    kind = "XOSPHERE"
+    basis = surface_series.ODD
+
+    def quadratic_term(self, axis):
+        return 2
+
+
+class OddAsphere(ExtendedOddAsphere):
+    kind = "ODDASPHE"
+    first = 1
+    count_param = radius_param = None
+
+    def count(self):
+        return 8
+
+    def radius(self):
+        return 1.0
+
+
+class ExtendedPolynomial(ExtendedAsphere):
+    kind = "XPOLYNOM"
+    basis = surface_series.XY
+    limit = 230
+
+    def quadratic_term(self, axis):
+        return 3 if axis == "x" else 5
+
+
+class QTypeAsphere(ExtendedAsphere):
+    kind = "QED_TYPE"
+    first = 16
+    count_param = 14
+    radius_param = 15
+    default_count = 2
+    default_radius = 1.0
+    limit = forbes.MAX_TERMS
+
+    @property
+    def basis(self):
+        variation = self.surface.params.get(13, 0)
+        if variation not in (0, 1):
+            raise ValueError("Q-type variation must be 0 (Qbfs) or 1 (Qcon)")
+        return surface_series.QCON if variation else surface_series.QBFS
+
+    def links(self, field, param=0):
+        if field == "param" and param == 13:
+            raise ValueError("Q-type variation is a discrete parameter")
+        return super().links(field, param)
+
+    def vertex_curvature(self, axis):
+        curvature = self.surface.curvature
+        if self.basis == surface_series.QBFS:
+            n = self.count()
+            coefs = np.zeros(n)
+            total = sum(self.surface.params.get(self.first + i, 0.0) * forbes.series(coefs, 0., True, i)[0] for i in range(n))
+            radius = self.radius()
+            curvature += 2 * total / (radius * radius)
+        return curvature
+
+
+class Tilted(Shape):
+    kind = "TILTSURF"
+    verified = True
+    analytic_paraxial = True
+
+    def fill(self, row, params):
+        row[kernel.XP] = params.get(1, 0.0)
+        row[kernel.YP] = params.get(2, 0.0)
+
+    def links(self, field, param=0):
+        if field == "param" and param in (1, 2):
+            return [(kernel.XP if param == 1 else kernel.YP, 1.0)]
+        return []
+
+    def vertex_curvature(self, axis):
+        return 0.0
 
 
 class Biconic(Shape):
@@ -533,6 +672,7 @@ _SHAPES = {
     "STANDARD": Standard,
     "COORDBRK": Standard,
     "EVENASPH": EvenAsphere,
+    **{cls.kind: cls for cls in (OddAsphere, ExtendedAsphere, ExtendedOddAsphere, ExtendedPolynomial, QTypeAsphere, Tilted)},
     "BICONICX": Biconic,
     "BICONIC": Biconic,
     "BICONICZ": BiconicZernike,
@@ -571,9 +711,14 @@ def pack(system) -> kernel.Packed:
     """把系统排成内核数据。"""
     items = system.items
     aiming = system.lens.ray_aiming > 0
+    rows = [it.shape.row() for it in items]
+    if any(len(row) != kernel.ROW for row in rows):
+        parameters = (np.concatenate(rows), np.cumsum([0, *(len(row) for row in rows)], dtype=np.int64))
+    else:
+        parameters = np.asarray(rows)
     return kernel.Packed(
         mode=np.array([it.shape.mode for it in items], dtype=np.int64),
-        P=np.array([it.shape.row() for it in items], dtype=np.float64),
+        P=parameters,
         AP=np.array([aperture_row(it, aiming) for it in items], dtype=np.float64),
         vz=np.array([it.vertex_z for it in items], dtype=np.float64),
         nafter=np.array([it.n_after for it in items], dtype=np.float64),

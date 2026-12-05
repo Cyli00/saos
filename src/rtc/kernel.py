@@ -24,6 +24,8 @@ import numpy as np
 from numba import config as _numba_config
 from numba import njit, prange, set_num_threads
 
+from . import surface_series
+
 # 求交方式：平面（PARAXIAL、Fresnel）、闭式（STANDARD）、闭式初值加 Newton（EVENASPH）、括号保护 Newton（其余）
 PLANE, CONIC, ASPHERE, BRACKET = range(4)
 # 面参数行布局
@@ -88,6 +90,9 @@ def _sag(row, x, y):
                 zy += 2.0 * i * alpha * power * y
             power *= r2
     if row[HAS_XY] != 0.0:
+        if len(row) > ROW:
+            f, dx, dy, _, _, _ = surface_series.evaluate(row, x, y)
+            return z + f, zx + dx, zy + dy
         px = py = 1.0
         for i in range(1, 17):
             ax, by = row[XP + i - 1], row[YP + i - 1]
@@ -151,6 +156,9 @@ def _polynomial(row, x, y):
         zxy += 4.0 * x * y * f2
         zyy += 2.0 * f1 + 4.0 * y * y * f2
     if row[HAS_XY] != 0.0:
+        if len(row) > ROW:
+            f, dx, dy, dxx, dxy, dyy = surface_series.evaluate(row, x, y)
+            return z + f, zx + dx, zy + dy, zxx + dxx, zxy + dxy, zyy + dyy
         px = py = 1.0     # x^(i−1)、y^(i−1)
         qx = qy = 0.0     # x^(i−2)、y^(i−2)
         for i in range(1, 17):
@@ -172,6 +180,8 @@ def _polynomial(row, x, y):
 @njit(**_JIT)
 def _sag_derivative(row, col, x, y, z, zx, zy):
     """矢高和梯度对参数行第 col 列的偏导 (∂z, ∂zx, ∂zy)。"""
+    if col >= ROW:
+        return surface_series.derivative(row, col, x, y)
     if col >= XP:
         i = col - XP + 1 if col < YP else col - YP + 1
         u = x if col < YP else y
@@ -211,8 +221,11 @@ def _sag_derivative(row, col, x, y, z, zx, zy):
     dSx = -da * x / S + a * x * dS / (S * S)
     dSy = -db * y / S + b * y * dS / (S * S)
     dz = (dU - bz * dS) / Q
-    return (dz, (2.0 * dcx * x - dz * Sx - bz * dSx - bzx * dS) / Q,
-            (2.0 * dcy * y - dz * Sy - bz * dSy - bzy * dS) / Q)
+    f = dx = dy = 0.0
+    if len(row) > ROW and row[surface_series.BASIS] == surface_series.QBFS and col in (CY, KY):
+        f, dx, dy = surface_series.derivative(row, col, x, y)
+    return (f + dz, dx + (2.0 * dcx * x - dz * Sx - bz * dSx - bzx * dS) / Q,
+            dy + (2.0 * dcy * y - dz * Sy - bz * dSy - bzy * dS) / Q)
 
 
 @njit(**_JIT)
@@ -406,7 +419,11 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
     error = 0
     vig = 0
     for k in range(last + 1):
-        row = rows[k]
+        if isinstance(rows, tuple):
+            pool, offsets = rows
+            row = pool[offsets[k]:offsets[k + 1]]
+        else:
+            row = rows[k]
         kind = mode[k]
         if len(system) == 12:
             poses, dposes = system[10:]
@@ -455,7 +472,7 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     j, col, scale = lvar[link], lcol[link], lmult[link]
                     if col == FOCAL:
                         ef[j] += scale
-                    elif col >= PHASE:
+                    elif PHASE <= col < PHASE + MAX_PHASE_TERMS:
                         a = col - PHASE + 1
                         rho2 = (X * X + Y * Y) / (row[RN] * row[RN])
                         ephi[j] += scale * row[ORDER] * rho2 ** a
@@ -802,7 +819,7 @@ class Packed(NamedTuple):
     """一个 OpticalSystem 的面数据，按内核布局排好。"""
 
     mode: np.ndarray
-    P: np.ndarray
+    P: np.ndarray | tuple[np.ndarray, np.ndarray]
     AP: np.ndarray
     vz: np.ndarray
     nafter: np.ndarray
