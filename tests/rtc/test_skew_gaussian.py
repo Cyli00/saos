@@ -47,6 +47,20 @@ def test_skew_operand_replay(case):
             tolerance[2:4] = np.maximum(tolerance[2:4], repeatability)
         assert np.all(np.isclose(actual, expected, rtol=tolerance, atol=0.)), (args, actual, expected)
 
+    system = path if case == "mixed" else OpticalSystem(source.lens)
+    beams = skew_gaussian(system)
+    rows = [line.split()[1:] for line in d["report"] if line.split() and
+            (line.split()[0].isdigit() or line.split()[0] in ("STO", "IMA"))]
+    outputs = [getattr(row, axis) for axis in ("y", "x") for row in beams]
+    for beam, printed in zip(outputs, rows, strict=True):
+        columns = (beam.size, beam.waist, beam.position, beam.radius, beam.divergence, beam.rayleigh)
+        for value, number in zip(columns, printed, strict=True):
+            if math.isinf(float(number)):
+                assert value == float(number)
+            else:
+                precision = 10. ** (int(number.split("E")[1]) - 5)
+                assert value == pytest.approx(float(number), abs=.501 * precision, rel=0.)
+
 
 def test_skew_plane_wave_at_flat_surface_and_nonsequential_mode():
     system = OpticalSystem(zmx.parse(CASES / "folded.zmx"))

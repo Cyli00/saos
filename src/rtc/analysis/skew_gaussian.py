@@ -32,7 +32,10 @@ class SkewBeam:
 
 
 def _unit(v):
-    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+    length = np.linalg.norm(v, axis=-1, keepdims=True)
+    if np.any(length == 0.) or not np.isfinite(length).all():
+        raise ValueError("skew Gaussian beam has an undefined transverse direction")
+    return v / length
 
 
 def _pencil(local, point, direction, axes, curvature, beam, plate):
@@ -59,7 +62,7 @@ def skew_gaussian(system, waist_x=.05, waist_y=.05, waist_distance=0., *, field=
     """用当前波长计算起始面至结束面的偏斜基模。腰半径及起始面向右到腰的距离用 mm，发散半角用弧度。"""
     plates = {}
     if isinstance(system, (Path, str)):
-        system, plates = _native_system(system, wave)
+        system, plates = _native_system(system, wave, "SkewGaussianBeam")
         for number in plates:
             if (number != len(system.items) - 1 or system.has_pose or system.items[number-1].thickness
                     or system.items[number].surface.curvature or system.items[number].n_after != 1):
@@ -131,6 +134,7 @@ def skew_gaussian(system, waist_x=.05, waist_y=.05, waist_distance=0., *, field=
         direction = rot @ np.array([ray.l[0, k], ray.m[0, k], ray.n[0, k]]) * it.sign
         previous = position
     return tuple(rows)
+
 
 def _operand(request, attribute):
     wave, field, distance, waist = request.data[:4]
