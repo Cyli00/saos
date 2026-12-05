@@ -762,10 +762,15 @@ def _read_coating_layer(surface, parts, line):
     surface.raw["COST"] = f"{previous}\n  {line}" if previous else line
 
 
+def catalog_filenames(row: str) -> list[str]:
+    """COFN 的引号文件名行优先于旧版空格分隔格式。"""
+    return re.findall(r'"([^"]*)"', row) if row.startswith("COFN QF ") else row.split()[1:]
+
+
 def _coatings_from_raw(lens: Lens) -> None:
     row = lens.raw.get("COFN", "")
     if row:
-        names = re.findall(r'"([^"]*)"', row) if row.startswith("COFN QF ") else row.split()[1:]
+        names = catalog_filenames(row)
         if names:
             lens.coating_file = names[0]
         if len(names) > 3 and names[3]:

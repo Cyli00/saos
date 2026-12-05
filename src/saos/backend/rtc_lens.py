@@ -467,8 +467,20 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     for k, (um, weight) in enumerate(lens.active_wavelengths, start=1):
         lines.append(f"WAVM {k} {_num(um)} {_num(weight)}")
     lines.append(f"PWAV {int(lens.primary_wave)}")
-    for line in (carried or {}).get("header", []):
-        if line.split()[0] != "LUID":
+    header = (carried or {}).get("header", [])
+    catalog_names = zmx.catalog_filenames(lens.raw.get("COFN", ""))
+    saved_gradium = catalog_names[3] if len(catalog_names) > 3 else "PROFILE.GRD"
+    write_catalogs = lens.gradium_file != saved_gradium or (
+        lens.gradium_file != "PROFILE.GRD" and not any(line.startswith("COFN ") for line in header))
+    if write_catalogs:
+        defaults = [lens.coating_file, "SCATTER_PROFILE.DAT", "ABG_DATA.DAT", "PROFILE.GRD"]
+        names = catalog_names + defaults[len(catalog_names):]
+        names[3] = lens.gradium_file
+        if any('"' in name or '\r' in name or '\n' in name for name in names):
+            raise ValueError("catalog filenames cannot contain quotes or line breaks")
+        lines.append("COFN QF " + " ".join(f'"{name}"' for name in names))
+    for line in header:
+        if line.split()[0] != "LUID" and not (write_catalogs and line.startswith("COFN ")):
             lines.append(line)
     if "LUID" in lens.raw:
         lines.append(lens.raw["LUID"])

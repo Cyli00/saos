@@ -91,3 +91,17 @@ def test_unreconciled_gradient_ghost_path_is_reported():
     lens = zmx.parse_text(json.loads((DATA / "rod-0.4.json").read_bytes())["zmx"])
     with pytest.raises(NotImplementedError, match="gradient-index"):
         ghost_path(OpticalSystem(lens), 2, 1)
+
+
+def test_custom_gradium_catalog_survives_native_rewrite(tmp_path):
+    data = json.loads((DATA / "gradium-0.17.json").read_bytes())
+    native = data["zmx"].replace("PROFILE.GRD", "CUSTOM PROFILE.GRD")
+    lens = zmx.parse_text(native)
+    for carried in (None, rtc_lens.carried_lines(native)):
+        for filename in ("CUSTOM PROFILE.GRD", "SECOND PROFILE.GRD"):
+            lens.gradium_file = filename
+            dest = tmp_path / "lens.zmx"
+            rtc_lens.write(lens, dest, carried=carried)
+            saved = zmx.parse(dest)
+            assert saved.gradium_file == filename
+            assert saved.coating_file == lens.coating_file
