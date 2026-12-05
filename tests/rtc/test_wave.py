@@ -239,8 +239,7 @@ def test_posed_analysis_replay(name, tmp_path):
     path.write_text(data["zmx"], encoding="utf-16")
     backend = RtcBackend(path, standalone=True)
     for analysis, options, recorded in data["analyses"]:
-        if analysis.startswith("Huygens") or (analysis == "FftPsf" and
-                                               (not options["Wavelength"] or not recorded["grids"][0]["nx"])):
+        if analysis == "FftPsf" and not recorded["grids"][0]["nx"]:
             with pytest.raises(SaosError, match="tilted or decentred") as exc:
                 backend.analysis(analysis, options, path.with_suffix(".txt"))
             assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
@@ -256,11 +255,11 @@ def test_posed_analysis_replay(name, tmp_path):
                 label, _, value = line.partition(":")
                 if label.strip() in stats:
                     assert stats[label.strip()] == pytest.approx(float(value.split()[0]), abs=1e-7, rel=1e-6)
-        elif analysis == "FftMtf":
+        elif analysis in ("FftMtf", "HuygensMtf"):
             curve, expected = result["series"][0], recorded["series"][0]
             np.testing.assert_allclose(curve["x"], expected["x"], atol=1e-12, rtol=1e-12)
             for axis, values in expected["y"].items():
-                np.testing.assert_allclose(curve["y"][axis], values, rtol=1e-6, atol=1e-10)
+                np.testing.assert_allclose(curve["y"][axis], values, rtol=1e-6, atol=2e-9 if analysis == "HuygensMtf" else 1e-10)
         else:
             grid, expected = result["grids"][0], recorded["grids"][0]
             assert grid["dx"] == pytest.approx(expected["dx"], rel=1e-9)

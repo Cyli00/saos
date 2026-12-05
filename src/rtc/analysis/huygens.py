@@ -29,8 +29,8 @@ def planar_image(system, hx, hy, *, pupil, pixels, delta, cell_width=None, refer
 def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
     if system.lens.afocal_unit:
         raise NotImplementedError("afocal Huygens image sampling")
-    if system.has_pose:
-        raise NotImplementedError("Huygens diffraction cell integration for tilted or decentred systems is not reconciled")
+    if system.has_pose and not system.posed_exit_probe:
+        raise NotImplementedError("Huygens cell width for this tilted or decentred pupil is not reconciled")
     if not isinstance(pupil, int) or not 4 <= pupil <= 256 or pupil % 2 or not isinstance(pixels, int) or not 2 <= pixels <= 512:
         raise ValueError("invalid pupil or image sampling")
     widths = np.zeros(2) if cell_width is None else np.asarray(cell_width, float)

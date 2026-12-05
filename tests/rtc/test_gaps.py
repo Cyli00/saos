@@ -20,3 +20,22 @@ def test_ray_emergence_relative_to_local_normal(name):
     np.testing.assert_allclose([r["value"] for r in backend.merit_rows()], expected, atol=1e-9, rtol=1e-6)
     for surface, wave, xy, angle in rows:
         assert backend.operand("RAED", surface, wave, xy) == pytest.approx(angle, abs=1e-9, rel=1e-6)
+
+
+@pytest.mark.parametrize("name", ["folded", "sequential_reverse", "sequential_explicit"])
+def test_posed_exit_diameter_and_huygens_pixels(name, tmp_path):
+    import gzip
+
+    doc = json.loads(gzip.decompress((DATA / "posed-pupils.json.gz").read_bytes()))[name]
+    source = (DATA.parent / "geometry" / f"{name}.json" if name == "sequential_explicit"
+              else DATA.parent / "wave" / f"{name}-posed.json")
+    path = tmp_path / "posed.zmx"
+    path.write_text(json.loads(source.read_bytes())["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    rays = np.array(doc["rays"])
+    hits = rays[:, :2] + rays[:, 3:5] * ((doc["EXPP"]-rays[:, 2])/rays[:, 5])[:, None]
+    assert 2000*np.linalg.norm(hits[1] - hits[0]) == pytest.approx(doc["EXPD"], abs=1e-10)
+    assert backend.operand("EXPD", 0, 0, []) == pytest.approx(doc["EXPD"], rel=1e-6)
+    assert "EXPD" not in backend.unreconciled(["EXPD"])
+    result = backend.analysis("HuygensPsf", doc["settings"], tmp_path / "psf.txt")
+    np.testing.assert_allclose(result["grids"][0]["values"], doc["huygens"], rtol=1e-6, atol=1e-9)

@@ -839,6 +839,8 @@ class RtcBackend(Backend):
         if lens and (any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim
                 and (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust))):
             known = known - {"EXPP", "EXPD"}
+        if lens and any(s.has_pose for s in lens.surfaces) and self._system(lens.primary_wave).posed_exit_probe:
+            known = known | {"EXPD"}
         return sorted(set(used) - known)
 
     def provenance(self, single: bool = False) -> dict[str, Any]:
@@ -863,7 +865,7 @@ class RtcBackend(Backend):
         dependencies are unknown, do not use it."""
         paths = self.unverified()
         names = {str(n).upper() for n in used}
-        if self.lens and any(s.has_pose for s in self.lens.surfaces) and names & {"EXPP", "EXPD"}:
+        if self.lens and any(s.has_pose for s in self.lens.surfaces) and set(self.unreconciled(names)) & {"EXPP", "EXPD"}:
             paths.append("tilted/decentred exit pupil: the parabasal construction is not reconciled")
         if AUTO_SEMI in paths and names and names <= SEMI_INDEPENDENT and not self._semi_sets_aperture():
             paths = [p for p in paths if p != AUTO_SEMI]

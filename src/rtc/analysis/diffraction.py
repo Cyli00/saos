@@ -66,8 +66,6 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
     ref = systems[0][0].primary_system() if polychromatic else systems[0][0]
     if polychromatic and kind != "Linear":
         systems, polychromatic = [(ref, 1.)], False
-    if ref.has_pose and polychromatic and len(systems) > 1:
-        raise NotImplementedError("polychromatic FFT PSF pupil sampling is not reconciled for tilted or decentred systems")
     na = marginal_na(ref, hx, hy)
     if min(na) <= 0:
         raise ValueError("degenerate exit pupil")
@@ -80,7 +78,8 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
     total, weight_sum = np.zeros((output, output)), 0.
     index = (np.arange(output) - (output//2-1)) % m
     for system, weight in systems:
-        radii = radius * (shortest/system.wavelength) * (na/max(na))
+        pupil_na = marginal_na(system, hx, hy) if polychromatic and system is not ref else na
+        radii = radius * (shortest/system.wavelength) * (pupil_na/max(pupil_na))
         pupil = _pupil(system, hx, hy, n, radii, polychromatic, True, experimental, check_sampling=True)
         count = np.abs(pupil).sum()
         field = np.fft.ifft2(np.fft.ifftshift(np.pad(pupil, n//2))) * (m*m/count)

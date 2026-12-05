@@ -812,6 +812,12 @@ class Prescription:
             f = -h * sys.items[-2].sign / (slope * nimage)
             return f if op == "EFFL" else f / (2 * radius)
         z = self.exit_position()
+        if sys.posed_exit_probe:
+            image = sys.items[-1].index
+            rays = self.at(self.trace(sys, [0., 0.], [0., .001], 0., 0., surfaces=[image]), image)
+            t = (z - rays["z"]) / rays["n"]
+            x, y = rays["x"] + t * rays["l"], rays["y"] + t * rays["m"]
+            return 2000. * np.sqrt((x[1] - x[0])**2 + (y[1] - y[0])**2)
         if all(it.type in AXIAL_PUPIL_PROBE_TYPES for it in sys.items) and not sys.has_pose:
             if sys.lens.ray_aiming:
                 a = self.aimed_probe(0.0, 0.001, 0.0, ep, radius)
