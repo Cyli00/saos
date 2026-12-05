@@ -1912,7 +1912,9 @@ class RtcBackend(Backend):
         The Jacobian of the merit function at the current lens, the one each local-optimisation step uses (forward
         differences with the steps given). residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
         jacobian[i][j] = d residuals[i] / d variables[j]. Boundary rows are constraints (values >= 0 when met) with their
-        own Jacobian. The lens is back at its values afterwards."""
+        own Jacobian. variable_effects gives the change of every raw row value and the merit per unit variable.
+        Singular values use the unscaled residual Jacobian; condition_number is null for a deficient column rank.
+        The lens is back at its values afterwards."""
         from saos.backend import rtc_optim
 
         problem = self._problem()
@@ -1921,11 +1923,13 @@ class RtcBackend(Backend):
         if base is None:
             raise SaosError(ErrorCode.BAD_ARGS, "the merit function cannot be computed at the current lens (a row has no value, e.g. a ray "
                             "misses or is totally internally reflected)", {"rows_failed": rtc_optim._failed_rows(problem)})
+        effects = {}
         try:
-            jacobian, constraints = problem.jacobian(base)
+            jacobian, constraints = problem.jacobian(base, effects=effects)
         finally:
             self._dirty = dirty
         return {"variables": list(problem.keys), "steps": [float(v) for v in problem.steps], "rows": problem.targets(),
+                "variable_effects": effects, **rtc_optim.spectrum(jacobian),
                 "residuals": [float(v) for v in base.r], "jacobian": jacobian.tolist(), "merit": float(base.merit),
                 "constraints": {"labels": list(base.labels), "values": [float(v) for v in base.g], "jacobian": constraints.tolist()},
                 "evaluations": problem.evaluations, "backend": "rtc"}
@@ -1946,7 +1950,8 @@ class RtcBackend(Backend):
         """带精确约束的阻尼最小二乘（rtc_optim.local）；cycles 换成迭代次数（auto 到收敛，至多 CYCLES["auto"] 次）。
         结果字段同 ZosBackend.optimize，另有约束数、违背量和是否收敛。cores 不用（单线程）。
         Damped least squares with exact constraints; cycles become iterations. Result fields as ZosBackend.optimize plus
-        constraint counts, violation and convergence. cores is unused (single thread)."""
+        constraint counts, violation and convergence. constraint_diagnostics gives tight bounds and endpoint multipliers
+        for half the squared weighted residual norm, plus the norm of its stationarity residual. cores is unused (single thread)."""
         import time
 
         from saos.backend import rtc_optim
@@ -1958,7 +1963,7 @@ class RtcBackend(Backend):
             raise _unsupported(f"rtc optimises with damped least squares only (dls), got {algorithm!r}")
         problem = self._problem()
         deadline = time.monotonic() + float(max_seconds) if max_seconds is not None else None
-        run = rtc_optim.local(problem, iterations=CYCLES[cycles], deadline=deadline, should_cancel=should_cancel, on_progress=on_progress)
+        run = rtc_optim.local(problem, iterations=CYCLES[cycles], deadline=deadline, should_cancel=should_cancel, on_progress=on_progress, diagnostics=True)
         return {**rtc_optim.summary(run, problem), "backend": "rtc"}
 
     def optimize_search(self, kind: str, cores: int | None = None, *, max_seconds: float,
