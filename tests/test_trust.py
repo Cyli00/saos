@@ -109,8 +109,8 @@ def test_paths_that_change_the_geometry_still_mark_every_number(saos_home, tmp_p
     assert backend.affected_by({"EFFL"}) == [rtc.AUTO_SEMI]
     # 用了不在名单里的操作数也照旧算
     backend = RtcBackend(None, glass_dir=config.glass_dir(), standalone=True)
-    backend.load(CASES / "reflective.zmx")
-    assert backend.affected_by({"EFFL"}) == [] and backend.affected_by({"EFFL", "TOTR"}) == []
+    backend.load(CASES / "folded.zmx")
+    assert backend.affected_by({"EFFL"}) == [] and backend.affected_by({"EFFL", "TOTR"}) == [rtc.AUTO_SEMI]
 
 
 def _scaled_semi(name, k, floating=False):

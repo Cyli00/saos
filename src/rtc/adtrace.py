@@ -488,7 +488,7 @@ def _seeded_surface(item, var):
         s.params = dict(s.params)
         s.params[var.param] = s.params.get(var.param, 0) + 1e-30j
     elif var.field in ("before", "after"):
-        spec = getattr(s, var.field)
+        spec = getattr(s, var.field) or TiltDecenter()
         field = TILT_FIELDS[var.param - 1]
         setattr(s, var.field, replace(spec, **{field: getattr(spec, field) + 1e-30j}))
     elif var.field in ("curvature", "conic"):
@@ -537,6 +537,9 @@ def _posed_pupil(primary, variables, thickness, reference):
         dr = _vector(fno_pupil_radius(reference, primary.lens.aperture_value), p)
     elif primary.lens.aperture_type == "OBNA":
         dr = _vector(na_pupil_radius(D.Dual(np.array(z_ep), dz), primary.object_thickness, primary.lens.aperture_value), p)
+    elif primary.lens.aperture_type == "WFNO":
+        power = conjugate_power(reference, primary.object_thickness, D.Dual(np.array(z_ep), dz))
+        dr = _vector(0.5 / (abs(power) * primary.lens.aperture_value), p)
     return dr, dz
 
 

@@ -125,6 +125,16 @@ for kind, i in grin.KINDS.items():
 TYPES.update({name.lower(): kind for kind, name in SURFACE_TYPES.items()})
 PLANE_TYPES = ("GRID_PHA", "ABCDSURF", "RETROREF", "BINARY_4", "ZONEPLAT", "CUSPLINE", "XCUSPLIN", "PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
 NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")
+
+
+def lacks_column(kind: str, column: str) -> bool:
+    """坐标断点和平面型没有曲率列，坐标断点和无圆锥的面型没有圆锥列。"""
+    if column not in ("radius", "conic"):
+        return False
+    kind = kind.upper()
+    return kind == "COORDBRK" or kind in (PLANE_TYPES if column == "radius" else NO_CONIC_TYPES)
+
+
 APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA",
              "working_f_number": "WFNO", "object_cone_angle": "CONE"}
 FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1), "paraxial_image_height": ("OP2", 2),

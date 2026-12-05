@@ -184,6 +184,7 @@ def propagate(system, block, start, *, catalog=None, polarization=None):
             if item.type != "COORDBRK":
                 local = transfer_field(local, incoming_local, outgoing_local, normal, cs, cp, item.reflect)
             if matrix is not None:
+                # 真机只对局部 Ex、Ey 作用 Jones 矩阵，保留 Ez 后再投影到出射光线的横平面（jones.json 斜入射 14° 逐分量对过）
                 local[:, :2] = local[:, :2] @ matrix.T
                 local -= np.sum(outgoing_local * local, axis=-1)[:, None] * outgoing_local
             local[invalid] = np.nan

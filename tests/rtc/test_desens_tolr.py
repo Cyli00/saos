@@ -7,6 +7,7 @@ import pytest
 from rtc import zmx
 from saos.backend.rtc import RtcBackend
 from saos.backend.rtc_merit import Evaluator, Row
+from saos.protocol import ErrorCode, SaosError
 
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures/rtc/desens"
@@ -59,3 +60,25 @@ def test_tolr_reports_missing_or_unknown_native_settings(tmp_path, monkeypatch):
     (tmp_path / "TOP.CFG").write_bytes(b"truncated")
     with pytest.raises(NotImplementedError, match="unrecognized tolerance settings"):
         tolerance_result(lens, 0, 0)
+
+
+def test_tolerance_row_after_a_field_reset_keeps_the_preceding_configuration(monkeypatch):
+    monkeypatch.setenv("RTC_ZEMAX_CONFIGS", str(FIX))
+    ref = json.loads((FIX / "configurations.json").read_text())
+    call = next(c for c in ref["calls"] if c["preceding_CONF"] == 2 and c["params"][0][1:] == [768, -2])
+    backend = RtcBackend.from_lens(zmx.parse(FIX / "sequential_configurations.zmx"), recompute=False)
+    rows = [Row("CONF", [2] + [0] * 7), Row("FDMO", [1, 0, 0., .5, 0, 0, 0, 0]), Row("FDRE", [1] + [0] * 7)]
+    rows += [Row("TOLR", [*params, 0, 0, 0, 0, 0], weight=1) for params in call["params"]]
+    actual = Evaluator(backend, rows).evaluate()
+    assert not actual.failed
+    np.testing.assert_allclose(actual.values[3:], call["values"], rtol=0, atol=1e-6)
+
+
+def test_tolerance_row_on_changed_fields_is_refused(monkeypatch):
+    monkeypatch.setenv("RTC_ZEMAX_CONFIGS", str(FIX))
+    backend = RtcBackend.from_lens(zmx.parse(FIX / "sequential_configurations.zmx"), recompute=False)
+    rows = [Row("FDMO", [1, 0, 0., .5, 0, 0, 0, 0]), Row("TOLR", [0, 768, -2, 0, 0, 0, 0, 0], weight=1)]
+    with pytest.raises(SaosError) as refused:
+        Evaluator(backend, rows).evaluate()
+    assert refused.value.code == ErrorCode.BACKEND_UNSUPPORTED
+    assert "FDMO" in refused.value.message

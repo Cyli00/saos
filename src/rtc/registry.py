@@ -109,20 +109,20 @@ register = OPERANDS.register
 
 
 def unreconciled_reason(name: str) -> str | None:
-    """返回已测到的拒算原因，供评价函数在启动优化前报告。"""
-    if name in {"DLTN", "GRMN", "GRMX", "LPTD"} or (len(name) == 4 and name[:2] in {f"I{i}" for i in range(1,7)}
-                                                     and name[2:] in ("GT","LT","VA")):
-        return "Gradient 1 produces nonzero local indices; rtc cannot trace this medium on this integration base"
+    """返回 rtc 拒算的公开操作数已测到的原因，供评价函数在启动优化前报告。"""
+    if name in {"DLTN", "GRMN", "GRMX", "LPTD"}:
+        return "rtc traces gradient-index media but does not evaluate index extrema or profile checks over the lens volume"
     if name in {"MSWA", "MSWN", "MSWS", "MSWT", "MSWX"}:
         return "square-wave harmonic synthesis disagrees with the native sampled MTF at nonzero frequencies"
     if name in ("CEHX", "CEHY"):
         return "Huygens centroid synthesis misses strict relative tolerance near zero; inspect the standalone analysis"
-    if name in {"SCUR","SCRV"}:
+    if name in {"SCUR", "SCRV"}:
         return "directional curvature and cancellation near zero differ from the native sag stencil"
+    if name in ("CVIG", "SVIG"):
+        return "native field vignetting edits and their weights are not fully reconciled"
     return {
         "FOUC": "requires the saved reference shadowgram; native evaluation returned 9e9 without it",
         "CMFV": "requires a construction lens merit function; native total merit was 9e9 without it",
-        "TOLR": "requires the saved tolerance settings and criterion",
         "MECA": "averaging the two traced contrast shears misses native values by up to 5e-11 waves",
-        "HYLD": "native high-yield sensitivity weighting is unverified",
+        "ERFP": "the native edge-response inversion window and fractional interpolation are unverified",
     }.get(name)

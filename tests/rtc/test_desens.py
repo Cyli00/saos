@@ -157,3 +157,31 @@ def test_codev_abc_reconstructs_every_recorded_aut_field_contribution():
         upper = np.asarray(ref["upper_triangle"])
         residual = sab_variance(ref["nominal_variance"], upper[i == j], linear, upper[i != j])
         assert (ref["weight"] * residual)**2 == pytest.approx(ref["sab_f"], abs=5e-9), name
+
+
+def test_tolerance_on_a_solved_thickness_follows_the_solve():
+    from rtc.analysis.sampling import field_xy
+    from rtc.analysis.wavefront import wavefront_rays
+    from saos.backend.rtc import RtcBackend
+    from saos.backend.rtc_desens import wavefront_sensitivities
+
+    lens = zmx.parse(FIXTURES / "cases/sequential.zmx")
+    assert lens.surface(3).solves["thickness"].kind == "MarginalRayHeight"
+    lens.tolerances = [Row("TTHI", 3, 3, minimum=-.05, maximum=.05), Row("TIND", 1, minimum=-.001, maximum=.001)]
+    backend = RtcBackend.from_lens(lens, recompute=False)
+    _, _, blocks = wavefront_sensitivities(backend, 8, 2)
+    axis = (np.arange(8) + .5) / 4 - 1
+    x, y = np.meshgrid(axis, axis)
+    disk = x*x + y*y < 1
+
+    def opd(row, v):
+        s = OpticalSystem(perturb(lens, row, v), lens.active_wavelengths[1][0])
+        hx, hy = field_xy(s, 1)
+        w = wavefront_rays(s, x[disk], y[disk], hx=hx, hy=hy, experimental=True)
+        return w - w.mean()
+
+    _, slopes = blocks[0]
+    for j, (row, h) in enumerate(zip(lens.tolerances, (1e-4, 1e-6))):
+        expected = (opd(row, h) - opd(row, -h)) / (2 * h)
+        np.testing.assert_allclose(slopes[:, j], expected, rtol=1e-4, atol=1e-9)
+    assert not np.any(slopes[:, 0]) and np.any(slopes[:, 1])

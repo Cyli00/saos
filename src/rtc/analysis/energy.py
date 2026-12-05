@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import operator
 from dataclasses import replace
 from functools import partial
@@ -307,6 +308,8 @@ def _energy_operand(request, name):
     spline = CubicSpline(nodes, fractions, bc_type="natural")
     if name == "GENF":
         return max(0., float(spline(min(value, limit))))
+    if not math.isfinite(limit):
+        raise ValueError("GENC search range is not finite")
     low, high = 0., limit
     while True:
         middle = (low+high)/2
@@ -314,7 +317,8 @@ def _energy_operand(request, name):
             low = middle
         else:
             high = middle
-        if high-low <= .0001:
+        # 半径大到相邻浮点数相差超过 1e-4 时区间缩不到 1e-4
+        if high-low <= max(.0001, 2*math.ulp(middle)):
             return middle
 
 

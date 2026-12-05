@@ -97,6 +97,11 @@ def tolr(request):
     return tolerance_result(lens, request.int2, request.data[0])[request.int1]
 
 
+def hyld_supported(item) -> bool:
+    """HYLD 只同原生结果对过均匀折射的标准面和偶次非球面。"""
+    return not item.reflect and item.type in ("STANDARD", "EVENASPH")
+
+
 @register("HYLD", reconciled=True, summary="High manufacturing yield penalty for a ray at a refracting surface")
 def hyld(request):
     """折射界面的加工敏感度，Int1 面号，Int2 波长，Data1–4 为视场及光瞳坐标。"""
@@ -109,7 +114,7 @@ def hyld(request):
     if k is None:
         raise ValueError("invalid HYLD surface number")
     item = system.items[k]
-    if item.reflect or item.type not in ("STANDARD", "EVENASPH"):
+    if not hyld_supported(item):
         raise NotImplementedError("HYLD requires a homogeneous refracting standard or even asphere surface")
     before, after = abs(system.n_before(k)), abs(item.n_after)
     if before == after:

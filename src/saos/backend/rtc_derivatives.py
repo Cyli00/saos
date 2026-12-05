@@ -232,17 +232,23 @@ class Prescription:
         return self.cells.get((index, name), self.zero)
 
     def add(self, index, name, derivative):
+        """设定一格对设计变量的导数；同一格再次设定（求解重算了被直接扰动的格）时替换先前的导数。"""
         self.cells[index, name] = derivative
-        if not np.any(derivative):
-            return
         if name.startswith("par"):
             field, param = "param", int(name[3:])
         elif name.startswith("grid"):
             field, param = "grid", int(name[4:])
         else:
             field, param = name, 0
+        variable = adtrace.Variable(self.indices[index], field, param)
+        if variable in self.variables:
+            k = self.variables.index(variable)
+            del self.variables[k], self.chain[k]
+            self.cache.clear()
+        if not np.any(derivative):
+            return
         self.cache.clear()
-        self.variables.append(adtrace.Variable(self.indices[index], field, param))
+        self.variables.append(variable)
         self.chain.append(derivative)
 
     def project(self, d):
@@ -325,7 +331,7 @@ class Prescription:
                 / EPS
             )
         if ref is not None:
-            rotation, offset = sys.global_matrix(index)
+            rotation, offset = sys.global_matrix(index, ref)
             pose = np.column_stack((rotation, offset))
         else:
             pose = sys.items[self.indices[index]].launch_pose()[:3]
@@ -1013,10 +1019,13 @@ def segment_gradients(p, segment, base, raw, components):
     except DERIVATIVE_UNAVAILABLE:
         entries, blocks = {}, {}
     groups, first_order = {}, {}
+    # TRAE 用前一个 TRAD 的 y 分量（段内没有 TRAD 时为零）；那个 TRAD 没有解析导数时 TRAE 一并改用差分
     trad_y = p.zero
     for i in range(segment.lo, segment.hi):
         r = rows[i]
         op = r.type
+        if op == "TRAD":
+            trad_y = None
         if base.row_values[i] is None:
             continue
         try:
@@ -1105,6 +1114,8 @@ def segment_gradients(p, segment, base, raw, components):
                     first_order[key] = p.first_order(op, wave, r.int1)
                 grad = tangent(first_order[key])
             elif op == "TRAE":
+                if trad_y is None:
+                    continue
                 grad = trad_y
             elif op in merit.ABERRATIONS or op in RAY or op.startswith("RAG") or op in ("REAR", "RANG", "TRAD"):
                 key = key_of(r)

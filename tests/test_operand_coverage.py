@@ -40,7 +40,8 @@ def test_installed_public_sdk_matches_classification():
 
 
 @pytest.mark.parametrize(("name","reason"),[("MSWT","nonzero frequencies"),
-                                             ("FOUC","shadowgram"),("SCRV","curvature")])
+                                             ("FOUC","shadowgram"),("SCRV","curvature"),("CVIG","vignetting"),
+                                             ("BIPF",r"\(rows \[\d+\]\)\. Replace")])
 def test_unreconciled_row_reports_why_optimization_cannot_use_it(name, reason):
     from saos.backend.rtc import RtcBackend
     from saos.protocol import ErrorCode, SaosError
@@ -48,3 +49,4 @@ def test_unreconciled_row_reports_why_optimization_cannot_use_it(name, reason):
     with pytest.raises(SaosError, match=reason) as exc:
         b.merit_add([dict(type=name,int1=1,int2=1,weight=1)])
     assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
+    assert ". ." not in exc.value.message

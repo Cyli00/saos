@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -269,8 +270,8 @@ class Evaluator:
         bad = [k for k, r in enumerate(rows, 1) if r.type not in known]
         if bad:
             names = sorted({rows[k - 1].type for k in bad})
-            details = ". ".join(f"{n}: {reason}" for n in names if (reason := registry.unreconciled_reason(n)))
-            raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}). {details}. "
+            details = "".join(f" {n}: {reason}." for n in names if (reason := registry.unreconciled_reason(n)))
+            raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}).{details} "
                               "Replace those rows, or run this merit function on an OpticStudio instance", bad)
         for k, r in enumerate(rows, 1):
             if r.type in {"MTHA", "MTHN", "MTHS", "MTHT", "MTHX"}:
@@ -304,6 +305,8 @@ class Evaluator:
         tolerance = {}
         worker = copy.copy(self) if self.stateful else self
         image, fields, primary = None, {}, False
+        # TOLR 的 Data1 = -2 取前面最后一个 CONF 行的结构；前面没有 CONF 时为 1（configurations.json 实测）
+        last_conf = 1
         try:
             for segment in self.segments:
                 # PRIM 在这些原生 MFE 行中保留处方的主波长；手册所述动态换波长不适用于它们。
@@ -313,12 +316,13 @@ class Evaluator:
                             raise unsupported(f"PRIM followed by {r.type}: temporary primary wavelength has not been reconciled")
                 if fields and any(r.type in ("CENX", "CENY") for r in rows[segment.lo:segment.hi]):
                     raise unsupported("FDMO with a field-number centroid has an unreconciled native pupil sampling rule")
-                worker._segment(rows, segment, values, actual, failed, tolerance)
+                worker._segment(rows, segment, values, actual, failed, tolerance, last_conf)
                 if segment.hi < len(rows):
                     marker = rows[segment.hi]
                     if marker.type == "CONF":
                         values[segment.hi] = 0.0
                         backend.select_configuration(marker.int1)
+                        last_conf = marker.int1
                         image, fields, primary = None, {}, False
                         worker.backend, worker.virtual_stop = backend, False
                     elif marker.type == "PRIM":
@@ -391,7 +395,7 @@ class Evaluator:
         trial.config, trial._systems, trial._view = 1, {}, None
         return trial, virtual_stop
 
-    def _segment(self, rows, segment, values, actual, failed, tolerance) -> None:
+    def _segment(self, rows, segment, values, actual, failed, tolerance, last_conf) -> None:
         """一个结构内的一段行：先把光线类行按 (波长, 视场) 合并追迹，再逐行求值。"""
         from saos.backend.rtc import RAY_OPERANDS
 
@@ -424,11 +428,18 @@ class Evaluator:
                     except NotImplementedError as exc:
                         raise unsupported(str(exc), [k + 1]) from exc
                 elif r.type == "TOLR":
+                    from rtc.system import catalog
                     from rtc.tolerance.desens import tolerance_result
 
                     if r.int1 not in (0, 1, 2):
                         raise ValueError("TOLR Data must be 0, 1 or 2")
-                    last_conf = rows[segment.lo - 1].int1 if segment.lo else 1
+                    if self.backend is not self.source:
+                        raise unsupported("TOLR after FDMO or IMSF: a tolerance run on the changed fields or image surface "
+                                          "has not been reconciled", [k + 1])
+                    glasses = self.backend.glasses
+                    if glasses is not None and Path(glasses.folder).resolve() != Path(catalog().folder).resolve():
+                        raise unsupported("TOLR runs the tolerance engine on rtc's default glass catalog folder; this instance "
+                                          "reads another one", [k + 1])
                     key = r.int2, r.data[0], last_conf
                     if key not in tolerance:
                         try:
@@ -516,9 +527,10 @@ class Evaluator:
         waves = len(backend.lens.active_wavelengths)
         primary = backend.lens.primary_wave
         chiefs: dict[tuple, Any] = {}
+        spheres: dict[tuple, Any] = {}
 
         def primary_chief(hx: float, hy: float):
-            """主波长主光线在这一视场的 (像面 x, y, 参考球或它算不出的原因)。OpticStudio 的 TRAR/TRAX/TRAY 和 OPD 行在
+            """主波长主光线在这一视场的 (像面 x, y, l, m, 是否到达像面, 追迹块)。OpticStudio 的 TRAR/TRAX/TRAY 和 OPD 行在
             非主波长上仍以它为参考（2026-11-10 真机；用本波长主光线时 TRAR 差 1.4e-4 mm、OPDC 差 1.2e-2 个波）。"""
             if (hx, hy) not in chiefs:
                 system = backend._system(primary)
@@ -526,13 +538,18 @@ class Evaluator:
                 block = whole[primary].part(rays["rays"]) if rays is not None and primary in whole else trace(system, [0.0], [0.0], hx, hy)
                 block = replace(block, vig=np.zeros_like(block.vig))
                 image = len(system.items) - 1
-                try:
-                    sphere = reference_sphere(system, block, 0)
-                except ValueError as exc:
-                    sphere = str(exc)
                 chiefs[hx, hy] = (float(block.x[0, image]), float(block.y[0, image]), float(block.l[0, image]), float(block.m[0, image]),
-                                      bool(block.error[0] == 0), sphere)
+                                      bool(block.error[0] == 0), block)
             return chiefs[hx, hy]
+
+        def primary_sphere(hx: float, hy: float):
+            """只有波前行需要主波长参考球；出瞳探针追不到像面时返回原因，由波前行报失败。"""
+            if (hx, hy) not in spheres:
+                try:
+                    spheres[hx, hy] = reference_sphere(backend._system(primary), primary_chief(hx, hy)[-1], 0)
+                except ValueError as exc:
+                    spheres[hx, hy] = str(exc)
+            return spheres[hx, hy]
 
         whole = {}
         for wave, batch in segment.batches.items():
@@ -548,11 +565,12 @@ class Evaluator:
             block = whole[key[0]].part(pupil["rays"])
             image = len(system.items) - 1
             ok = block.error == 0
-            cx, cy, cl, cm, chief_ok, sphere = primary_chief(key[1], key[2])
+            cx, cy, cl, cm, chief_ok, _ = primary_chief(key[1], key[2])
             entry = {"index": points, "block": block, "system": system, "x": block.x[:, image], "y": block.y[:, image], "ok": ok,
                      "chief_ok": bool(ok[0]) and chief_ok, "cx": cx, "cy": cy, "cl": cl, "cm": cm, "l": block.l[:, image], "m": block.m[:, image]}
             if key in segment.wavefront:
                 try:
+                    sphere = primary_sphere(key[1], key[2])
                     if isinstance(sphere, str):
                         raise ValueError(sphere)
                     if block.vig[0]:
@@ -950,11 +968,17 @@ def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
                 coords = [float(f), 30.] if data == "contrast" else [hx, hy]
                 if yield_weight and w == lens.primary_wave:
                     from rtc.system import OpticalSystem
+                    from rtc.tolerance.desens import hyld_supported
 
                     if w not in systems:
                         systems[w] = OpticalSystem(lens, um, config=config, glasses=glasses, allow_unverified=True)
                     system = systems[w]
-                    surfaces = [it.index for k, it in enumerate(system.items) if it.n_after != system.n_before(k)]
+                    changes = [it for k, it in enumerate(system.items) if it.n_after != system.n_before(k)]
+                    if refused := [it.index for it in changes if not hyld_supported(it)]:
+                        raise SaosError(ErrorCode.BACKEND_UNSUPPORTED,
+                                        f"rtc: manufacturing_yield_weight would put HYLD rows on surfaces {refused}; "
+                                        "rtc evaluates HYLD only at refracting Standard and Even Asphere surfaces")
+                    surfaces = [it.index for it in changes]
                     for px, py, area in sample:
                         yield_rows.extend(Row("HYLD", _padded([i, w, hx, hy, px, py]), 0.,
                                               yield_weight * scale * fw * ww * area) for i in surfaces)

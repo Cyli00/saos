@@ -94,8 +94,11 @@ class Problem:
     def values(self) -> np.ndarray:
         return np.array([float(self.backend.get_param(k)) for k in self.keys])
 
-    def apply(self, x: np.ndarray) -> None:
-        self.backend.apply_values(dict(zip(self.keys, (float(v) for v in x))))
+    def apply(self, x: np.ndarray, glasses: dict[int, str] | None = None) -> None:
+        """写入 x 和换料，一次重算；任何一项失败时全部恢复。/ Write x and glass substitutions with one recomputation."""
+        values: dict[str, Any] = {f"{s}.material": name for s, name in (glasses or {}).items()}
+        values.update(zip(self.keys, (float(v) for v in x)))
+        self.backend.apply_values(values)
 
     def targets(self) -> list[int]:
         """残差各分量对应的评价函数行号（从 1 起），顺序同 Point.r：有正权重、不是边界类的行。
@@ -347,7 +350,12 @@ def local(problem: Problem, *, iterations: int | None = None, deadline: float | 
     x0 = problem.values() if start is None else np.asarray(start, dtype=float)
     point = problem.measure(x0)
     if point is None:
-        problem.apply(x0)
+        try:
+            problem.apply(x0)
+        except SaosError as exc:
+            if exc.code != ErrorCode.VALUE_NOT_APPLIED:
+                raise
+            raise SaosError(ErrorCode.BAD_ARGS, f"the starting point cannot be applied: {exc.message}", exc.details) from exc
         raise SaosError(ErrorCode.BAD_ARGS, "the merit function cannot be computed at the starting point (a row has no value, e.g. a ray "
                         "misses or is totally internally reflected); diagnose the start before optimising",
                         {"rows_failed": _failed_rows(problem)})
@@ -546,11 +554,12 @@ def escape_residual(x, centers, spans, height):
 
 def _local_task(problem: Problem, x0: np.ndarray, glasses: dict[int, str], iterations: int, seconds: float,
                 should_cancel: Callable[[], bool] | None = None, centers=(), height=1.) -> dict[str, Any] | None:
-    """从 x0、换好的玻璃出发跑一次局部优化；起点算不出（BAD_ARGS）或换料不受支持时返回 None。主进程与 worker 共用。
-    One local run from x0 with the given glasses; None when the start cannot be computed or the substitution is refused."""
+    """从 x0、换好的玻璃出发跑一次局部优化；起点写不进或算不出（BAD_ARGS、VALUE_NOT_APPLIED）或换料不受支持时返回 None。
+    主进程与 worker 共用。
+    One local run from x0 with the given glasses; None when the start cannot be applied or computed, or the substitution
+    is refused."""
     try:
-        for s, name in glasses.items():
-            problem.backend.set_param(f"{s}.material", name)
+        problem.apply(x0, glasses)
         deadline = time.monotonic() + seconds
         if len(centers):
             excursion = local(problem, iterations=max(1, iterations//2), deadline=deadline, should_cancel=should_cancel,
@@ -560,7 +569,7 @@ def _local_task(problem: Problem, x0: np.ndarray, glasses: dict[int, str], itera
             x0 = excursion["final"].x
         run = local(problem, iterations=iterations, deadline=deadline, should_cancel=should_cancel, start=x0)
     except SaosError as exc:
-        if exc.code not in (ErrorCode.BAD_ARGS, ErrorCode.BACKEND_UNSUPPORTED):
+        if exc.code not in (ErrorCode.BAD_ARGS, ErrorCode.BACKEND_UNSUPPORTED, ErrorCode.VALUE_NOT_APPLIED):
             raise
         return None
     final = run["final"]
@@ -669,9 +678,7 @@ def search(problem: Problem, kind: str, *, max_seconds: float, substitutes: dict
         if on_progress is not None:
             # 回调导出的完整镜头必须与所报告的最好评价函数值对应，包含换料结果。
             if math.isfinite(best.merit):
-                for s, name in best.glasses.items():
-                    backend.set_param(f"{s}.material", name)
-                problem.apply(best.x)
+                problem.apply(best.x, best.glasses)
             on_progress({"merit": merit, "systems": systems, "elapsed_s": round(elapsed, 1), "best_at_s": best_at_s})
         return reason
 
@@ -713,9 +720,7 @@ def search(problem: Problem, kind: str, *, max_seconds: float, substitutes: dict
             pool.join()
         # 后端停在最好解；一个可行解都没有时回到起点
         final = best if math.isfinite(best.merit) else Candidate(math.inf, start_x, dict(start_glass))
-        for s, name in final.glasses.items():
-            backend.set_param(f"{s}.material", name)
-        problem.apply(final.x)
+        problem.apply(final.x, final.glasses)
     return {"best": final, "kept": kept, "systems": systems, "initial_merit": initial_merit, "stopped_by": stopped_by,
             "elapsed_s": round(time.monotonic() - started, 3), "seed": seed, "start_glass": start_glass,
             "best_at_s": best_at_s, "checkpoints": checkpoints, "workers": workers if pool is not None else 1}

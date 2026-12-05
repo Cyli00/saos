@@ -5,6 +5,7 @@ import pytest
 
 from saos.backend import rtc_optim
 from saos.backend.rtc import RtcBackend
+from saos.protocol import ErrorCode, SaosError
 
 
 def thickness_problem(tmp_path):
@@ -69,3 +70,19 @@ def test_escape_search_leaves_an_exact_zero_and_ranks_original_merits(tmp_path):
     assert result["best"].merit == pytest.approx(0.0)
     assert result["checkpoints"]
     assert any(np.allclose(c.x, [5.6], atol=1e-5) and c.merit < 1e-7 for c in result["kept"])
+
+
+def test_start_point_that_cannot_be_applied_is_skipped():
+    backend = RtcBackend(Path(__file__).parents[1] / "fixtures/cases/sequential.zmx", standalone=True)
+    for s in (1, 2, 3):
+        backend.vary(s, "curvature", True)
+    backend.merit_clear()
+    backend.merit_wizard({"data": "SpotRadius"})
+    problem = rtc_optim.Problem(backend, backend.merit, ["1.curvature", "2.curvature", "3.curvature"])
+    before = problem.values()
+    flat = np.zeros(3)
+    with pytest.raises(SaosError) as refused:
+        rtc_optim.local(problem, start=flat, iterations=3)
+    assert refused.value.code == ErrorCode.BAD_ARGS
+    assert rtc_optim._local_task(problem, flat, {}, 3, 5.) is None
+    np.testing.assert_array_equal(problem.values(), before)

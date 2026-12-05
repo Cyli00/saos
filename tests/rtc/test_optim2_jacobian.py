@@ -92,3 +92,29 @@ def test_surface_coefficient_jacobian_against_central_difference(name, param, tm
     central = (values[0] - values[1]) / (2*h)
     assert np.max(abs(central)) > 1e-8
     np.testing.assert_allclose(column, central, atol=1e-9, rtol=1e-6)
+
+
+@pytest.mark.parametrize("data", ["Wavefront", "SpotRadius"])
+def test_trial_point_without_an_exit_pupil_is_a_failed_measurement(data):
+    backend = RtcBackend(Path(__file__).parents[1] / "fixtures/cases/sequential.zmx", standalone=True)
+    for s in (1, 2, 3):
+        backend.vary(s, "curvature", True)
+    backend.merit_clear()
+    backend.merit_wizard({"data": data})
+    problem = Problem(backend, backend.merit, ["1.curvature", "2.curvature", "3.curvature"])
+    assert problem.measure(np.array([10., -10., 10.])) is None
+
+
+def test_angle_rows_after_a_coordinate_break_use_the_reference_frame():
+    backend = RtcBackend(Path(__file__).parents[1] / "fixtures/cases/folded.zmx", standalone=True)
+    backend.merit_clear()
+    for s, param in ((5, "curvature"), (6, "curvature"), (4, "par3")):
+        backend.vary(s, param, True)
+    backend.merit_add([
+        {"type": "RAIN", "int1": 5, "int2": 1, "data": [0., 1., 0., .7], "weight": 1},
+        {"type": "NORD", "int1": 5, "int2": 0, "data": [.5, .3, 0.], "weight": 1},
+    ])
+    hybrid = backend.merit_jacobian()
+    reference = backend.merit_jacobian(method="difference")
+    assert hybrid["differenced_rows"] == []
+    np.testing.assert_allclose(hybrid["jacobian"], reference["jacobian"], rtol=3e-5, atol=1e-7)

@@ -109,14 +109,36 @@ def test_replay_tolerance_uses_the_larger_bound():
 
 
 def _spider_edge_distance(aperture, x, y):
-    x -= aperture.get("x_decenter", 0.)
-    y -= aperture.get("y_decenter", 0.)
+    """点到各臂并集边界的距离：边界是各臂两条长边和中心端边里不落在其他臂上的部分。"""
+    p = np.array([x - aperture.get("x_decenter", 0.), y - aperture.get("y_decenter", 0.)])
+    half = aperture["width"] / 2
     angles = np.arange(aperture["arms"]) * (2*np.pi / aperture["arms"])
-    along = x*np.cos(angles) + y*np.sin(angles)
-    side = abs(-x*np.sin(angles) + y*np.cos(angles)) - aperture["width"]/2
-    side_edge = np.hypot(np.minimum(along, 0.), side)
-    end_edge = np.hypot(along, np.maximum(side, 0.))
-    return np.minimum(side_edge, end_edge).min()
+    arms = [(np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])) for a in angles]
+    best = np.inf
+    for k, (u, v) in enumerate(arms):
+        for start, direction, length in ((half*v, u, np.inf), (-half*v, u, np.inf), (-half*v, v, 2*half)):
+            pieces = [(0., length)]
+            for j, arm in enumerate(arms):
+                lo, hi = (np.inf, -np.inf) if j == k else _arm_cover(start, direction, *arm, half)
+                if lo < hi:
+                    pieces = [(a, b) for a0, b0 in pieces for a, b in ((a0, min(b0, lo)), (max(a0, hi), b0)) if b > a]
+            for a, b in pieces:
+                t = np.clip((p - start) @ direction, a, b)
+                best = min(best, np.linalg.norm(p - start - t*direction))
+    return best
+
+
+def _arm_cover(start, direction, u, v, half, slack=1e-12):
+    """直线 start + t·direction 落在一条臂（含边，放宽 slack）上的 t 区间。"""
+    lo, hi = -np.inf, np.inf
+    for c0, c1, low, high in ((start @ u, direction @ u, -slack, np.inf), (start @ v, direction @ v, -half - slack, half + slack)):
+        if abs(c1) < 1e-15:
+            if not low <= c0 <= high:
+                return np.inf, -np.inf
+            continue
+        t1, t2 = (low - c0) / c1, (high - c0) / c1
+        lo, hi = max(lo, min(t1, t2)), min(hi, max(t1, t2))
+    return lo, hi
 
 
 def test_spider_arm_counts_at_measured_edges():

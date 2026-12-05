@@ -20,7 +20,7 @@ When a command moves to the other backend, the loaded lens is handed over throug
 
 - **Follow detached work; never resend it** (SKILL.md, global rules). `uv run saos job show J` follows `--detach` runs of `exec`, `opt`, `check` and `round`; `uv run saos scan --job J --show [NNN]` follows a detached scan. Both read files and work while the daemon is busy. Result files, `BUSY`, `POOL_BUSY` and timeouts are in `uv run saos --help`. A 250.6 s computation once looked failed to a 240 s client and was nearly submitted again.
 - **Keep runs visible and stoppable.** In a long script, call `ctx.progress(stage, **numbers)` at checkpoints; it returns True after `saos job cancel`, and the script should stop at a safe point and keep what it has.
-- **Budget every optimiser.** Give `opt local` a `--max-seconds`; `opt hammer` and `opt global` require one and never end on their own.
+- **Budget every optimiser.** Give `opt local` a `--max-seconds`; `opt hammer`, `opt global` and rtc `opt escape` require one and never end on their own.
 - Tell the user what is running, where and how to follow it, and the numbers at each checkpoint. Stop a run when a checkpoint interval gains less than the demand's `rel`.
 - Keep working while it computes: read results, prepare the next step, run cheap commands. Before a long piece of work, ask whether its result can still change what you do next; if a pending question could make it obsolete, wait for the answer.
 

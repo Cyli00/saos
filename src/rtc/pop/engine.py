@@ -9,7 +9,7 @@ import operator
 from .. import zmx
 from ..analysis.sampling import field_xy
 from ..system import OpticalSystem
-from ..material import CatalogGlass
+from ..material import CatalogGlass, TableGlass
 from ..material.absorption import internal_transmission
 from .beam import BeamPlane
 from .propagators import propagate_axis
@@ -41,7 +41,7 @@ def advance(system, k, beam):
     """将上一出射面传播到下一出射面，k 为 OpticalSystem.items 的索引。"""
     previous = system.items[k-1]
     attenuation = 1.
-    if beam.field.ey is not None and isinstance(previous.medium, CatalogGlass):
+    if beam.field.ey is not None and isinstance(previous.medium, (CatalogGlass, TableGlass)):
         attenuation = math.sqrt(internal_transmission(previous.medium.glass, system.wavelength, previous.thickness))
     return _surface(system, k, _space(beam, previous.thickness, attenuation))
 

@@ -5,6 +5,7 @@ import math
 import numpy as np
 from numba import njit, prange
 
+from ..kernel import PARALLEL_LOCK
 from ..operands import Operands
 from ..trace import launched, trace
 from .fiber import FiberCoupling
@@ -117,7 +118,8 @@ def evaluate(system, settings):
         vertex = np.sqrt(distance**2 - perpendicular2)
         wavelets = relative - (vertex + along)[:, None] * cosines
         weight *= np.exp(-2j * np.pi / lam * perpendicular2 / (distance + vertex))
-        field = _spherical_field(coordinate, lam, wavelets, cosines[:, 2], weight, distance)
+        with PARALLEL_LOCK:
+            field = _spherical_field(coordinate, lam, wavelets, cosines[:, 2], weight, distance)
     else:
         field = np.zeros((pixels, pixels), dtype=complex)
         for i in range(0, len(weight), 2048):

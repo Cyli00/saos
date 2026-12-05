@@ -58,7 +58,6 @@
 - **Slide 与 Lenslet Array**：Slide 的外部 RGB 位图、像素边界、24 个波长的强度和偏振振幅已测。批量追迹、Jones 场和衍射瞳需共用逐面透射率。Lenslet Array 使用用户自定义面 DLL，留待该接口接入。
 - **后续媒质及自定义面**：Grid Gradient（Gradient 11）、双折射、NURBS、TrueFreeForm 与用户自定义面待测。其余十一种梯度媒质已回放同轴圆锥出口；自由曲面或相对倾斜的出口、反射后返回梯度介质的传播、偏振传输、近轴和偏斜高斯束、光纤耦合与鬼像尚待对账。
 - 顺序特殊面的出瞳直径待严格对账。Elliptical Grating 1/2 与 Variable Line Space Grating 的 EXPD 最大差 9.73e−5 mm（Elliptical Grating 2）。Conjugate、Elliptical Grating 1、Variable Line Space Grating 的逐面 PARY/PATY 已核对特殊面在首面时的轴上 Y 瞳光线；非零视场、X 瞳和多个特殊面组合仍缺真值。
-- **材料**：色散公式 4、10 已用 OpticStudio 载入的测试目录对账；当前安装的商业目录未找到这两式的样品。
 - **Expert 类**：与 CODE V 的速度对比没跑完（`tests/bench_experts.py`；CODE V 的 Glass Expert 双胶合 210.6 s、6 片专利镜头 1020.5 s）；CODE V 的 Asphere Expert 在 0 个非球面时的误差函数与 Glass Expert 的初值不一致，原因没查；切向排名在光阑前候选面上没和 OpticStudio 比过。
 - **用 ZEBASE 选起点**：只有草案，没实现。动手前要用户确认许可条款：能否用程序只读访问 `ZebaseDb.db` 的明文规格表；能否把设计另存为 `.zmx` 放进任务目录；以它为起点的镜头交付第三方有没有限制；出处是专利的设计是否要做侵权排查。
 

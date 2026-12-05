@@ -10,7 +10,7 @@ Models are built, saved, described and approved on rtc, like every stage before 
 - Keep sourced materials and mechanical semi-diameters (`lens set --param mech_semi_diameter`) in the model; the interference check uses the parts' outer edges.
 - Give surfaces what the model needs with `lens set`; hard limits belong in the demand.
 - When the demand has a temperature range, declare it with the prescription's `thermal` block or `ctx.make_thermal` (`uv run saos lens build --help config`). The temperatures are part of the approved structure, the barrel's expansion is one number for every surface, and delivery needs no conversion. rtc takes Standard and Even Asphere surfaces here; other types go through `lens build` on OpticStudio.
-- `opt local`, `opt hammer`, `opt global` and scans run before the first approval, so you can converge and ramp a candidate here. Rounds wait for the approval. Once a model is approved, a lens whose structure differs is refused until a new approval.
+- `opt local`, `opt hammer`, `opt global`, rtc `opt escape` and scans run before the first approval, so you can converge and ramp a candidate here. Rounds wait for the approval. Once a model is approved, a lens whose structure differs is refused until a new approval.
 
 ## Set the aperture and mirrors as the real system does
 
@@ -21,7 +21,7 @@ These are part of the approved structure, so settle them with the form. Formats:
 - **A coaxial reflective or catadioptric form:** Standard mirrors, negative thicknesses after a reflection, and decentred circular obscurations or rectangular apertures for holes and supports.
 - **A beam that clips off axis by design:** `fields.vignetting` describes it at launch.
 
-Check the aperture, aiming and mirror combination against `uv run saos backends`. Inspect the lens-specific `computed_by` for unreconciled paths. When the model requires a refused setting, use OpticStudio for stages 1 to 3 (`backend_switch.stayed`) and tell the user why it holds a licence. rtc's wavefront operands refuse mirrors, and the wizard defaults to wavefront: for a reflective form on rtc, set its `data` to `SpotRadius`.
+Check the aperture, aiming and mirror combination against `uv run saos backends`. Inspect the lens-specific `computed_by` for unreconciled paths. When the model requires a refused setting, use OpticStudio for stages 1 to 3 (`backend_switch.stayed`) and tell the user why it holds a licence. rtc's wavefront operands refuse curved mirrors in a tilted or decentred lens (coaxial mirrors and flat folds compute), and the wizard defaults to wavefront: for such a form on rtc, set its `data` to `SpotRadius`.
 
 ## Choose a starting form
 

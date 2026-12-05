@@ -96,7 +96,11 @@ def propagate(p, x, y, z, l, m, n, target_z, error_controlled=False, exit_c=0., 
             x, y, z, l, m, n, seg = _to_plane(p, x, y, z, l, m, n, target, False, grin.index_gradient)
         opl += seg
         r2 = x*x+y*y
-        sag = exit_c*r2/(1.+np.sqrt(1.-(1.+exit_k)*exit_c*exit_c*r2))
+        # 复步求导时负判别式开方得纯虚数，实部仍有限：先按实部判断光线是否落在出口二次面上
+        disc = 1.-(1.+exit_k)*exit_c*exit_c*r2
+        if disc.real < 0.:
+            break
+        sag = exit_c*r2/(1.+np.sqrt(disc))
         updated = target_z+sag
         if not np.isfinite(updated.real) or not np.isfinite(opl.real):
             break

@@ -381,7 +381,7 @@ COMMANDS = {
 }
 
 COMMANDS.update({
-    "opt vary": ('Make surface parameters or multi-configuration cells variable/fixed.', 'Use --param with --surfaces (1-16 or 1,3,5-7), --config-rows with\n  optional --configs (default all), or --param with --objects; these forms are\n  mutually exclusive. --objects varies non-sequential object position, tilt\n  or parameters (--param x/y/z/tilt_x/tilt_y/tilt_z/par<N>/column header) and\n  returns object_solves; in a mixed-mode lens --group names the NonSequential\n  surface holding them (optional when there is only one).\n  Configuration variables need at least 2 configurations and return\n  config_solves keyed by row.configuration. Only thickness may vary at object.\n  Material needs --mode: model varies nd/Vd (not deliverable); substitute lets\n  Hammer/global swap real glasses. --catalog selects one catalog per surface,\n  default installed SAOS_CDGM_INPROD, otherwise all catalogs in use;\n  SAOS_NHG_INPROD is another option. Catalog is added only after validation.\n  catalog reports the actual choice; outside_catalog warns about existing\n  glasses that substitution may replace. Use per-surface catalogs to preserve\n  manufacturers. Local optimization does not substitute glasses. --off fixes\n  variables (model glasses keep their current nd/Vd). Partial failures can leave\n  earlier surfaces modified and the lens dirty.\n  Material variables and a stop\'s variable semi-diameter live in memory on rtc: set them\n  again after lens load. Substitution tries the 8 glasses of the catalog nearest in nd/Vd.\n  Read materials_changed: a maker\'s full catalog often yields discontinued glasses.', 'BAD_ARGS, NO_LENS_LOADED, JOB_MISMATCH, ZOS_ERROR'),
+    "opt vary": ('Make surface parameters or multi-configuration cells variable/fixed.', 'Use --param with --surfaces (1-16 or 1,3,5-7), --config-rows with\n  optional --configs (default all), or --param with --objects; these forms are\n  mutually exclusive. --objects varies non-sequential object position, tilt\n  or parameters (--param x/y/z/tilt_x/tilt_y/tilt_z/par<N>/column header) and\n  returns object_solves; in a mixed-mode lens --group names the NonSequential\n  surface holding them (optional when there is only one).\n  Configuration variables need at least 2 configurations and return\n  config_solves keyed by row.configuration. Only thickness may vary at object.\n  Material needs --mode: model varies nd/Vd (not deliverable); substitute lets\n  Hammer, global and rtc escape search swap real glasses. --catalog selects one catalog per surface,\n  default installed SAOS_CDGM_INPROD, otherwise all catalogs in use;\n  SAOS_NHG_INPROD is another option. Catalog is added only after validation.\n  catalog reports the actual choice; outside_catalog warns about existing\n  glasses that substitution may replace. Use per-surface catalogs to preserve\n  manufacturers. Local optimization does not substitute glasses. --off fixes\n  variables (model glasses keep their current nd/Vd). Partial failures can leave\n  earlier surfaces modified and the lens dirty.\n  Material variables and a stop\'s variable semi-diameter live in memory on rtc: set them\n  again after lens load. Substitution tries the 8 glasses of the catalog nearest in nd/Vd.\n  Read materials_changed: a maker\'s full catalog often yields discontinued glasses.', 'BAD_ARGS, NO_LENS_LOADED, JOB_MISMATCH, ZOS_ERROR'),
     "opt merit": ("Clear, build, add to, script or inspect the loaded lens's merit function.", "", "BAD_ARGS, FILE_NOT_FOUND, NO_LENS_LOADED, JOB_MISMATCH, ZOS_ERROR"),
     "demand show": (
         "Validate sources/demand.yaml and show its current version and confirmation.",
@@ -590,7 +590,9 @@ Set file to 1..999 for TOLRnnn.TOP or 0 for TOP.CFG. RTC_ZEMAX_CONFIGS
 selects the directory (default Documents/Zemax/Configs). TOLR Data 0, 1
 and 2 return RSS change, nominal and estimated values respectively.
 Both sequential wizards accept manufacturing_yield_weight to add HYLD rays
-at refracting surfaces."""
+at refracting surfaces. On rtc the weight answers BACKEND_UNSUPPORTED for a
+lens with a mirror, or with an index change on a surface type other than
+Standard or Even Asphere."""
 
 EXEC_HELP_EPILOG = """Input: a Python script defining run(ctx)
   def run(ctx):
@@ -773,8 +775,9 @@ The rtc instance
   Works as on OpticStudio: ctx.trace, cra, field_profile, set, get, kept. ctx.spot (and the
     spot, best_focus, field_focus metrics) samples a square pupil grid, not OpticStudio's
     Standard Spot, so computed_by lists it as SPOT; ctx.quick_focus is smallest RMS spot over
-    every field and wavelength, listed as QUICK_FOCUS. ctx.merit_add, ctx.change_surface_type
-    (Standard, EvenAspheric) and ctx.solve with fixed or variable work; other solves refuse.
+    every field and wavelength, listed as QUICK_FOCUS. ctx.merit_add works;
+    ctx.change_surface_type and ctx.solve follow the surface_type and solve entries of
+    saos backends: refused ones answer BACKEND_UNSUPPORTED.
   ctx.wavefront_rms integrates a 64 x 64 pupil grid as in Zernike Standard, including
     coaxial mirrors. Real aiming limits accuracy. computed_by lists WAVEFRONT_RMS.
   ctx.seidel and SPHA, COMA, ASTI, FCUR, DIST, PETC, PARY, PATY take coaxial Standard and

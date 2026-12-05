@@ -520,6 +520,7 @@ def reverse_elements(lens, first, last):
         s = copy.deepcopy(original)
         if sign < 0:
             _flip_z(s)
+        # 真机 Reverse Elements 只交换面前后的倾斜偏心，不改倾斜符号（tools_folded.json）
         s.before, s.after = original.after, original.before
         gap = block[-1] if j == first else result.surfaces[j - 1]
         if not s.mirror:
@@ -605,6 +606,7 @@ def make_double_pass(lens, surface):
             for n in r.params:
                 r.solves[f"par{n}"] = solves.Solve("SurfacePickup", reference=j)
         if src.before or src.after:
+            # 真机 Make Double Pass 只把偏心取反放到返程面，倾斜丢弃（tools_folded.json）
             def offset(pose):
                 return zmx.TiltDecenter(-pose.decenter_x, -pose.decenter_y) if pose else None
             r.before, r.after = offset(src.after), offset(src.before)

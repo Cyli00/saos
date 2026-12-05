@@ -16,6 +16,9 @@ def spline(row, x, y, term):
     h = row[RADIUS]
     r = math.hypot(x, y)
     u = r/h
+    # 失败光线的坐标是 NaN，int(NaN) 在 Numba 里没有定义，会按越界下标读内存
+    if not math.isfinite(u):
+        return math.nan, math.nan, math.nan, math.nan, math.nan, math.nan
     i = min(int(u), n-1)
     b = u-i
     a = 1.-b

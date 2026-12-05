@@ -292,6 +292,14 @@ def test_lens_copy_and_committed_thermal_lens_share_the_instance_glass_lookup():
     assert backend.lens.glass_lookup.__self__ is backend
 
 
+def test_system_with_its_own_glass_catalog_leaves_the_callers_lens_alone():
+    from rtc.system import catalog
+
+    lens = zmx.parse(Path(__file__).resolve().parents[1] / "fixtures" / "cases" / "sequential.zmx")
+    system = OpticalSystem(lens, glasses=catalog())
+    assert lens.glass_lookup is None and system.lens.glass_lookup is not None
+
+
 def test_make_thermal_rolls_back_an_unexpected_failure(monkeypatch):
     backend = _single_instance()
     before = _state(backend)

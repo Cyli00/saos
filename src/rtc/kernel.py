@@ -39,7 +39,7 @@ TANGENT = 7
 # 少于这么多条光线时走单线程版本，省去线程池唤醒
 PARALLEL_MIN_RAYS = 256
 
-_LOCK = threading.Lock()  # numba 的 workqueue 线程层不允许多个 Python 线程同时进入并行内核
+PARALLEL_LOCK = threading.Lock()  # numba 的 workqueue 线程层不允许多个 Python 线程同时进入并行内核；rtc 里所有 parallel=True 的函数都在它里面调用
 _threads = os.environ.get("RTC_THREADS")
 if _threads:
     set_num_threads(max(1, min(int(_threads), _numba_config.NUMBA_NUM_THREADS)))
@@ -528,6 +528,7 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                 out[i, k, 0], out[i, k, 1], out[i, k, 2] = X, Y, zl
                 out[i, k, 3], out[i, k, 4], out[i, k, 5] = L * sign[k], M * sign[k], N * sign[k]
                 out[i, k, 6] = opl
+            # 真机对第 1 面 Chebyshev 矩形外的光线报错误码 2（CHEBYSHV_edge.json）；面在别处时报几未测
             return math.nan, math.nan, 2, vig
         if vig == 0 and apertures[k, 0] != 0.0 and _clipped(apertures[k], X, Y):
             vig = index[k]
@@ -1177,7 +1178,7 @@ def trace(packed: Packed, x0, y0, z0, d, tangents: Tangents | None = None, *, wa
         out_t = np.full((n_ray, int(slot.max(initial=-1)) + 1, seed.shape[1], width), np.nan)
     args = (packed.system, S - 1, x0, y0, z0, d, seed, dvz, ptr, lvar, lcol, lmult, out, out_t, slot, error, vig)
     if n_ray >= PARALLEL_MIN_RAYS:
-        with _LOCK:
+        with PARALLEL_LOCK:
             _trace_parallel(*args)
     else:
         _trace_serial(*args)
@@ -1192,7 +1193,7 @@ def aim_positions(packed: Packed, x0, y0, z0, d, tx, ty, scale: float):
     args = (packed.system, packed.stop, x0, y0, z0, np.ascontiguousarray(d[:, 0]), np.ascontiguousarray(d[:, 1]),
             np.ascontiguousarray(d[:, 2]), tx, ty, 0.25 * max(float(scale), 1.0), ox, oy)
     if x0.size >= PARALLEL_MIN_RAYS:
-        with _LOCK:
+        with PARALLEL_LOCK:
             _aim_positions_parallel(*args)
     else:
         _aim_positions_serial(*args)
@@ -1205,7 +1206,7 @@ def aim_directions(packed: Packed, x0, y0, z0, ux, uy, tx, ty):
     ox, oy, ok = np.empty(x0.size), np.empty(x0.size), np.zeros(x0.size, np.bool_)
     args = (packed.system, packed.stop, x0, y0, z0, ux, uy, tx, ty, ox, oy, ok)
     if x0.size >= PARALLEL_MIN_RAYS:
-        with _LOCK:
+        with PARALLEL_LOCK:
             _aim_directions_parallel(*args)
     else:
         _aim_directions_serial(*args)

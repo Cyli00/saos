@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -212,7 +212,7 @@ class OpticalSystem:
         # 拿结构 1 去比会差 2e-2 mm（rtc.geometry 模块说明「其它实测事实」）。
         self.config = lens.current_config if config is None else config
         if glasses is not None and lens.glass_lookup is None:
-            lens.glass_lookup = glasses.get
+            lens = replace(lens, glass_lookup=glasses.get)
         lens = lens.configured(self.config)
         self.lens = lens
         self.aim_scale = aim_scale
@@ -299,9 +299,9 @@ class OpticalSystem:
                 absolute = absolute @ relative
                 it._relative, it._absolute = relative, absolute
 
-    def global_matrix(self, index: int):
-        """局部点 p 在 GLRS 参考系中的位置为 R @ p + t。"""
-        ref = self.lens.global_reference
+    def global_matrix(self, index: int, ref: int | None = None):
+        """局部点 p 在参考面 ref（缺省为 GLRS）坐标中的位置为 R @ p + t。"""
+        ref = self.lens.global_reference if ref is None else ref
 
         def pose(i):
             if i == 0:
@@ -805,11 +805,11 @@ class OpticalSystem:
             else:
                 block = _trace_block(self, px, py, start=launch(self, px, py))
             if block.error[0] or block.n[0, -1] == 0:
-                raise NotImplementedError("exit pupil marginal probe cannot reach the image")
+                raise ValueError("exit pupil marginal probe cannot reach the image")
             height = block.y[0, -1] + (z - block.z[0, -1]) * block.m[0, -1] / block.n[0, -1]
             stop_radius = self.stop_pupil_radius()
             if not stop_radius:
-                raise NotImplementedError("exit pupil magnification is undefined for zero stop radius")
+                raise ValueError("exit pupil magnification is undefined for zero stop radius")
             self._exit_pupil = z, abs(height) / (py[0] * stop_radius)
             return self._exit_pupil
         r1 = self._paraxial(1.0, 0.0, k0=self.stop)

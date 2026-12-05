@@ -271,11 +271,13 @@ class RtcBackend(Backend):
         backend._adopt(copy.deepcopy(lens), recompute=recompute)
         return backend
 
-    def _adopt(self, lens, *, recompute=True) -> None:
+    def _adopt(self, lens, *, recompute=True, confirmed=()) -> None:
         """核对并接手一份 rtc 镜头：适用范围、与 OpticStudio 描述的逐项比较（有 model 时）、逐波长建系统；
-        standalone 时再重算求解与自动半口径。失败时不留下半接手的镜头。
+        standalone 时再重算求解与自动半口径。失败时不留下半接手的镜头。confirmed 是材料与环境都相同的镜头上
+        已经 INDX 确认过的 (材料, 波长)，例如只改了公差补偿器的副本。
         Check and take over an rtc lens: scope, item-by-item comparison with OpticStudio's description (with a model),
-        one system per wavelength; standalone also recomputes solves and automatic semi-diameters. Nothing is kept on failure."""
+        one system per wavelength; standalone also recomputes solves and automatic semi-diameters. Nothing is kept on failure.
+        confirmed carries INDX confirmations from a lens with the same materials and environment."""
         from saos.backend import rtc_merit
 
         merit = rtc_merit.from_lens(lens)
@@ -286,6 +288,7 @@ class RtcBackend(Backend):
         # INDX 确认的键不含环境，只对确认时的那份镜头有效
         self.unverified_paths.clear()
         self.confirmed.clear()
+        self.confirmed.update(confirmed)
         self.handover = None
         self._systems.clear()
         try:
@@ -1846,12 +1849,15 @@ class RtcBackend(Backend):
         lens = self._designing("saos opt vary")
         grid = GRID_RE.fullmatch(param)
         if param not in ("radius", "curvature", "thickness", "conic", "material", "semi_diameter") and not (PAR_RE.match(param) or grid):
-            raise SaosError(ErrorCode.BAD_ARGS, "可调参数为 radius、thickness、conic、par<N>、grid<N>、material 或浮动孔径光阑的 semi_diameter")
+            raise SaosError(ErrorCode.BAD_ARGS, "variable parameters are radius, curvature, thickness, conic, par<N>, grid<N>, material "
+                            "or the semi_diameter of a floating stop")
         image = len(lens.surfaces) - 1
         if not (0 < surface < image or (surface == 0 and param == "thickness")):
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {param} cannot be a variable")
         s = lens.surface(surface)
         name = "radius" if param == "curvature" else param
+        if on and rtc_lens.lacks_column(s.type, name):
+            raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} ({TYPE_NAMES.get(s.type, s.type)}) has no {name}")
         if on and f"{surface}.{name}" in self.held:
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {name} is held by a {self.held[f'{surface}.{name}']} solve")
         cell = self._surface_cell(surface, param)
@@ -2124,6 +2130,7 @@ class RtcBackend(Backend):
         Set several parameters with one recomputation; on any failure everything is restored."""
         self._need_lens()
         before = {k: self.get_param(k) for k in values}
+        state = self._dirty, {s.index: s.semi_fixed for s in self.lens.surfaces}
         self._batch = True
         self._edited_shapes = set()
         try:
@@ -2132,7 +2139,7 @@ class RtcBackend(Backend):
             for index in self._edited_shapes:
                 self._validate_shape(self.lens.surface(index))
         except BaseException:
-            self._restore(before)
+            self._restore(before, state)
             raise
         finally:
             self._edited_shapes.clear()
@@ -2140,18 +2147,25 @@ class RtcBackend(Backend):
         try:
             self._changed()
         except SaosError as exc:
-            self._restore(before)
+            self._restore(before, state)
             raise SaosError(ErrorCode.VALUE_NOT_APPLIED, f"the lens cannot be computed with these values: {exc.message}",
                             {"values": values}) from exc
+        except BaseException:
+            self._restore(before, state)
+            raise
 
-    def _restore(self, before: dict[str, Any]) -> None:
+    def _restore(self, before: dict[str, Any], state: tuple[bool, dict[int, bool]]) -> None:
+        dirty, fixed = state
         self._batch = True
         try:
             for key, value in before.items():
                 self.set_param(key, value)
+            for s in self.lens.surfaces:
+                s.semi_fixed = fixed.get(s.index, s.semi_fixed)
         finally:
             self._batch = False
         self._changed()
+        self._dirty = dirty
 
     def _evaluate_merit(self):
         from saos.backend import rtc_merit
@@ -2721,6 +2735,8 @@ class RtcBackend(Backend):
         elif param in ("radius", "curvature"):
             number = parse_numeric(param, value)
             curvature = (0.0 if math.isinf(number) or number == 0 else 1.0 / number) if param == "radius" else number
+            if curvature != s.curvature and rtc_lens.lacks_column(s.type, "radius"):
+                raise SaosError(ErrorCode.BAD_ARGS, f"surface {index} ({TYPE_NAMES.get(s.type, s.type)}) has no radius")
             if index == 1 and curvature and lens.direct_stop_aim:
                 new_mode = lens.field_type in ("OP2", "OP4") or lens.aperture_type == "WFNO"
                 copy_requires_plane = not self.standalone and (math.isfinite(lens.surface(0).thickness) or lens.ray_aiming == 1)
@@ -2736,9 +2752,9 @@ class RtcBackend(Backend):
                         (not self.standalone and not lens.direct_stop_aim and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)))):
                     raise _unsupported("finite distance is not supported with these system settings")
             s.thickness = number
-        elif param == "conic" and s.type.upper() in rtc_lens.NO_CONIC_TYPES:
-            # 读出的 inf 原样写回（kept 恢复时）不改任何东西；其他值无处可写
-            if not math.isinf(parse_numeric(param, value)):
+        elif param == "conic" and rtc_lens.lacks_column(s.type, "conic"):
+            # 读出的值（无圆锥面型为 inf，坐标断点为 0）原样写回（kept 恢复时）不改任何东西；其他值无处可写
+            if parse_numeric(param, value) != self._conic(s):
                 raise SaosError(ErrorCode.BAD_ARGS, f"surface {index} ({TYPE_NAMES.get(s.type, s.type)}) has no conic")
         elif param in ("conic", "semi_diameter", "mech_semi_diameter"):
             number = parse_numeric(param, value)

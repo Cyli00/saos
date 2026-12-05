@@ -117,7 +117,8 @@ def _shapes(view, index, radius):
     surface = view.surface(index)
     if surface.mirror:
         return (-sign,)
-    previous = next((s for s in reversed(view.surfaces[:index]) if s.type != "COORDBRK"), view.surfaces[0])
+    # 反射面后面仍是入射侧的介质：往前找最后一个折射面的材料
+    previous = next((s for s in reversed(view.surfaces[:index]) if s.type != "COORDBRK" and not s.mirror), view.surfaces[0])
     if previous.material is not None and surface.material is not None:
         return (-1, 1)
     return (sign,) if previous.material is not None else (-sign,)

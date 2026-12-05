@@ -485,8 +485,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     q = opt_cmd("vary")
     q.add_argument("--param", help="radius, curvature (the same variable as radius; bounds in 1/mm), thickness, conic, par<N> "
-                                   "(a Lens Data parameter column: aspheric terms, tilts, …), rtc grid<N> (zero-based row-major node; variable flag is in memory), material，或 rtc 浮动孔径光阑的 semi_diameter（内存变量）")
-    q.add_argument("--mode", choices=("model", "substitute"), help="for material: model = a model glass whose nd and Vd vary (exploration, not deliverable); substitute = OpticStudio swaps real glasses (Hammer / global search)")
+                                   "(a Lens Data parameter column: aspheric terms, tilts, …), rtc grid<N> (zero-based row-major node; variable flag is in memory), material, or the "
+                                   "semi_diameter of an rtc floating stop (an in-memory variable)")
+    q.add_argument("--mode", choices=("model", "substitute"), help="for material: model = a model glass whose nd and Vd vary (exploration, not deliverable); substitute = real glasses swapped by Hammer, global search or rtc escape search")
     q.add_argument("--catalog", help="for --mode substitute: the catalog to substitute from (default: SAOS_CDGM_INPROD)")
     q.add_argument("--surfaces", help="e.g. 1-16 or 1,3,5-7")
     q.add_argument("--config-rows", help="multi-configuration rows instead of surfaces (zoom spacings, focus, …), e.g. 1,3")

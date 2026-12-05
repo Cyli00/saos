@@ -460,7 +460,7 @@
     ]
   },
   "missing": {
-    "Gradient 1 has nonzero indices at six sample points; this integration base cannot build Gradient 1": [
+    "Index extrema and profile checks over a gradient-index volume are not evaluated by rtc": [
       "DLTN",
       "GRMN",
       "GRMX",

@@ -288,7 +288,7 @@ def _image_grid(system: OpticalSystem, C, half_width, image_pixels: int):
     if half_width is None:
         # 以像方数值孔径定标：艾里半径 ≈ 0.61λ/NA，取 6 倍
         m = system.marginal_image_ray()
-        na = system.items[-1].n_after * float(np.hypot(m[0], m[1]))
+        na = abs(system.items[-1].n_after) * float(np.hypot(m[0], m[1]))
         half_width = 6.0 * 0.61 * (system.wavelength * 1e-3) / max(na, 1e-6)
     xs = C[0] + np.linspace(-half_width, half_width, image_pixels)
     ys = C[1] + np.linspace(-half_width, half_width, image_pixels)

@@ -578,3 +578,28 @@ def test_half_pupil_centroid_groups_are_completed_by_mirror_symmetry(settings, o
             worst[key[0]] = max(worst[key[0]], abs(values[k] - value))
     assert worst == pytest.approx(shift, rel=2e-3)
 
+
+
+def test_a_refused_batch_keeps_automatic_semi_diameters_and_the_saved_state():
+    backend = RtcBackend(CASES / "sequential.zmx", standalone=True)
+    before = backend.surfaces()
+    assert before[2]["solves"]["semi_diameter"] == "Automatic" and not backend.needs_save()
+    with pytest.raises(SaosError) as err:
+        backend.apply_values({"1.curvature": 0., "2.curvature": 0., "3.curvature": 0., "2.semi_diameter": 5.})
+    assert err.value.code == ErrorCode.VALUE_NOT_APPLIED
+    assert backend.surfaces() == before and not backend.needs_save()
+
+
+def test_a_surface_without_a_radius_refuses_one_and_stays_unchanged():
+    backend = RtcBackend(CASES / "folded.zmx", standalone=True)
+    before = backend.surfaces()
+    fold = next(s["index"] for s in before if s["type"] == "COORDBRK")
+    for attempt in (lambda: backend.set_param(f"{fold}.curvature", .01),
+                    lambda: backend.apply_values({f"{fold}.radius": 50.}),
+                    lambda: backend.vary(fold, "radius", True)):
+        with pytest.raises(SaosError) as err:
+            attempt()
+        assert err.value.code == ErrorCode.BAD_ARGS
+    assert backend.surfaces() == before
+    backend.set_param(f"{fold}.radius", before[fold]["radius"])
+    assert backend.surfaces() == before

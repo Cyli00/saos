@@ -101,8 +101,7 @@ def wavefront_sensitivities(backend, nrd, wave):
             apply_irregular(s, row, 0., 0.)
         trial = RtcBackend(None, glass_dir=backend.glasses.folder if backend.glasses else None,
                            standalone=backend.standalone, freeze_solves=backend.freeze_solves)
-        trial.confirmed = backend.confirmed.copy()
-        trial._adopt(lens, recompute=False)
+        trial._adopt(lens, recompute=False, confirmed=backend.confirmed)
         backend = trial
     primary = lens.active_wavelengths[lens.primary_wave - 1][0]
     columns = [_direction(lens, row, w) for _, row, w, _ in entries]

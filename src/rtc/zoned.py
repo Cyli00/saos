@@ -75,8 +75,11 @@ def sag(row, x, y):
         t = x*x + y*y
         radius = np.sqrt(t) if t.real else t*0.
         u = radius/p[1]
-        i = int(u.real)
         zero = u*0. + row[RADIUS]*0.
+        # 失败光线的坐标是 NaN，int(NaN) 在 Numba 里没有定义，会按越界下标读内存
+        if not np.isfinite(u.real):
+            return zero, zero, zero
+        i = int(u.real)
         if i >= int(p[12].real):
             return zero, zero, zero
         high = p[13+i]*row[RADIUS]
