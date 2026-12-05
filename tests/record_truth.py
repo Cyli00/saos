@@ -2,6 +2,7 @@
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
+    uv run python tests/record_truth.py surfaces [变体 ...] → tests/fixtures/rtc/surfaces/
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
@@ -21,6 +22,7 @@ from datetime import date
 from pathlib import Path
 
 import case_variants
+import surface_truth
 import thermal_variants
 from rtc import zmx
 from saos import fast as fast_mod
@@ -296,17 +298,23 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "surfaces", "doublet"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     args = parser.parse_args(argv)
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
             else _chosen(case_variants.GEOMETRY, args.variants) if args.what == "geometry"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
+    if args.what == "surfaces" and (unknown := set(args.variants) - surface_truth.VARIANTS.keys()):
+        parser.error(f"unknown surfaces: {sorted(unknown)}")
     from saos.backend.zos import ZosBackend
 
     zos = ZosBackend()
     zos.start()
     try:
+        if args.what == "surfaces":
+            for name in args.variants or surface_truth.VARIANTS:
+                surface_truth.record(zos, name, FIXTURES / "surfaces", _cells)
+                print(f"[{name}] recorded", flush=True)
         if args.what == "doublet":
             record_doublet(zos)
             print(f"wrote {FIXTURES / 'doublet.json'}")

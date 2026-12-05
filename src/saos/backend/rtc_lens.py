@@ -481,7 +481,8 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
             lines.append(f"  COMM {s.comment}")
         lines.append(f"  CURV {_num(s.curvature)} {1 if s.solve_radius == 1 else 0} 0 0 0 \"\"")
         for n in sorted(s.params):
-            if n > 12 and n - 12 in s.extra:
+            if n > 12:
+                lines.append(f'  XDAT {n - 12} {_num(s.params[n])} {int(n in s.variable_params)} 0 1 0 0 ""')
                 continue
             lines.append(f"  PARM {n} {_num(s.params[n])}")
             if n in s.variable_params:
