@@ -2,6 +2,7 @@
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
+    uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
 不写变体名时录全部；变体名见 tests/case_variants.py、tests/thermal_variants.py。会启动一个 standalone OpticStudio。
@@ -21,6 +22,7 @@ from pathlib import Path
 
 import case_variants
 import thermal_variants
+import wave_truth
 from rtc import zmx
 from saos import fast as fast_mod
 from saos import prescription
@@ -247,16 +249,17 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "doublet"])
+    parser.add_argument("what", choices=["cases", "thermal", "doublet", "wave"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     args = parser.parse_args(argv)
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
+            else _chosen(wave_truth.variants(), args.variants) if args.what == "wave"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
     from saos.backend.zos import ZosBackend
 
     zos = ZosBackend()
-    zos.start()
     try:
+        zos.start()
         if args.what == "doublet":
             record_doublet(zos)
             print(f"wrote {FIXTURES / 'doublet.json'}")
@@ -265,6 +268,11 @@ def main(argv: list[str] | None = None) -> int:
                 data = record_case(zos, variant)
                 case_variants.save_truth(variant.name, data)
                 print(f"[{variant.name}] {data['operands']}\n  {_case_summary(data)}")
+            elif args.what == "wave":
+                wave_truth.record(zos, variant)
+                if variant.is_base and variant.case != "non_sequential":
+                    wave_truth.diffraction(zos, variant.name)
+                print(f"[{variant.name}] recorded", flush=True)
             else:
                 thermal_variants.save_truth(variant.name, record_thermal(zos, variant))
                 print(f"[{variant.name}] recorded")

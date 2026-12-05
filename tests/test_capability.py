@@ -59,7 +59,10 @@ def test_the_table_says_what_the_backend_does(table):
     assert status["lens"]["decenter_tilt"] == "refused" and status["lens"]["mirror"] == "reconciled"
     assert status["lens"]["automatic_semi_diameter"] == "unreconciled"
     assert status["measurements"]["huygens"] == "refused"
-    assert status["analyses"] == {"FftMtf": "unreconciled", "other": "refused"}
+    assert status["analyses"]["other"] == "refused"
+    assert all(status["analyses"][name] == "unreconciled" for name in (
+        "FftMtf", "WavefrontMap", "ZernikeStandardCoefficients", "ZernikeFringeCoefficients",
+        "ZernikeAnnularCoefficients", "ZernikeCoefficientsVsField"))
     # 表里拒绝的每一项，带它的镜头后台进程都不在 rtc 上建
     probes = capability._probes()
     for group, items in probes.items():

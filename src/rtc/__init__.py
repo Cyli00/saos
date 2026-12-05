@@ -8,6 +8,8 @@
 - :mod:`rtc.psf`：出瞳、OPD、FFT/Huygens PSF、Strehl/STRH
 - :mod:`rtc.operands`：派生操作数
 - :mod:`rtc.analysis`：工程分析（扇形图、点列、场曲畸变、相对照度、波前、MTF……）
+- :mod:`rtc.analysis.wavefront` / :mod:`rtc.analysis.zernike`：像面波前、光线积分和圆形或圆环上的 QR 拟合
+- :mod:`rtc.analysis.rms` / :mod:`rtc.analysis.wave_export`：评价函数光瞳积分与分析数据导出
 - :mod:`rtc.registry`：按 OpticStudio 评价函数参数约定登记的操作数，saos 的 rtc 后端按名字求值
 - :mod:`rtc.adtrace`：优化雅可比，给内核的单步播设计变量的切向种子
 - :mod:`rtc.optimize`：最小二乘设计（残差和雅可比），带约束的生产优化器在 :mod:`saos.backend.rtc_optim`

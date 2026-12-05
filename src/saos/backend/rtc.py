@@ -1055,16 +1055,39 @@ class RtcBackend(Backend):
         return "available"
 
     def analysis_types(self) -> list[str]:
-        return ["FftMtf"]
+        from rtc.analysis.wave_export import NAMES
+
+        return ["FftMtf", *NAMES]
 
     def analysis(self, name: str, settings: dict[str, Any], text_path: Path) -> dict[str, Any]:
-        """rtc 能算的分析，结果形式同 ZosBackend.analysis（series、settings、status），不写文本导出。目前只有 FftMtf：
-        设置 Field（0 为全部）、Wavelength（0 为全部，按权重）、MaximumFrequency（0 为到截止频率）、SampleSize（S_32x32…）、
-        ShowDiffractionLimit；各波长以自己的主光线为参考（rtc.psf.mtf_fft），与 OpticStudio 未对账。
-        Analyses rtc computes, shaped like ZosBackend.analysis without a text export. Only FftMtf for now."""
+        """在 rtc 计算 FFT MTF、像面波前或 Zernike 分析，返回数值及实际设置。
+        Computes FFT MTF, wavefront maps or Zernike coefficients at the image."""
+        from rtc.analysis import wave_export
+
+        if name in wave_export.NAMES:
+            self._need_lens()
+            try:
+                result, listing = wave_export.evaluate(name, _Source(self), settings)
+            except NotImplementedError as exc:
+                raise _unsupported(f"rtc: {exc}") from exc
+            except (TypeError, ValueError) as exc:
+                raise SaosError(ErrorCode.BAD_ARGS, f"{name}: {exc}") from exc
+            if listing is not None:
+                from tempfile import NamedTemporaryFile
+
+                text_path.parent.mkdir(parents=True, exist_ok=True)
+                with NamedTemporaryFile("w", encoding="utf-8", dir=text_path.parent, delete=False) as target:
+                    temporary = Path(target.name)
+                    try:
+                        target.write(listing)
+                        target.close()
+                        temporary.replace(text_path)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+            self._used.add(name.upper())
+            return result
         if name != "FftMtf":
-            raise _unsupported(f"rtc has no analysis {name}; it has FftMtf. Use ctx.spot, ctx.trace and the operands rtc computes, "
-                               "or an OpticStudio instance")
+            raise _unsupported(f"rtc has no analysis {name}; available: {', '.join(self.analysis_types())}")
         known = {"Field", "Wavelength", "MaximumFrequency", "SampleSize", "Type", "ShowDiffractionLimit"}
         extra = sorted(set(settings) - known)
         if extra:
@@ -1421,13 +1444,9 @@ class RtcBackend(Backend):
         raise _unsupported("rtc: the Huygens PSF is not reconciled with OpticStudio yet; measure it on OpticStudio")
 
     def wavefront_rms(self, wave: int, fields: list[int | tuple[float, float]]) -> list[float | None]:
-        """各视场的 RMS 波前（波长，扣除平移与倾斜）：WAVEFRONT_GRID 方格光瞳上逐条光线的 OPD，只算到达像面的光线。
-        OPD 与 OpticStudio OPDC 逐条一致；RMS 与它的 Zernike 分析取样不同，真值案例上差 0.2 % 以内，所以记为未对账
-        （WAVEFRONT_RMS 进 operands_unverified）。主光线被挡或到达的光线不足 3 条时为 None；反射面拒绝。
-        RMS wavefront per field (waves, piston and tilt removed) from ray OPDs on a WAVEFRONT_GRID square pupil grid. The OPDs
-        match OpticStudio's OPDC ray by ray; the RMS samples differently from its Zernike analysis (within 0.2 % on the truth
-        cases), so it is listed as unreconciled. None when the chief ray is blocked or fewer than 3 rays arrive; mirrors refuse."""
-        from rtc.psf import opd_map
+        """像面波前的 RMS（波），用 Standard Zernike 分析的光线积分，剔除平移和倾斜。
+        RMS in waves from integration of the rays in the Standard Zernike analysis, with piston and tilt removed."""
+        from rtc.analysis.wavefront import samples, untilted
 
         lens = self._need_lens()
         if not 1 <= int(wave) <= len(lens.active_wavelengths):
@@ -1448,14 +1467,15 @@ class RtcBackend(Backend):
                 raise _unsupported(f"rtc: field ({fx}, {fy}) cannot be normalised because the lens's fields have no extent in that "
                                    "direction; add the field to the lens")
             try:
-                opd, mask, _, _ = opd_map(system, n=WAVEFRONT_GRID, hx=fx / sx if sx else 0.0, hy=fy / sy if sy else 0.0)
+                x, y, opd = samples(system, fx / sx if sx else 0.0, fy / sy if sy else 0.0, WAVEFRONT_GRID, experimental=True)
+                mask = np.isfinite(opd)
+                rms = float(np.std(untilted(x[mask], y[mask], opd[mask])))
             except NotImplementedError as exc:
                 raise _unsupported(f"rtc: {exc}") from exc
             except ValueError:
                 out.append(None)
                 continue
-            waves = opd[mask]
-            out.append(float(np.sqrt(np.mean((waves - waves.mean()) ** 2))) if waves.size >= 3 else None)
+            out.append(rms)
         return out
 
     def _vertex_z(self) -> dict[int, float]:

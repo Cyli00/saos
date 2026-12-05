@@ -119,7 +119,7 @@ def reference_sphere(system: OpticalSystem, block, chief_index: int = 0) -> tupl
 
 
 def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
-                   experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None):
+                   experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None, obscured_reference: bool = False):
     """从同一视场、包含主光线的追迹结果计算 OPD（mm），复用光程和像面交点。``hx``、``hy`` 必须是 block 的视场。
 
     参考球见 :func:`reference_sphere`；光程含发射处到第 1 面的一段（:func:`_incoming_path`）。
@@ -129,7 +129,7 @@ def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
     有限物距按同一定义实现，没有真值。``experimental`` 只放开反射面。"""
     _check_opd(system, experimental)
     k_img = len(system.items) - 1
-    if int(block.error[chief_index]) != 0 or int(block.vig[chief_index]) != 0:
+    if int(block.error[chief_index]) != 0 or (block.vig[chief_index] and not obscured_reference):
         raise ValueError("主光线追不到像面或被拦截，没有参考球面")
     C, R, root_sign = reference_sphere(system, block, chief_index) if reference is None else reference
     incoming = _incoming_path(system, block, hx, hy)

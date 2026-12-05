@@ -363,13 +363,27 @@ class Evaluator:
             dx, dy = entry["x"][i] - entry["cx"], entry["y"][i] - entry["cy"]
             return float({"TRAR": math.hypot(dx, dy), "TRAX": dx, "TRAY": dy}[r.type])
         group = groups[k]
+        if r.type == "OPDX":
+            from rtc.analysis.wavefront import centroid_residual
+
+            cache = traces[self._key(rows[group[0]])].setdefault("opdx", {})
+            if group[0] not in cache:
+                entries = [traces[self._key(rows[m])] for m in group]
+                rays = [e["index"][tuple(rows[m].data[2:4])] for m, e in zip(group, entries)]
+                valid = [(m, e, j) for m, e, j in zip(group, entries, rays) if e["opd_ok"][j]]
+                directions = np.array([(e["block"].l[j, -1], e["block"].m[j, -1]) for _, e, j in valid])
+                px = [rows[m].data[2] for m, _, _ in valid]
+                mirrored = r.data[0] == 0 and (min(px) >= 0 or max(px) <= 0)
+                residual = centroid_residual([e["opd"][j] for _, e, j in valid], directions,
+                                            [max(0., rows[m].weight) for m, _, _ in valid],
+                                            np.array([rows[m].int2 for m, _, _ in valid]), mirrored=mirrored)
+                cache[group[0]] = {m: v for (m, _, _), v in zip(valid, residual)}
+            return float(cache[group[0]][k])
         ref = _group_reference(rows, group, entry, r.type, lambda m: traces[self._key(rows[m])])
         if r.type in ("TRAC", "TRCX", "TRCY"):
             dx, dy = entry["x"][i] - ref[0], entry["y"][i] - ref[1]
             return float({"TRAC": math.hypot(dx, dy), "TRCX": dx, "TRCY": dy}[r.type])
-        # OPDX：去掉组内加权的 piston 与倾斜；OPDM：只去均值
-        a, bx, by = ref
-        return float(entry["opd"][i] - (a + bx * r.data[2] + by * r.data[3]))
+        return float(entry["opd"][i] - ref[0])
 
     # ---- 镜头数据
 
@@ -443,8 +457,8 @@ class Evaluator:
 
 
 def _groups(rows, lo, hi) -> dict[int, list[int]]:
-    """相对质心的行按连续出现、同一操作数、同一视场分组；OPDX/OPDM 另按波长分，TRAC/TRCX/TRCY 的组跨波长（复色质心）。
-    Centroid rows grouped by run, operand and field; OPDX/OPDM also by wavelength, while spot groups span wavelengths."""
+    """相对质心的行按连续出现、同一操作数、同一视场分组；OPDM 按波长分，质心参考跨波长。
+    Centroid rows grouped by run, operand and field; only OPDM starts a new group at a wavelength change."""
     out: dict[int, list[int]] = {}
     current: list[int] = []
     for k in range(lo, hi):
@@ -454,7 +468,7 @@ def _groups(rows, lo, hi) -> dict[int, list[int]]:
             continue
         if current:
             p = rows[current[0]]
-            if p.type != r.type or (p.int2 != r.int2 and r.type not in SPOT_GROUPS) or (p.data[0], p.data[1]) != (r.data[0], r.data[1]):
+            if p.type != r.type or (p.int2 != r.int2 and r.type == "OPDM") or (p.data[0], p.data[1]) != (r.data[0], r.data[1]):
                 current = []
         current.append(k)
         out[k] = current
@@ -462,7 +476,7 @@ def _groups(rows, lo, hi) -> dict[int, list[int]]:
 
 
 def _group_reference(rows, group: list[int], entry, kind: str, entry_of=None):
-    """组内按行权重求的参考：TRAC/TRCX/TRCY 为质心 (x, y)；OPDX 为 piston 与倾斜 (a, bx, by)，OPDM 为均值 (a, 0, 0)。
+    """组内按行权重求的参考：TRAC/TRCX/TRCY 为质心 (x, y)，OPDM 为均值 (a,)。
     权重全为 0 时等权。
 
     向导在假定轴对称时只写半个光瞳的行（px 同号）。视场在 y–z 平面内（Hx = 0）时系统关于这个平面左右对称，另一半光瞳
@@ -482,7 +496,6 @@ def _group_reference(rows, group: list[int], entry, kind: str, entry_of=None):
     if not w.any():
         w = np.ones(len(group))
     px = np.array([rows[k].data[2] for k in group])
-    py = np.array([rows[k].data[3] for k in group])
     mirrored = float(rows[group[0]].data[0]) == 0.0 and bool(px.any()) and bool((px >= 0).all() or (px <= 0).all())
     if kind in SPOT_GROUPS:
         # 组跨波长：每行取它自己那个波长的追迹
@@ -500,16 +513,7 @@ def _group_reference(rows, group: list[int], entry, kind: str, entry_of=None):
         if not ok.any():
             raise ValueError(entry.get("opd_error") or "no ray of this group reaches the image")
         opd = entry["opd"][idx][ok]
-        if kind == "OPDM" or ok.sum() < 3:
-            ref = (float(np.average(opd, weights=w[ok])), 0.0, 0.0)
-        elif mirrored:
-            A = np.stack([np.ones(int(ok.sum())), py[ok]], axis=1) * np.sqrt(w[ok])[:, None]
-            coef, *_ = np.linalg.lstsq(A, opd * np.sqrt(w[ok]), rcond=None)
-            ref = (float(coef[0]), 0.0, float(coef[1]))
-        else:
-            A = np.stack([np.ones(int(ok.sum())), px[ok], py[ok]], axis=1) * np.sqrt(w[ok])[:, None]
-            coef, *_ = np.linalg.lstsq(A, opd * np.sqrt(w[ok]), rcond=None)
-            ref = (float(coef[0]), float(coef[1]), float(coef[2]))
+        ref = (float(np.average(opd, weights=w[ok])),)
     cache[key] = ref
     return ref
 
