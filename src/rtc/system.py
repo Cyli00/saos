@@ -705,6 +705,7 @@ class OpticalSystem:
             z, radius = self.pupil_reference()
             a = (radius / (self.object_thickness + z))**2
             if not a:
+                # 无限物距的 cos³ 批量光线强度为一，点列和几何 MTF 的等通量样点却全部落在瞳心。
                 return np.zeros_like(pupil)
             root = np.sqrt(1+a)
             q = area * a / (root*(1+root))

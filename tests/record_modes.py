@@ -135,6 +135,11 @@ def record(zos, names, ctx, trace_rows):
         p = settings(aperture, "object_height", "off")
         p["aperture"]["value"] = value
         cases[aperture] = p
+    for kind in ("uniform", "cosine_cubed"):
+        p = settings("entrance_pupil_diameter", "angle", "off")
+        p["object"]["thickness"] = "inf"
+        p["apodization"] = {"type": kind}
+        cases[f"cosinf-{kind}"] = p
     for kind in ("uniform", "gaussian", "cosine_cubed"):
         p = settings("entrance_pupil_diameter", "object_height", "off")
         p["apodization"] = {"type": kind, **({"factor": 0.7} if kind == "gaussian" else {})}
@@ -218,7 +223,9 @@ def record(zos, names, ctx, trace_rows):
             zos.export_native(native)
             lens_text = zmx.decode_zmx_bytes(native.read_bytes())
         lens = zmx.parse_text(lens_text)
-        if name.startswith("pupil-"):
+        if name.startswith("cosinf-"):
+            truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text}
+        elif name.startswith("pupil-"):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("EXPP", "EXPD")}}
         elif name.startswith("vignette-"):
@@ -252,7 +259,7 @@ def record(zos, names, ctx, trace_rows):
                 with tempfile.TemporaryDirectory() as folder:
                     truth["afocal"]["geometry"] = afocal_geometry({k: zos.analysis(k, {"Field": 3, "Wavelength": 2, "SampleSize": "S_32x32", **v},
                                                                                  Path(folder) / f"{k}.txt") for k, v in opts.items()})
-        if name in ("uniform", "gaussian", "cosine_cubed", "cosine-cone"):
+        if name.startswith("cosinf-") or name in ("uniform", "gaussian", "cosine_cubed", "cosine-cone"):
             with tempfile.TemporaryDirectory() as folder:
                 truth["photometry"] = record_apodization(zos, ctx.surface(-1), Path(folder) / "analysis.txt")
         _save(OUTPUT / f"{name}.json", truth)

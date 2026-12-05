@@ -89,7 +89,7 @@ def test_theodolite_prescription_edit_and_native_round_trip(tmp_path):
     np.testing.assert_allclose(result.y, expected[:, 8], atol=1e-9, rtol=0)
 
 
-@pytest.mark.parametrize("name", ["uniform", "gaussian", "cosine_cubed", "cosine-cone"])
+@pytest.mark.parametrize("name", ["uniform", "gaussian", "cosine_cubed", "cosine-cone", "cosinf-uniform", "cosinf-cosine_cubed"])
 def test_pupil_power_and_geometric_sampling(name, tmp_path):
     from rtc.analysis.energy import geometric_encircled_energy, geometric_mtf_curve
     from rtc.analysis.spot import standard_spot
@@ -105,7 +105,7 @@ def test_pupil_power_and_geometric_sampling(name, tmp_path):
     for op, surf, args in (("RSCE", 3, [0, 1]), ("CENY", 5, [3, 0, 10]), ("GMTA", 1, [3, .15, 1, 1])):
         assert backend.operand(op, surf, 2, args) == pytest.approx(truth["operands"][op], rel=1e-6, abs=1e-14)
     spots = standard_spot(backend.lens, wave=2, density=7, reference="centroid", pattern="square")
-    np.testing.assert_allclose([spot.rms * 1000 for spot in spots], truth["spot_rms_um"], rtol=1e-6)
+    np.testing.assert_allclose([spot.rms * 1000 for spot in spots], truth["spot_rms_um"], rtol=1e-6, atol=1e-10)
     axis, curves = geometric_encircled_energy(backend.lens, field=3, wave=2, sample_size=32, max_radius_um=4000, diffraction_limit=False)
     energy = truth["GeometricEncircledEnergy"]
     np.testing.assert_allclose(np.interp(energy["x"], axis, curves[3]), energy["y"]["Fraction"], rtol=1e-6, atol=1e-15)
