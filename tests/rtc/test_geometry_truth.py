@@ -154,16 +154,6 @@ def test_opd_in_waves_matches_opticstudio(recorded):
             np.testing.assert_allclose(waves, sample[:, column], rtol=0, atol=1e-6, err_msg=f"{name} wave {wave}, H=({hx}, {hy})")
 
 
-EXPP_RESIDUAL = {
-    "sequential_break_0", "sequential_break_1", "sequential_break_consider", "sequential_explicit",
-    "iris_break_before_stop_consider", "iris_break_before_stop_epd",
-}
-
-
-@pytest.mark.parametrize("recorded", [
-    pytest.param(v.name, marks=pytest.mark.xfail(strict=True, reason="三轴偏心出瞳局部 z 的近轴附近光线残差超出 1e-9 相对误差"))
-    if v.name in EXPP_RESIDUAL else v.name for v in GEOMETRY
-], indirect=True)
 def test_exit_pupil_meets_the_strict_relative_target(recorded):
     data, backend = recorded
     for wave, values in data["first_order"].items():

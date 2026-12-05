@@ -143,6 +143,26 @@ def fno_pupil_radius(items, f_number: float, axis: str = "y"):
     return 1.0 / (2.0 * float(f_number) * n_img * abs(u))
 
 
+def skew_exit_position(positive, negative, projected_direction, axial_direction):
+    """异面轴旁光线迭代到两最近点的轴向区间；临界点仍保留未对账标记。"""
+    axial = np.asarray(axial_direction).flat[0].real
+    if axial == 0:
+        return negative
+    ratio = 1 - projected_direction / axial_direction
+    q = np.asarray(ratio).flat[0].real
+    start = np.asarray(negative).flat[0].real
+    width = np.asarray(positive - negative).flat[0].real
+    if not (start and width and 0 < abs(q) < 1):
+        return negative
+    same_sign = np.signbit(start) == np.signbit(width)
+    if q > 0 and same_sign:
+        return negative
+    steps = max(1, int(np.ceil((np.log(abs(width)) - np.log(abs(start))) / np.log(abs(q)))))
+    if q < 0 and (steps % 2 == 1) != same_sign:
+        steps += 1
+    return negative * (1 - ratio ** steps)
+
+
 class OpticalSystem:
     """一个结构、一个波长下的可追迹系统。
 
@@ -557,7 +577,7 @@ class OpticalSystem:
         return B / A, self.items[self.stop].vertex_z
 
     def _real_exit_position(self):
-        """在像面局部系求两条轴旁主光线最近处的出瞳 z，取负视场光线上的点。"""
+        """由像面两条轴旁主光线的最近点与轴向投影迭代求出瞳 z。"""
         from .trace import _trace_block, aim, aiming
 
         primary = self.primary_system()
@@ -619,7 +639,12 @@ class OpticalSystem:
             m, n = directions[0, 1:]
             return positions[0, 2] - positions[0, 1] * n / m if m else -np.inf
         parameters, _, rank, _ = np.linalg.lstsq(directions.T * [1.0, -1.0], positions[1] - positions[0], rcond=None)
-        self._exit_position = positions[1, 2] + parameters[1] * directions[1, 2] if rank == 2 else -np.inf
+        if rank < 2:
+            return -np.inf
+        positive, negative = positions[:, 2] + parameters * directions[:, 2]
+        self._exit_position = skew_exit_position(
+            positive, negative, directions[0, 2] * (directions[0] @ directions[1]), directions[1, 2]
+        )
         return self._exit_position
 
     @property
