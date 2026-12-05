@@ -21,7 +21,7 @@ def _disk(radius):
 def planar_image(system, hx, hy, *, pupil, pixels, delta, cell_width=None, reference_center=None):
     """单色平面波 PSF，中心为主光线，delta 为 µm，峰值以无像差中心强度归一化。
     cell_width 是矩形光瞳单元在像方两轴的方向余弦全宽（乘像方折射率）；零表示点采样。
-    默认取主波长出瞳的 Airy 半径所对应的方向宽度。"""
+    默认由透光样点两轴方向余弦相对均值的最大半宽确定，以主波长出瞳的 Airy 宽度为上限。"""
     values, _ = _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center)
     return values
 
@@ -29,8 +29,8 @@ def planar_image(system, hx, hy, *, pupil, pixels, delta, cell_width=None, refer
 def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
     if system.lens.afocal_unit:
         raise NotImplementedError("afocal Huygens image sampling")
-    if system.has_pose:
-        raise NotImplementedError("Huygens diffraction cell integration for tilted or decentred systems is not reconciled")
+    if system.has_pose and not system.posed_exit_probe:
+        raise NotImplementedError("Huygens cell width for this tilted or decentred pupil is not reconciled")
     if not isinstance(pupil, int) or not 4 <= pupil <= 256 or pupil % 2 or not isinstance(pixels, int) or not 2 <= pixels <= 512:
         raise ValueError("invalid pupil or image sampling")
     widths = np.zeros(2) if cell_width is None else np.asarray(cell_width, float)
@@ -51,6 +51,9 @@ def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
     coordinate = (np.arange(pixels)-pixels//2)*delta*.001/lam
     field = np.zeros((pixels, pixels), complex)
     total = 0.
+    lower, upper = np.full(2, np.inf), np.full(2, -np.inf)
+    direction_sum = np.zeros(2)
+    samples = 0
     for start in range(0, len(px), 1024):
         u, v = px[start:start+1024], py[start:start+1024]
         rays = trace(system, u, v, hx, hy)
@@ -60,6 +63,12 @@ def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
         direction = cosines * (system.items[-1].sign * abs(system.items[-1].n_after))
         if not len(direction):
             continue
+        if cell_width is None:
+            transverse = direction[:, :2]
+            lower = np.minimum(lower, transverse.min(axis=0))
+            upper = np.maximum(upper, transverse.max(axis=0))
+            direction_sum += transverse.sum(axis=0)
+            samples += len(transverse)
         path = rays.opl[ok, -1] + rays.phase[ok, -1] + _incoming_path(system, rays, hx, hy)[ok] - reference
         path += np.sum((center-position)*direction, axis=1)
         amplitudes = np.sqrt(system.pupil_weight(u[ok], v[ok]))
@@ -75,7 +84,9 @@ def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
         cap = reference.expd()/(1.22*abs(reference.expp()))
         if not np.isfinite(cap) or cap <= 0:
             raise NotImplementedError("Huygens cell width is undefined for this exit pupil")
-        widths = np.full(2, cap/radius)
+        mean = direction_sum/samples
+        extent = 2*max(np.max(upper-mean), np.max(mean-lower))
+        widths = np.full(2, min(cap, extent)/radius)
     envelope = np.outer(np.sinc(coordinate*widths[1]), np.sinc(coordinate*widths[0]))
     return abs(field*envelope/total)**2, total
 
@@ -95,9 +106,6 @@ def image(systems, hx, hy, *, pupil, pixels, delta, polychromatic=False, normali
         raise NotImplementedError("Huygens propagation through an ideal surface in a reflected path is not reconciled")
     if primary.stop is None:
         raise NotImplementedError("Huygens sampling requires an aperture stop")
-    stop = primary.items[primary.stop].surface
-    if stop.aperture_code not in (0, 2):
-        raise NotImplementedError("Huygens cell width with an explicit clipping stop aperture is not reconciled")
     if delta == 0.:
         delta = max(s.wavelength for s, _ in systems)*wfno(primary)/np.sqrt(pupil)
     distance = abs(primary.exit_pupil()[0])
@@ -157,7 +165,7 @@ def field_image(source, wave, field, pupil, pixels, delta, normalize=False, cent
                  polychromatic=not wave, normalize=normalize, centroid=centroid)
 
 
-@register("STRH", summary="Huygens Strehl ratio; Samp, Wave, Field, unused, Pol?, All Conf?")
+@register("STRH", reconciled=True, summary="Huygens Strehl ratio; Samp, Wave, Field, unused, Pol?, All Conf?")
 def strehl(request):
     field, _, polarization, all_configurations = request.data[:4]
     if request.int1 not in range(1, 5) or field not in range(1, len(request.lens.fields)+1):

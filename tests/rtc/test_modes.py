@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rtc_accuracy import assert_reconciled
 from rtc import adtrace, zmx
 from rtc.operands import Operands
 from rtc.system import OpticalSystem
@@ -278,7 +279,6 @@ def test_editing_an_admitted_aimed_field_keeps_the_last_valid_lens(tmp_path):
     np.testing.assert_array_equal(backend.trace_batch(rows, image).x, before.x)
 
 
-@pytest.mark.xfail(strict=True, reason="Finite chief ray or stop iteration differs from OpticStudio's stopping point")
 @pytest.mark.parametrize("name", sorted(AIM_RESIDUAL | {"real_image_height-radial-85", "real_image_height-rectangular-85"}))
 def test_finite_rays_meet_the_program_coordinate_accuracy(name):
     data = read(name)
@@ -289,7 +289,8 @@ def test_finite_rays_meet_the_program_coordinate_accuracy(name):
         rays = rows[(rows[:, 0] == wave) & (rows[:, 5] == 0)]
         system = OpticalSystem(lens, um, allow_unverified=True)
         hit = trace(system, rays[:, 3], rays[:, 4], rays[:, 1], rays[:, 2]).at(image)
-        np.testing.assert_allclose(np.column_stack([hit[k] for k in "xyz"]), rays[:, 7:10], atol=1e-9, rtol=0)
+        assert_reconciled("mm", np.column_stack([hit[k] for k in "xyz"]), rays[:, 7:10])
+        assert_reconciled("direction_cosine", np.column_stack([hit[k] for k in "lmn"]), rays[:, 10:13])
 
 
 @pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("ray-units-*.json")))

@@ -593,7 +593,7 @@ class Daemon:
         from saos.backend.rtc import RtcBackend
 
         try:
-            # 在一份临时实例上建一遍：非球面反射镜、材料这类拒绝要建出系统才查得到，只转处方会漏过去，
+            # 在一份临时实例上建一遍：未支持的反射面型、材料这类拒绝要建出系统才查得到，只转处方会漏过去，
             # 镜头就会在 rtc 上建到一半报错，而不是留在 OpticStudio 上建
             glasses = getattr(self.rtc, "glasses", None)
             RtcBackend(None, glass_dir=glasses.folder if glasses is not None else None, standalone=True).build(

@@ -571,7 +571,7 @@ class Prescription:
         raise NotImplementedError
 
     def exit_position(self):
-        from rtc.system import AXIAL_PUPIL_PROBE_TYPES
+        from rtc.system import AXIAL_PUPIL_PROBE_TYPES, skew_exit_position
 
         if "exit" in self.cache:
             return self.cache["exit"]
@@ -634,7 +634,10 @@ class Prescription:
             residual = delta[:, 0].real - A @ pos
             dpos = pinv @ (tangent(delta) - np.einsum("ijp,j->ip", dA, pos))
             dpos += pinv @ pinv.T @ np.einsum("ijp,i->jp", dA, residual)
-            result = b["z"] + seeded(pos[1], dpos[1]) * b["n"]
+            positive = a["z"] + seeded(pos[0], dpos[0]) * a["n"]
+            negative = b["z"] + seeded(pos[1], dpos[1]) * b["n"]
+            projection = a["n"] * sum(a[n] * b[n] for n in "lmn")
+            result = skew_exit_position(positive, negative, projection, b["n"])
         else:
             result = a["z"] - a["y"] * a["n"] / a["m"]
         if not np.isclose(result[0].real, sys.exit_pupil()[0], rtol=1e-10, atol=1e-10):
@@ -812,6 +815,12 @@ class Prescription:
             f = -h * sys.items[-2].sign / (slope * nimage)
             return f if op == "EFFL" else f / (2 * radius)
         z = self.exit_position()
+        if sys.posed_exit_probe:
+            image = sys.items[-1].index
+            rays = self.at(self.trace(sys, [0., 0.], [0., .001], 0., 0., surfaces=[image]), image)
+            t = (z - rays["z"]) / rays["n"]
+            x, y = rays["x"] + t * rays["l"], rays["y"] + t * rays["m"]
+            return 2000. * np.sqrt((x[1] - x[0])**2 + (y[1] - y[0])**2)
         if all(it.type in AXIAL_PUPIL_PROBE_TYPES for it in sys.items) and not sys.has_pose:
             if sys.lens.ray_aiming:
                 a = self.aimed_probe(0.0, 0.001, 0.0, ep, radius)

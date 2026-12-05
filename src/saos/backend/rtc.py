@@ -34,7 +34,8 @@ from saos.prescription import POLARIZATION_METHODS
 from saos.protocol import ErrorCode, SaosError
 
 PLAIN_SOLVES = ("Fixed", "Variable")
-SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "RectangularAperture": 4, "FloatingAperture": 10}
+SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "Spider": 3, "RectangularAperture": 4,
+                     "RectangularObscuration": 5, "EllipticalAperture": 6, "EllipticalObscuration": 7, "FloatingAperture": 10}
 # 系统孔径类型：OpticStudio 的名字 ↔ .zmx 的写法。float_by_stop 的孔径值由光阑半口径定，文件里没有数值。
 APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA",
                   "ObjectConeAngle": "CONE", "ParaxialWorkingFNum": "WFNO"}
@@ -43,13 +44,13 @@ FIELD_NAMES = {"ANGLE": "Angle", "OP1": "ObjectHeight", "OP2": "ParaxialImageHei
 # 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）
 RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "PARAXIAL", "COORDBRK",
                     *rtc_lens.SURFACE_TYPES)
-MIRROR_TYPES = {"STANDARD", "RETROREF"}
+MIRROR_TYPES = {"STANDARD", "RETROREF", "EVENASPH", "BICONICX"}
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
 ADMITTED_FILE = Path(__file__).with_name("rtc_admitted.json")
 # rtc 能算的操作数；参数约定同 OpticStudio 的评价函数（Int1、Int2、Hx、Hy、Px、Py…）
-RAY_OPERANDS = frozenset({"REAX", "REAY", "REAZ", "REAR", "REAA", "REAB", "REAC", "RANG", "RAID",
+RAY_OPERANDS = frozenset({"REAX", "REAY", "REAZ", "REAR", "REAA", "REAB", "REAC", "RANG", "RAID", "RAED",
                           "RAGX", "RAGY", "RAGZ", "RAGA", "RAGB", "RAGC"})
 # 三阶像差（波数，Int1 = 面，SPHA/COMA/ASTI/FCUR 的 0 为各面之和、DIST 的 0 为畸变百分比，Int2 = 波长）
 # 与近轴光线：rtc.seidel，同轴 Standard / Even Asphere 折射面
@@ -63,8 +64,13 @@ SYSTEM_OPERANDS = BUILTIN_OPERANDS | frozenset(REGISTERED_OPERANDS)
 # 其中已与 OpticStudio 批量追迹或操作数实测逐值对过账的（rtc.operands 的说明）；其余按手册定义实现
 # EFFL 对 tests/fixtures/cases/reference.json 的真值到 1e-9；SPHA、COMA、ASTI、FCUR 2026-11-10 真机逐面差 1.3e-15 波。
 # DIST 与 ctx.seidel 整表（SEIDEL）不在内：OpticStudio 的 Seidel 表 W311 与它自己的 DIST 操作数差 3e-3 波
-RECONCILED_OPERANDS = frozenset({"REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR",
+RECONCILED_OPERANDS = frozenset({"RAED", "REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR",
+                                 "REAR", "RANG", "REAZ", "REAA", "REAB", "RAGX", "RAGY", "RAGZ", "RAGA", "RAGB", "RAGC",
+                                 "TOTR", "TTHI", "ISFN", "WFNO", "EPDI", "ENPP", "PETZ", "PETC", "PARY", "PATY",
                                  *(name for name, operand in REGISTERED_OPERANDS.items() if operand.reconciled)})
+
+WAVE_ANALYSES = frozenset({"FFTPSF", "FFTMTF", "HUYGENSPSF", "HUYGENSMTF", "HUYGENS", "WAVEFRONTMAP"})
+SAMPLED_MTF = frozenset({"MTFT", "MTFS", "MTFA", "MTFN", "MTFX"})
 
 AUTO_SEMI = "automatic semi-diameters (pupil-rim rays of every field and wavelength)"
 # 不依赖自动半口径的操作数：半口径只经三处进入数值，Float By Stop Size 的光阑半口径（定孔径）、浮动孔径的裁切（只改
@@ -389,7 +395,7 @@ class RtcBackend(Backend):
             if s.aperture_code not in SURFACE_APERTURES.values():
                 out.append(f"surface {s.index} aperture code {s.aperture_code} (not reconciled with OpticStudio)")
             if s.mirror and s.type.upper() not in MIRROR_TYPES:
-                out.append(f"surface {s.index} is a {s.type} mirror (only Standard and Retro Reflect are reconciled as mirrors)")
+                out.append(f"surface {s.index} is a {s.type} mirror (reconciled mirror types: {sorted(MIRROR_TYPES)})")
             if s.type.upper() == "PARAXIAL" and mirrors and mirrors[0] < s.index:
                 out.append(f"surface {s.index} is a paraxial surface after a mirror (not reconciled with OpticStudio)")
             if s.type.upper() not in RECONCILED_TYPES:
@@ -815,19 +821,26 @@ class RtcBackend(Backend):
             return []
         out = [f"surface {s.index} {TYPE_NAMES[s.type]}: geometric trace reconciled, phase path unsupported"
                for s in lens.surfaces if s.type in ("FRESNELS", "XFRESNEL", "CFRESNEL", "GEN_FRES", "ABCDSURF")]
-        if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
+        posed = [s for s in lens.surfaces if s.has_pose]
+        tilted_stop = (len(posed) == 1 and posed[0].is_stop and posed[0].type == "STANDARD"
+                       and posed[0].curvature == 0 and posed[0].reverse_after and lens.aperture_type == "FLOA"
+                       and lens.field_type == "ANGLE" and not math.isfinite(lens.surface(0).thickness)
+                       and not np.any(lens.vignetting) and not any(s.mirror for s in lens.surfaces)
+                       and lens.pupil_shift_calibrated and lens.raw.get("RAIM", "").split()[-1:] == ["1"]
+                       and not any(lens.pupil_shift[3:]) and not lens.aiming_robust and not lens.aiming_enhanced)
+        if lens.ray_aiming and posed and not tilted_stop:
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
+        if self._virtual_float_stop():
+            out.append("Float By Stop Size with virtual propagation before the stop: pupil calibration requires reconciliation")
         if lens.afocal_unit:
             out.append("afocal polychromatic FFT MTF and diffraction image sampling require reconciliation")
         if lens.apodization != "Uniform":
             out.append("apodized pupil: relative illumination requires reconciliation")
-        if lens.field_type == "OP3" and math.isfinite(lens.surface(0).thickness):
-            out.append("finite real image height: chief ray stopping residual")
-        if lens.ray_aiming and any(lens.pupil_shift[1:]):
+        if lens.ray_aiming and any(lens.pupil_shift[1:]) and not tilted_stop:
             out.append("field-scaled or transverse pupil shift or pupil compression with ray aiming")
         if lens.ray_aiming and (lens.aiming_robust or lens.aiming_enhanced):
             out.append("robust or enhanced ray aiming: recovery on difficult rays requires reconciliation")
-        iterative = lens.ray_aiming and not lens.direct_stop_aim
+        iterative = lens.ray_aiming and not (lens.direct_stop_aim or tilted_stop)
         if iterative and lens.ray_aiming == 2 and lens.aperture_type == "FLOA":
             out.append("iterative real ray aiming on a stop-defined aperture: ray intercept stopping residual")
         if not self.standalone:
@@ -846,8 +859,11 @@ class RtcBackend(Backend):
             shape = geometry.make(surface)
             if not shape.verified and surface.type != "FRESNELS":
                 out.append(f"surface {surface.index} type {surface.type}")
+        rotated_vignetting = any(v[-1] for v in lens.vignetting)
         if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces) and (
-                iterative or self._semi_sets_aperture() or any(s.has_pose for s in lens.surfaces)):
+                self._semi_sets_aperture() or (posed and not tilted_stop) or
+                (rotated_vignetting and (lens.field_type == "OP2" or
+                 (lens.field_type == "ANGLE" and lens.field_normalization == "rectangular")))):
             out.append(AUTO_SEMI)
         if any(any(v.kind == "MarginalRayHeight" and v.zone == 0 for v in s.solves.values()) for s in lens.surfaces):
             out.append("paraxial marginal ray height solves")
@@ -862,14 +878,39 @@ class RtcBackend(Backend):
 
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
-        known = RECONCILED_OPERANDS
+        used = set(used)
+        known = RECONCILED_OPERANDS | WAVE_ANALYSES
         lens = self.lens
         if lens and math.isfinite(lens.surface(0).thickness):
             known = known - {"GENC", "GENF"}
-        if lens and (any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim
-                and (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust))):
-            known = known - {"EXPP", "EXPD"}
-        return sorted(set(used) - known)
+        if lens:
+            if self._virtual_float_stop():
+                known = known - {"EPDI", "ISFN", "WFNO", "EXPP", "EXPD"}
+            wave_results = WAVE_ANALYSES | SAMPLED_MTF | {"RWCE", "RWCH", "RWRH", "STRH"}
+            if used & wave_results and any(not it.shape.opd_supported for it in self._system(lens.primary_wave).items):
+                known = known - wave_results
+            if lens.ray_aiming == 2:
+                known = known - WAVE_ANALYSES - SAMPLED_MTF - {"RWCE", "RWCH", "RWRH"}
+            if lens.afocal_unit:
+                known = known - (WAVE_ANALYSES - {"FFTMTF"}) - SAMPLED_MTF - {"RWCE", "RWCH", "RWRH"}
+            types = {s.type.upper() for s in lens.surfaces}
+            if types & {"ELLIGRAT", "ELLIGRA2", "VARLSGRT"}:
+                known = known - {"EXPD"}
+            if {"PARY", "PATY"}.intersection(used):
+                system = self._system(lens.primary_wave)
+                if (types & {"CONJUGAT", "ELLIGRAT", "VARLSGRT"} or
+                        any(getattr(it.shape, "real_paraxial_operand", False) for it in system.items)):
+                    known = known - {"PARY", "PATY"}
+            posed = any(s.has_pose for s in lens.surfaces)
+            if posed and not self._system(lens.primary_wave).posed_exit_probe:
+                known = known - WAVE_ANALYSES - SAMPLED_MTF - {"EXPD", "RWCE", "RWCH", "RWRH"}
+            if (not posed and lens.ray_aiming and not lens.direct_stop_aim and
+                    (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust)):
+                known = known - {"EXPP", "EXPD"}
+            if (lens.aperture_type == "CONE" and math.isfinite(lens.surface(0).thickness)
+                    and lens.apodization == "CosineCubed"):
+                known = known - {"EXPD"}
+        return sorted(used - known)
 
     def provenance(self, single: bool = False) -> dict[str, Any]:
         """脚本结果的来源记录：后端身份、未对账的计算路径、用到的未对账操作数；取走后清空操作数记录。single 为真时
@@ -893,11 +934,18 @@ class RtcBackend(Backend):
         dependencies are unknown, do not use it."""
         paths = self.unverified()
         names = {str(n).upper() for n in used}
-        if self.lens and any(s.has_pose for s in self.lens.surfaces) and names & {"EXPP", "EXPD"}:
+        if self.lens and any(s.has_pose for s in self.lens.surfaces) and set(self.unreconciled(names)) & {"EXPP", "EXPD"}:
             paths.append("tilted/decentred exit pupil: the parabasal construction is not reconciled")
         if AUTO_SEMI in paths and names and names <= SEMI_INDEPENDENT and not self._semi_sets_aperture():
             paths = [p for p in paths if p != AUTO_SEMI]
         return paths
+
+    def _virtual_float_stop(self) -> bool:
+        lens = self._need_lens()
+        if lens.aperture_type != "FLOA":
+            return False
+        system = self._system(lens.primary_wave)
+        return any(it.sign * it.thickness < 0 for it in system.items[:system.stop])
 
     def _semi_sets_aperture(self) -> bool:
         lens = self._need_lens()
@@ -1285,6 +1333,13 @@ class RtcBackend(Backend):
                     finally:
                         temporary.unlink(missing_ok=True)
             self._used.add(name.upper())
+            if name in {"FftPsf", "FftMtf"}:
+                if result["status"] != "ok":
+                    self._used.add(f"{name} sampling")
+                if not settings.get("Wavelength") and name == "FftPsf" and self.lens.aperture_type == "FNO":
+                    self._used.add("FftPsf polychromatic grid availability with image-space F/#")
+                if not settings.get("Wavelength") and name == "FftMtf" and self.lens.afocal_unit:
+                    self._used.add("FftMtf afocal polychromatic modulation")
             return result
         raise _unsupported(f"rtc has no analysis {name}; available: {', '.join(self.analysis_types())}")
 
@@ -1594,9 +1649,11 @@ class RtcBackend(Backend):
         values = {"REAX": x, "REAY": y, "REAZ": z, "REAR": math.hypot(x, y), "REAA": l, "REAB": m, "REAC": n,
                   # 手册：RANG 是相对该面局部 z 轴的光线角（弧度）
                   "RANG": math.atan2(math.hypot(l, m), n)}
-        if op != "RAID":
+        if op not in ("RAID", "RAED"):
             return values[op]
-        if k > 0:
+        if op == "RAED":
+            d = np.array([l, m, n])
+        elif k > 0:
             d = np.array([block.l[ray, k - 1], block.m[ray, k - 1], block.n[ray, k - 1]])
         elif system.lens.ray_aiming == 0 or system.stop is None:
             try:
@@ -1605,13 +1662,11 @@ class RtcBackend(Backend):
                 raise _unsupported(f"rtc: {exc}") from exc
         else:
             raise _unsupported("RAID at surface 1 with ray aiming needs the aimed launch direction, which rtc does not expose")
-        if system.has_pose:
+        if op == "RAID" and system.has_pose:
             d = system.items[k].relative_pose[:3, :3].T @ d
         _, zx, zy = system.items[k].shape.sag(np.array([x]), np.array([y]))
         normal = np.array([-float(np.asarray(zx).ravel()[0]), -float(np.asarray(zy).ravel()[0]), 1.0])
-        cos = abs(float(np.dot(d, normal))) / (float(np.linalg.norm(d)) * float(np.linalg.norm(normal)))
-        # 手册：RAID 是入射光线与面法线的夹角（度），总为正
-        return math.degrees(math.acos(min(1.0, cos)))
+        return math.degrees(math.atan2(float(np.linalg.norm(np.cross(d, normal))), abs(float(d @ normal))))
 
     def sag(self, index: int, x: float, y: float) -> float | None:
         system = self._system(self._need_lens().primary_wave)
@@ -1891,7 +1946,7 @@ class RtcBackend(Backend):
         kind = rtc_lens.TYPES.get(rtc_lens._type_key(str(surface_type)))
         s = lens.surface(index)
         if s.mirror and kind not in MIRROR_TYPES:
-            raise _unsupported(f"surface {index} is a mirror; only Standard and Retro Reflect are reconciled as mirrors")
+            raise _unsupported(f"surface {index} is a mirror; reconciled mirror types: {sorted(MIRROR_TYPES)}")
         if kind not in self.SURFACE_TYPES or s.type.upper() not in self.SURFACE_TYPES:
             raise _unsupported(f"rtc switches among {sorted(self.SURFACE_TYPES.values())}; surface {index} is {s.type}, "
                                f"asked for {surface_type}")

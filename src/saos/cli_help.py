@@ -781,7 +781,8 @@ The rtc instance
     dependencies are unknown, so every path counts against it, even where lens operand
     grades the same operand by unverified_affecting.
   Coaxial EXPP and EXPD use small-field real rays and the primary wavelength. An aimed
-    lens may need a new automatic pupil shift after edits. Skew exit rays remain unreconciled. PETZ is a
+    lens may need a new automatic pupil shift after edits. Skew exit positions use both parabasal chief rays. A tilted or decentred
+    system needs the measured real-ray probe for exit diameter. PETZ is a
     radius and reads 0 when every field is on axis.
 
 The rtc copy (ctx.fast, while the daemon computes on OpticStudio)

@@ -163,6 +163,26 @@ def fno_pupil_radius(items, f_number: float, axis: str = "y"):
     return 1.0 / (2.0 * float(f_number) * n_img * abs(u))
 
 
+def skew_exit_position(positive, negative, projected_direction, axial_direction):
+    """异面轴旁光线按轴向投影迭代到两最近点之间。"""
+    axial = np.asarray(axial_direction).flat[0].real
+    if axial == 0:
+        return negative
+    ratio = 1 - projected_direction / axial_direction
+    q = np.asarray(ratio).flat[0].real
+    start = np.asarray(negative).flat[0].real
+    width = np.asarray(positive - negative).flat[0].real
+    if not (start and width and 0 < abs(q) < 1):
+        return negative
+    same_sign = np.signbit(start) == np.signbit(width)
+    if q > 0 and same_sign:
+        return negative
+    steps = max(1, int(np.ceil((np.log(abs(width)) - np.log(abs(start))) / np.log(abs(q)))))
+    if q < 0 and (steps % 2 == 1) != same_sign:
+        steps += 1
+    return negative * (1 - ratio ** steps)
+
+
 class OpticalSystem:
     """一个结构、一个波长下的可追迹系统。
 
@@ -609,7 +629,7 @@ class OpticalSystem:
         return B / A, self.items[self.stop].vertex_z
 
     def _real_exit_position(self):
-        """在像面局部系求两条轴旁主光线最近处的出瞳 z，取负视场光线上的点。"""
+        """由像面两条轴旁主光线的最近点与轴向投影迭代求出瞳 z。"""
         from .trace import _trace_block, aim, aiming
 
         primary = self.primary_system()
@@ -679,8 +699,20 @@ class OpticalSystem:
             m, n = directions[0, 1:]
             return positions[0, 2] - positions[0, 1] * n / m if m else -np.inf
         parameters, _, rank, _ = np.linalg.lstsq(directions.T * [1.0, -1.0], positions[1] - positions[0], rcond=None)
-        self._exit_position = positions[1, 2] + parameters[1] * directions[1, 2] if rank == 2 else -np.inf
+        if rank < 2:
+            return -np.inf
+        positive, negative = positions[:, 2] + parameters * directions[:, 2]
+        self._exit_position = skew_exit_position(
+            positive, negative, directions[0, 2] * (directions[0] @ directions[1]), directions[1, 2]
+        )
         return self._exit_position
+
+    @property
+    def posed_exit_probe(self):
+        """有位姿时已对账的主光线与正 Y 近轴瞳光线出瞳探针。"""
+        return (self.has_pose and not self.finite_object and self.lens.aperture_type == "EPD"
+                and self.lens.field_type == "ANGLE" and not self.lens.ray_aiming
+                and not np.any(self.lens.vignetting))
 
     def exit_pupil(self) -> tuple[float, float]:
         """出瞳：光阑被其后各面成像。返回 (相对像面的位置, 相对光阑半口径的放大率)。
@@ -690,6 +722,25 @@ class OpticalSystem:
         """
         if self.stop is None:
             return 0.0, 1.0
+        if self.posed_exit_probe:
+            from .trace import _trace_block
+
+            primary = self.primary_system()
+            if primary is not self:
+                return primary.exit_pupil()
+            if not hasattr(self, "_exit_pupil"):
+                z = self._real_exit_position()
+                if not np.isfinite(z):
+                    return z, float("inf")
+                step = .001
+                block = _trace_block(self, [0., 0.], [0., step])
+                if np.any(block.error) or np.any(block.n[:, -1] == 0):
+                    raise ValueError("exit pupil sampling rays missed the image")
+                t = (z - block.z[:, -1]) / block.n[:, -1]
+                x = block.x[:, -1] + t * block.l[:, -1]
+                y = block.y[:, -1] + t * block.m[:, -1]
+                self._exit_pupil = z, np.hypot(x[1] - x[0], y[1] - y[0]) / (step * self.stop_pupil_radius())
+            return self._exit_pupil
         special_pupil = any(getattr(it.shape, "real_exit_pupil", False) for it in self.items)
         if any(it.type in grin.KINDS for it in self.items):
             from .trace import trace

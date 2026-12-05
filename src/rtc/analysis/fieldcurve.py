@@ -46,8 +46,6 @@ def smia_rectangles(system, reference, half_width, aspect):
 
 def differential_focus(system, hx, hy):
     """返回每个场点沿 Px、Py 微移光线与主光线最接近平面的轴向焦移。"""
-    if system.has_pose:
-        raise NotImplementedError("field curvature on posed systems: differential chief-ray focus exceeds the 1e-9 mm tolerance")
     hx, hy = np.broadcast_arrays(np.atleast_1d(hx), np.atleast_1d(hy))
     rays = trace(system, [0., .001, 0.], [0., 0., .001], hx.ravel()[:, None], hy.ravel()[:, None])
     slopes = np.column_stack((rays.l[:, -1], rays.m[:, -1])) / rays.n[:, -1, None]
@@ -110,7 +108,7 @@ def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_the
     """按场角以 101 点扫描，返回每个波长的曲线。支持 F-tanθ、F-θ 及前缀 calibrated_ 的校准形式。
 
     smia_tv 以视场 1 为参考、aspect 为高宽比。differential 与分析窗口相同；coddington 计算无穷小光束的焦移。
-    两种焦移方法都只支持共轴系统。
+    Coddington 仅支持共轴系统，differential 支持倾斜和偏心系统。
     """
     if scan not in ("+x", "-x", "+y", "-y") or method not in ("differential", "coddington"):
         raise ValueError("invalid scan or focus method")

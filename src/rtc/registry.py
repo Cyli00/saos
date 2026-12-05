@@ -3,7 +3,9 @@
 求值函数收一个 :class:`Request`，返回一个数。参数不适用（面号越界、光线丢失）时抛 ``ValueError``；镜头带了
 rtc 还不会算的特征时抛 ``NotImplementedError``。saos 的 rtc 后端把这两种分别报成 BAD_ARGS 与 BACKEND_UNSUPPORTED。
 
-``reconciled`` 只在与 OpticStudio 同名操作数逐值对过账（录下了真值、有离线回放测试）之后才设为真。
+``reconciled`` 表示同名操作数在全部 OpticStudio 回放（含压力变体）上逐值满足 |差| ≤ max(a, 1e-6 × |真值|)。
+长度、角度、波前、无量纲分数和百分数的 a 分别为 1e-6 mm、度、波、分数和百分点，弧度及方向余弦用 1e-8。
+随像差、视场、光焦度或采样增长的系统性残差仍未对账；距机械孔径边缘 1 nm 以内的光线可归入任一侧。
 登记了操作数的模块列在 :data:`PROVIDERS`，第一次查表时按序导入。
 """
 
@@ -19,7 +21,7 @@ if TYPE_CHECKING:
 
 PROVIDERS: tuple[str, ...] = (".operands", ".lens_data", ".surface_data", ".analysis.fans", ".analysis.spot", ".analysis.fieldcurve", ".analysis.colour",
                              ".analysis.cardinal", ".analysis.distortion", ".analysis.sine_condition", ".analysis.biocular",
-                             ".analysis.illumination", ".analysis.energy", ".analysis.power",
+                             ".analysis.illumination", ".analysis.energy", ".analysis.diffraction_energy", ".analysis.power",
                              ".analysis.zernike", ".analysis.rms", ".analysis.diffraction", ".analysis.huygens",
                              ".analysis.transmission", ".coating_operands", ".analysis.gaussian", ".analysis.skew_gaussian", ".analysis.fiber", ".pop.operands")
 

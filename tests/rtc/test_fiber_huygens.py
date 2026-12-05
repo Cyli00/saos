@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from rtc_accuracy import assert_reconciled
 from rtc import zmx
 from rtc.analysis.fiber import fiber_coupling
 from rtc.system import OpticalSystem
@@ -37,6 +38,7 @@ def test_complex_field_and_report(name):
         result = fiber_coupling(system, sampling=16 << sampling, field=field, source_na=src, receiver_na=rcv,
                                 ignore_source=ignore, polarization=pol, **options)
         assert result.coupling == pytest.approx(values[1], rel=1e-9, abs=0.)
+        assert_reconciled("fraction", [result.amplitude.real, result.amplitude.imag], [values[3], values[5]])
         assert result.amplitude == pytest.approx(complex(values[3], values[5]), rel=1e-9, abs=0.)
 
 

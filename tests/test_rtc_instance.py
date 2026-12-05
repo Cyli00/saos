@@ -135,17 +135,14 @@ def test_quick_focus_moves_the_image_to_the_smallest_rms_spot():
 
 
 def test_prescription_items_rtc_cannot_build_are_listed_together():
-    # 反射面、矩形孔径与渐晕因子已放行；蜘蛛等孔径未对账，和膜层、未实现的面型一起拒绝
     raw = _singlet()
     raw["surfaces"][0]["coating"] = "AR"
     raw["surfaces"][1]["type"] = "userdefined"
-    # 同一面只报第一个问题，蜘蛛孔径单独放一面
-    raw["surfaces"].insert(1, {"radius": "inf", "thickness": 1, "aperture": {"type": "spider", "arms": 4, "width": 1}})
     with pytest.raises(SaosError) as exc:
         _built(raw)
     assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
     problems = " | ".join(exc.value.details["problems"])
-    assert "coating" in problems and "userdefined" in problems and "spider" in problems
+    assert "coating" in problems and "userdefined" in problems
 
 
 def _mirror_lens(**changes) -> dict:
@@ -157,7 +154,7 @@ def _mirror_lens(**changes) -> dict:
 
 
 @pytest.mark.parametrize("raw, words", [
-    (_mirror_lens(surfaces=[{"type": "evenaspheric", "radius": -200, "thickness": -100, "material": "MIRROR", "stop": True}]), "mirror"),
+    (_mirror_lens(surfaces=[{"type": "OddAsphere", "radius": -200, "thickness": -100, "material": "MIRROR", "stop": True}]), "mirror"),
 ])
 def test_paths_without_opticstudio_truth_are_refused(raw, words):
     with pytest.raises(SaosError) as exc:
@@ -190,9 +187,9 @@ def test_operands_rtc_does_not_compute_are_refused():
     with pytest.raises(SaosError) as exc:
         backend.operand("MTHA", 0, 0, [])
     assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
-    backend.operand("TOTR", 0, 0, [])
+    backend.operand("DIST", 0, 0, [])
     prov = backend.provenance()
-    assert prov["backend"] == "rtc" and "TOTR" in prov["operands_unverified"]
+    assert prov["backend"] == "rtc" and "DIST" in prov["operands_unverified"]
     assert backend.provenance()["operands_unverified"] == []
 
 

@@ -59,11 +59,11 @@ def test_the_table_says_what_the_backend_does(table):
     assert status["surface_type"]["other"] == "refused"
     assert status["lens"]["decenter_tilt"] == "reconciled" and status["lens"]["mirror"] == "reconciled"
     assert status["lens"]["automatic_semi_diameter"] == "reconciled"
-    assert status["measurements"]["huygens"] == "unreconciled"
+    assert status["measurements"]["huygens"] == "reconciled"
     assert status["analyses"]["other"] == "refused"
+    assert all(status["analyses"][name] == "reconciled" for name in ("FftMtf", "WavefrontMap"))
     assert all(status["analyses"][name] == "unreconciled" for name in (
-        "FftMtf", "WavefrontMap", "ZernikeStandardCoefficients", "ZernikeFringeCoefficients",
-        "ZernikeAnnularCoefficients", "ZernikeCoefficientsVsField"))
+        "ZernikeStandardCoefficients", "ZernikeFringeCoefficients", "ZernikeAnnularCoefficients", "ZernikeCoefficientsVsField"))
     # 表里拒绝的每一项，带它的镜头后台进程都不在 rtc 上建
     probes = capability._probes()
     for group, items in probes.items():
@@ -85,8 +85,8 @@ def test_operand_statuses_follow_the_rule_computed_by_uses(table):
     backend.provenance()
     backend.operand("REAY", 2, 1, [0.0, 1.0, 0.0, 1.0])
     assert "REAY" in operands["reconciled"] and backend.provenance()["operands_unverified"] == []
-    backend.operand("TOTR", 0, 0, [])
-    assert "TOTR" in operands["unreconciled"] and backend.provenance()["operands_unverified"] == ["TOTR"]
+    backend.operand("DIST", 0, 0, [])
+    assert "DIST" in operands["unreconciled"] and backend.provenance()["operands_unverified"] == ["DIST"]
     with pytest.raises(SaosError) as err:
         backend.operand("MTHA", 0, 1, [])
     assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTHA" not in operands["reconciled"] + operands["unreconciled"]
@@ -115,7 +115,7 @@ def _built_on(raw: dict, name: str = "route") -> tuple[str, dict | None]:
 
 
 def test_the_daemon_keeps_off_rtc_what_only_the_built_system_refuses(saos_home):
-    aspheric_mirror = _probe(capability._mirror("EvenAspheric"))
+    aspheric_mirror = _probe(capability._mirror("OddAsphere"))
     # 处方转换本身接受它，拒绝出在建系统时
     rtc_lens.from_prescription(prescription.normalize(aspheric_mirror))
     active, switch = _built_on(aspheric_mirror)

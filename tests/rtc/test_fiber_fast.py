@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from rtc_accuracy import assert_reconciled
 from rtc import zmx
 from rtc.analysis.fiber import fiber_coupling
 from rtc.system import OpticalSystem
@@ -37,6 +38,7 @@ def test_fast_overlap_power_and_phase(name):
         assert result.coupling == pytest.approx(expected[0], rel=1e-9, abs=1e-11)
         assert result.coupling == pytest.approx(result.system_efficiency * result.receiver_efficiency, rel=2e-15)
         if 2 in expected:
+            assert_reconciled("fraction", [result.amplitude.real, result.amplitude.imag], [expected[2], expected[4]])
             amplitude = complex(expected[2], expected[4])
             assert abs(result.amplitude) == pytest.approx(abs(amplitude), rel=1e-9, abs=1e-18)
             if amplitude:

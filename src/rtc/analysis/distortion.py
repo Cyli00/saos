@@ -26,8 +26,6 @@ def _ref_field(system, ref):
 
 
 def _matrix(system, h):
-    if system.has_pose:
-        raise NotImplementedError("grid distortion on posed systems: the finite-difference ABCD reference exceeds the recorded precision")
     scale = _scale(system)
     q = np.tan(np.radians(h*scale))
     corners = np.array([[1, 1], [-1, 1], [-1, -1], [1, -1]])
@@ -66,7 +64,7 @@ class GridDistortion:
 
 
 def grid_distortion(lens, *, wave=None, ref_field=0, grid_number=5, aspect=1., field_width=0.):
-    """返回共轴系统网格的物方角度、相对参考点的预期/实际局部像高（mm）、畸变百分比和 SMIA-TV。"""
+    """返回网格的物方角度、相对参考点的预期/实际局部像高（mm）、畸变百分比和 SMIA-TV。"""
     _, systems = selection(lens, 0, lens.primary_wave if wave is None else wave)
     if len(systems) != 1:
         raise ValueError("grid distortion requires one wavelength")
@@ -105,7 +103,7 @@ def _smia(request):
     return float(smia_rectangles(s, ref, half[0], half[1]/half[0])[0])
 
 
-@register("ABCD", summary="网格畸变线性映射矩阵；Int1 参考场，Int2 波长，Data1=0…3")
+@register("ABCD", summary="网格畸变线性映射矩阵；Int1 参考场，Int2 波长，Data1=0…3", reconciled=True)
 def _abcd(request):
     item = request.data[0]
     if not item.is_integer() or not 0 <= item < 4:
@@ -114,7 +112,7 @@ def _abcd(request):
     return _matrix(s, _ref_field(s, request.int1)).ravel()[int(item)]
 
 
-@register("DISG", summary="广义畸变；Int1 参考视场，Int2 波长（负数给 mm），Data1/2 归一化视场")
+@register("DISG", summary="广义畸变；Int1 参考视场，Int2 波长（负数给 mm），Data1/2 归一化视场", reconciled=True)
 def _disg(request):
     s = request.system(abs(request.int2))
     h = _ref_field(s, request.int1)
@@ -140,8 +138,7 @@ def _disa(request):
 def _dimx(request):
     s = request.system(request.int2)
     ref = np.zeros(2)
-    f = request.int1 or max(range(1, len(s.lens.fields)+1), key=lambda n: np.hypot(*s.lens.fields[n-1][:2]))
-    h = _ref_field(s, f)
+    h = _ref_field(s, request.int1) if request.int1 else np.array([0., 1.])
     if request.data[0] not in (0, 1):
         raise ValueError("Absolute must be 0 or 1")
     actual, expected = _projection(s, ref, h[None, :], _matrix(s, ref))

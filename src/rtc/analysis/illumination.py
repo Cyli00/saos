@@ -58,19 +58,16 @@ def _area(system, hx, hy, n, freeze_apertures):
     origin = _coordinates(chief, "xyz")[0]
     z_exit = system.primary_system().exit_pupil()[0]
     sign = system.items[-1].sign
-    radius = np.linalg.norm(origin - np.array([0., 0., z_exit]))
-    if not np.isfinite(radius) or radius == 0:
+    if not np.isfinite(z_exit) or z_exit == 0 or abs(chief.n[0, -1]) < 1e-14:
         raise NotImplementedError("relative illumination requires a finite nonzero exit pupil distance")
-    branch = np.sign(z_exit / sign)
+    inverse_distance = sign * abs(chief.n[0, -1]) / z_exit
 
     def map_pupil(px, py):
         block = trace(system, px, py, hx, hy)
         delta = _coordinates(block, "xyz") - origin
         direction = _coordinates(block, "lmn") * sign
-        dot = -np.sum(delta*direction, axis=1)
-        with np.errstate(invalid="ignore"):
-            distance = dot + branch*np.sqrt(dot*dot + radius*radius - np.sum(delta*delta, axis=1))
-        lm = (delta[:, :2] + distance[:, None]*direction[:, :2])*(branch/radius)
+        projected = delta[:, :2] - direction[:, :2] * np.sum(delta*direction, axis=1)[:, None]
+        lm = direction[:, :2] + projected * inverse_distance
         clear = (block.error == 0) & (block.vig == 0) & np.all(np.isfinite(lm), axis=1)
         if freeze_apertures:
             for j, item in enumerate(system.items):
@@ -122,7 +119,7 @@ def relative_illumination(lens, *, wave=None, density=10, intervals=20, scan="+y
                           polarization=False):
     """返回单色扫描的场值、相对最亮场的照度、等效 F 数及投影立体角。默认使用主波长。
 
-    共轴系统的像方余弦网格经参考球校正、孔径遮挡与光瞳边缘升余弦加权。边缘逆映射的剩余误差未完全对账。
+    在像方余弦空间按主光线至出瞳平面的有向距离应用 Rimmer 一阶横向像差修正；通光边缘以升余弦加权。离轴逆映射仍有残差。
     """
     if polarization:
         raise NotImplementedError("polarization-weighted relative illumination is unavailable")

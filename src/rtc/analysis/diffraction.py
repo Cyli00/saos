@@ -30,13 +30,14 @@ def _pupil(system, hx, hy, n, radii, primary, aberrated, experimental, check_sam
     amplitude = np.where(valid, np.sqrt(system.pupil_weight(x, y)), np.nan)
     yy, xx = np.ogrid[1:n-1, 1:n-1]
     checker = (xx+yy) % 2 == 0
-    # 实、虚振幅的逆变换显示交错格点取四邻点均值，中心相位单独实追，中心振幅仍取均值。
+    # 四邻点有值时交错点直接插值，即使实追该点会被挡；中心相位仍用实追。
     for values in (amplitude, phase):
         mean = (values[:-2, 1:-1] + values[2:, 1:-1] + values[1:-1, :-2] + values[1:-1, 2:]) / 4
-        use = checker & np.isfinite(mean) & valid[1:-1, 1:-1]
+        use = checker & np.isfinite(mean)
         if values is phase:
             use[n//2-1, n//2-1] = False
         values[1:-1, 1:-1][use] = mean[use]
+    valid = np.isfinite(phase) & np.isfinite(amplitude)
     if not aberrated:
         phase[valid] = 0.
     pupil = np.zeros(x.shape, dtype=complex)
@@ -66,8 +67,6 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
     ref = systems[0][0].primary_system() if polychromatic else systems[0][0]
     if polychromatic and kind != "Linear":
         systems, polychromatic = [(ref, 1.)], False
-    if ref.has_pose and polychromatic and len(systems) > 1:
-        raise NotImplementedError("polychromatic FFT PSF pupil sampling is not reconciled for tilted or decentred systems")
     na = marginal_na(ref, hx, hy)
     if min(na) <= 0:
         raise ValueError("degenerate exit pupil")
@@ -80,7 +79,8 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
     total, weight_sum = np.zeros((output, output)), 0.
     index = (np.arange(output) - (output//2-1)) % m
     for system, weight in systems:
-        radii = radius * (shortest/system.wavelength) * (na/max(na))
+        pupil_na = marginal_na(system, hx, hy) if polychromatic and system is not ref else na
+        radii = radius * (shortest/system.wavelength) * (pupil_na/max(pupil_na))
         pupil = _pupil(system, hx, hy, n, radii, polychromatic, True, experimental, check_sampling=True)
         count = np.abs(pupil).sum()
         field = np.fft.ifft2(np.fft.ifftshift(np.pad(pupil, n//2))) * (m*m/count)
@@ -201,7 +201,7 @@ def _register_mtf():
     from ..registry import register
 
     for suffix in ("T", "S", "A", "N", "X"):
-        register("MTF"+suffix, summary="FFT MTF; Samp, Wave, Field, Freq, Grid, Data Type")(partial(_operand, direction=suffix))
+        register("MTF"+suffix, reconciled=True, summary="FFT MTF; Samp, Wave, Field, Freq, Grid, Data Type")(partial(_operand, direction=suffix))
 
 
 _register_mtf()

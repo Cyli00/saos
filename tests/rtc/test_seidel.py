@@ -180,7 +180,7 @@ def test_backend_operands_and_table_are_the_same_numbers():
     assert back_focus == pytest.approx(backend.lens.thickness(last, 1), rel=1e-9)
     # SPHA 等四个已准入；整表带 W311，DIST 与 OpticStudio 的 Seidel 表不一致，仍未对账
     unverified = set(backend.provenance()["operands_unverified"])
-    assert {"SEIDEL", "DIST", "PARY", "PETC"} <= unverified and not unverified & {"SPHA", "COMA", "ASTI", "FCUR"}
+    assert unverified == {"SEIDEL", "DIST"}
     with pytest.raises(SaosError) as err:
         backend.operand("SPHA", 9, 0, [])
     assert err.value.code == ErrorCode.BAD_ARGS

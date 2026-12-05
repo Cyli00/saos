@@ -114,14 +114,18 @@ def test_settings_rtc_cannot_reproduce_are_refused(recorded, tmp_path):
         RtcBackend(LENS, tilted)
     assert err.value.code == ErrorCode.VERIFY_FAILED and "tilt" in err.value.message
     for old, new, word in (
-                           ("ENPD 10", "OBNA 0.05", "object at infinity"),
-                           ("TYPE EVENASPH", "TYPE GRADIENT1", "not reconciled"),
-                           # 读得懂不等于放行：这些孔径只有候选验收
-                           ("TYPE EVENASPH", "TYPE EVENASPH\n  ELAP 2 1 0", "aperture code 6"),
-                           ("TYPE EVENASPH", "TYPE EVENASPH\n  SPID 0.5 4 0", "aperture code 3")):
+        ("ENPD 10", "OBNA 0.05", "object at infinity"),
+        ("TYPE EVENASPH", "TYPE GRADIENT1", "not reconciled"),
+    ):
         with pytest.raises(SaosError) as err:
             RtcBackend(_zmx_text(tmp_path, old, new))
         assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and word in err.value.message, (new, err.value.message)
+
+
+@pytest.mark.parametrize("line,kind", [("ELAP 2 1 0", "EllipticalAperture"), ("SPID 0.5 4 0", "Spider")])
+def test_native_obscured_pupil_is_available_to_the_rtc_copy(line, kind, tmp_path):
+    backend = RtcBackend(_zmx_text(tmp_path, "TYPE EVENASPH", f"TYPE EVENASPH\n  {line}"))
+    assert backend.surface_aperture(3)["type"] == kind
 
 
 def test_standard_mirrors_are_admitted_with_and_without_ray_aiming(tmp_path):
