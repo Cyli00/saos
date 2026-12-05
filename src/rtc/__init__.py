@@ -31,6 +31,10 @@
 - :mod:`rtc.analysis.ghost` / :mod:`rtc.analysis.ghost_energy`：折返镜头、近轴鬼像、实光线与无镀膜辐照度估计
 - :mod:`rtc.lens_data`：镜头数据与材料约束操作数
 - :mod:`rtc.surface_data`：孔径内的矢高、斜率、曲率和相位统计
+- :mod:`rtc.tools` / :mod:`rtc.coordinates`：顺序处方的反转、缩放、折镜、双程、孔径、坐标与支点变换
+- :mod:`rtc.quick`：快速调焦、调节半径或厚度，返回 RMS 和原生终点对账状态
+- :mod:`rtc.analysis.report` / :mod:`rtc.analysis.scan`：数值处方报告与一、二维操作数扫描
+- :mod:`rtc.analysis.aberrations`：CODE V 逐面五阶像差与七阶球差交叉核对
 - :mod:`rtc.solves`：LDE 求解与拾取的原生记录和重算
 - :mod:`rtc.registry`：按 OpticStudio 评价函数参数约定登记的操作数，saos 的 rtc 后端按名字求值
 - :mod:`rtc.adtrace`：优化雅可比，给内核的单步播设计变量的切向种子
