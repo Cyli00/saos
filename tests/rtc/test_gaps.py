@@ -36,7 +36,7 @@ def test_posed_exit_diameter_and_huygens_pixels(name, tmp_path):
     hits = rays[:, :2] + rays[:, 3:5] * ((doc["EXPP"]-rays[:, 2])/rays[:, 5])[:, None]
     assert 2000*np.linalg.norm(hits[1] - hits[0]) == pytest.approx(doc["EXPD"], abs=1e-10)
     assert backend.operand("EXPD", 0, 0, []) == pytest.approx(doc["EXPD"], rel=1e-6)
-    assert "EXPD" in backend.unreconciled(["EXPD"])
+    assert "EXPD" not in backend.unreconciled(["EXPD"])
     result = backend.analysis("HuygensPsf", doc["settings"], tmp_path / "psf.txt")
     np.testing.assert_allclose(result["grids"][0]["values"], doc["huygens"], rtol=1e-6, atol=1e-9)
 

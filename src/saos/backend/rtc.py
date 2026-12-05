@@ -837,9 +837,16 @@ class RtcBackend(Backend):
         lens = self.lens
         if lens and math.isfinite(lens.surface(0).thickness):
             known = known - {"GENC", "GENF"}
-        if lens and (any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim
-                and (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust))):
-            known = known - {"EXPP", "EXPD"}
+        if lens:
+            posed = any(s.has_pose for s in lens.surfaces)
+            if posed and not self._system(lens.primary_wave).posed_exit_probe:
+                known = known - {"EXPD"}
+            if (not posed and lens.ray_aiming and not lens.direct_stop_aim and
+                    (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust)):
+                known = known - {"EXPP", "EXPD"}
+            if (lens.aperture_type == "CONE" and math.isfinite(lens.surface(0).thickness)
+                    and lens.apodization == "CosineCubed"):
+                known = known - {"EXPD"}
         return sorted(set(used) - known)
 
     def provenance(self, single: bool = False) -> dict[str, Any]:

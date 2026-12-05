@@ -160,12 +160,12 @@ def test_exit_pupil_meets_the_strict_relative_target(recorded):
         assert backend.operand("EXPP", 0, int(wave), []) == pytest.approx(values["EXPP"], rel=1e-9, abs=0)
 
 
-def test_expp_and_aiming_report_measured_uncertainty(recorded):
+def test_exit_pupil_and_aiming_provenance(recorded):
     data, backend = recorded
     for wave, values in data["first_order"].items():
         assert abs(backend.operand("EXPP", 0, int(wave), []) - values["EXPP"]) < 2e-6
     provenance = backend.provenance()
-    assert "EXPP" in provenance["operands_unverified"]
+    assert "EXPP" not in provenance["operands_unverified"]
     if any(_aim_residual(data["variant"], ray) for ray in data["rays"]):
         assert any("tilted/decentred ray aiming" in item for item in provenance["unverified"])
 

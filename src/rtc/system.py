@@ -144,7 +144,7 @@ def fno_pupil_radius(items, f_number: float, axis: str = "y"):
 
 
 def skew_exit_position(positive, negative, projected_direction, axial_direction):
-    """异面轴旁光线迭代到两最近点的轴向区间；临界点仍保留未对账标记。"""
+    """异面轴旁光线按轴向投影迭代到两最近点之间。"""
     axial = np.asarray(axial_direction).flat[0].real
     if axial == 0:
         return negative
