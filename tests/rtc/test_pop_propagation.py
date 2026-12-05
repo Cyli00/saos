@@ -26,10 +26,11 @@ def test_free_space_complex_field(case, start, distance):
 
 @pytest.mark.parametrize("case", ["polarized", "space"])
 @pytest.mark.parametrize("units", ["mm", "cm", "in", "m"])
-def test_zbf_units_and_jones_components(tmp_path, case, units):
+@pytest.mark.parametrize("text_format", [True, False])
+def test_zbf_units_and_jones_components(tmp_path, case, units, text_format):
     source, efficiencies = read_beam(ROOT / case / "s3.zbf", surface=3, input_power=1.)
     path = tmp_path / "beam.zbf"
-    write_zbf(path, source, units=units, receiver_efficiency=efficiencies[0], system_efficiency=efficiencies[1])
+    write_zbf(path, source, units=units, text=text_format, receiver_efficiency=efficiencies[0], system_efficiency=efficiencies[1])
     actual, actual_eff = read_beam(path, surface=3, input_power=1.)
     assert actual_eff == efficiencies
     assert actual.index == source.index
