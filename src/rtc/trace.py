@@ -121,16 +121,15 @@ def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
     px, py, hx, hy = np.broadcast_arrays(*(np.asarray(v, dtype=float) for v in (px, py, hx, hy)))
     pupil_aperture = system.lens.aperture_type in ("EPD", "FLOA", "FNO")
     if system.finite_object:
-        # 手册 §2.1.1.7：瞄准关时从物面射向主波长轴上的近轴入瞳；实际瞄准从这里起步迭代。
-        # 物在第 1 面、角度视场的 OBNA（piB）已与 OpticStudio 对账（2026-11-05），其余有限物距路径未对账
-        if not (system.lens.aperture_type == "OBNA" and system.object_thickness == 0.0 and system.lens.field_type == "ANGLE"):
-            system.require_verified("有限物距的发射")
         if not np.isfinite(z_ep):
             raise NotImplementedError("入瞳在无穷远（物方远心）的有限物距发射未实现")
         xo, yo = system.object_point(hx, hy)
         xo, yo = np.broadcast_arrays(xo, yo)
         z0 = np.full(xo.shape, -system.object_thickness)
-        d = _normalize(np.stack([px * r - xo, py * r - yo, np.full(xo.shape, z_ep) - z0], axis=-1))
+        span = z_ep + system.object_thickness
+        if span == 0:
+            raise NotImplementedError("object coincides with the entrance pupil")
+        d = _normalize(np.stack([(px * r - xo) / span, (py * r - yo) / span, np.ones_like(xo)], axis=-1))
         return xo.astype(float).copy(), yo.astype(float).copy(), z0, d
     fx, fy = system.field_slopes(hx, hy)
     if pupil_aperture:

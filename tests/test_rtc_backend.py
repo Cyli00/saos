@@ -113,8 +113,8 @@ def test_settings_rtc_cannot_reproduce_are_refused(recorded, tmp_path):
     with pytest.raises(SaosError) as err:
         RtcBackend(LENS, tilted)
     assert err.value.code == ErrorCode.VERIFY_FAILED and "tilt" in err.value.message
-    for old, new, word in (# 物方 NA 的发射与瞄准没对上 OpticStudio（piB 差 0.096 mm）
-                           ("ENPD 10", "OBNA 0.05", "entrance pupil diameter"),
+    for old, new, word in (
+                           ("ENPD 10", "OBNA 0.05", "object at infinity"),
                            ("TYPE EVENASPH", "TYPE BINARY_2", "not reconciled"),
                            # 读得懂不等于放行：这些孔径只有候选验收
                            ("TYPE EVENASPH", "TYPE EVENASPH\n  ELAP 2 1 0", "aperture code 6"),

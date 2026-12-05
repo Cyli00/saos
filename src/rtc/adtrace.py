@@ -229,6 +229,7 @@ def _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_ai
     seed[:, :P, 3] = dvx / length - vx[:, None] * projection
     seed[:, :P, 4] = dvy / length - vy[:, None] * projection
     seed[:, :P, 5] = dvz / length - vz[:, None] * projection
+    seed[:, :P, 3:6] *= np.sign(z_ep + system.object_thickness)
     return seed
 
 

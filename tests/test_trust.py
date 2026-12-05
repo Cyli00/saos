@@ -91,7 +91,7 @@ def test_an_operand_that_does_not_read_semi_diameters_keeps_its_grade_on_automat
 
 def test_paths_that_change_the_geometry_still_mark_every_number(saos_home, tmp_path):
     # 有限物距、近轴边缘光线高度求解改的是光线或几何，EFFL 照旧降档
-    daemon, job = _rtc_job({**AUTO_IMAGE, "object": {"thickness": 200}})
+    daemon, job = _rtc_job({**AUTO_IMAGE, "object": {"thickness": 200}, "ray_aiming": "real"})
     out = call(daemon, "lens.operand", job=job.id, **EFFL)["result"]
     assert out["trust"] == "unreconciled" and any("finite object" in p for p in out["computed_by"]["unverified_affecting"])
     backend = RtcBackend(None, glass_dir=config.glass_dir(), standalone=True)

@@ -296,26 +296,20 @@ class RtcBackend(Backend):
 
             # rtc 实例要写回 .zmx：不认识的面块行（拾取等求解、膜层）照算或丢掉都会让存盘的镜头与算的不同
             out += [f"{line} (a .zmx line rtc neither models nor carries over)" for line in rtc_lens.unknown_surface_lines(lens)]
-            if lens.aperture_type not in ("EPD", "FNO", "OBNA", "FLOA"):
-                out.append(f"system aperture {lens.aperture_type} (rtc has entrance pupil diameter, image space F/#, object space NA and "
-                           "float by stop size)")
-            if lens.field_type not in ("ANGLE", "OP1") or (lens.field_type == "OP1" and not finite):
-                out.append(f"field type {lens.field_type} (rtc has angles, and object heights with a finite object)")
-            if lens.aperture_type == "OBNA" and not finite:
-                out.append("object space NA with the object at infinity")
-            if lens.aperture_type == "FNO" and finite:
-                out.append("image space F/# with a finite object distance")
-        else:
-            if lens.aperture_type not in ("EPD", "FNO", "FLOA"):
-                # 2026-10-26 实测：piB（物方 NA + 实际瞄准）10 条光线 9 条瞄准不收敛，位置差 0.096 mm
-                out.append("system aperture other than entrance pupil diameter, image space F/# or float by stop size (rtc's object space NA launch and aiming do not "
-                           "match OpticStudio)")
-            if lens.field_type != "ANGLE":
-                out.append(f"field type {lens.field_type} (rtc traces angle fields only)")
-            if lens.ray_aiming == 1 and not (lens.aperture_type == "FLOA" and any(s.has_pose for s in lens.surfaces)):
+        if lens.aperture_type not in ("EPD", "FNO", "OBNA", "FLOA"):
+            out.append(f"system aperture {lens.aperture_type} (rtc has entrance pupil diameter, image space F/#, object space NA and "
+                       "float by stop size)")
+        if lens.field_type not in ("ANGLE", "OP1") or (lens.field_type == "OP1" and not finite):
+            out.append(f"field type {lens.field_type} (rtc has angles, and object heights with a finite object)")
+        if lens.aperture_type == "OBNA" and not finite:
+            out.append("object space NA with the object at infinity")
+        if lens.aperture_type == "FNO" and finite:
+            out.append("image space F/# with a finite object distance")
+        if not self.standalone and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)):
+            if finite or lens.aperture_type == "OBNA":
+                out.append("finite object with ray aiming or coordinate transforms on an rtc copy")
+            elif lens.ray_aiming == 1 and not (lens.aperture_type == "FLOA" and any(s.has_pose for s in lens.surfaces)):
                 out.append("paraxial ray aiming on an rtc copy requires a tilted/decentred float-by-stop lens")
-            if lens.aperture_type in ("EPD", "FNO", "FLOA") and finite:
-                out.append("finite object distance with an entrance pupil aperture")
         if "ENVD" not in lens.raw:
             out.append("missing ENVD (the environment cannot be checked)")
         if not lens.active_wavelengths:
@@ -376,14 +370,14 @@ class RtcBackend(Backend):
         if model.get("mode") == "non_sequential":
             return ["non-sequential system"]
         ap = model.get("aperture", {})
-        if ap.get("type") not in ("EntrancePupilDiameter", "ImageSpaceFNum", "FloatByStopSize"):
+        if ap.get("type") not in APERTURE_TYPES:
             out.append(f"system aperture {ap.get('type')}")
         if ap.get("telecentric_object"):
             out.append("telecentric object space")
         if model.get("ray_aiming") not in ("Off", "Paraxial", "Real"):
             out.append(f"ray aiming {model.get('ray_aiming')}")
         fields = model.get("fields", {})
-        if fields.get("type") != "Angle":
+        if fields.get("type") not in ("Angle", "ObjectHeight"):
             out.append(f"field type {fields.get('type')}")
         operands = {op.get("type") for op in model.get("configurations", {}).get("operands", [])}
         if operands - THERMAL_OPS:
@@ -438,6 +432,8 @@ class RtcBackend(Backend):
         if {"Off": 0, "Paraxial": 1, "Real": 2}.get(model.get("ray_aiming")) != lens.ray_aiming:
             out.append(f"ray aiming {model.get('ray_aiming')} vs file {lens.ray_aiming}")
         fields = model.get("fields", {})
+        if fields.get("type") != {"ANGLE": "Angle", "OP1": "ObjectHeight"}.get(lens.field_type):
+            out.append(f"field type {fields.get('type')} vs file {lens.field_type}")
         if str(fields.get("normalization", "")).lower() != lens.field_normalization:
             out.append(f"field normalization {fields.get('normalization')} vs file {lens.field_normalization}")
         items = fields.get("items", [])
@@ -744,12 +740,8 @@ class RtcBackend(Backend):
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
         if not self.standalone:
             return out
-        if math.isfinite(lens.surface(0).thickness):
-            out.append("finite object distance: launch from the object and aiming per manual 2.1.1.7")
-        if lens.aperture_type == "OBNA":
-            out.append("object space NA aperture")
-        if lens.field_type == "OP1":
-            out.append("object height fields")
+        if math.isfinite(lens.surface(0).thickness) and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)):
+            out.append("finite object with ray aiming or coordinate transforms")
         if any(s.semi_variable for s in lens.surfaces):
             out.append("光阑半口径内存变量：AD 与优化终点待对账，导出只保留固定数值")
         if lens.ray_aiming == 1:
@@ -778,7 +770,7 @@ class RtcBackend(Backend):
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         known = RECONCILED_OPERANDS
-        if self.lens and any(s.has_pose for s in self.lens.surfaces):
+        if self.lens and (any(s.has_pose for s in self.lens.surfaces) or math.isfinite(self.lens.surface(0).thickness)):
             known = known - {"EXPP", "EXPD"}
         return sorted(set(used) - known)
 
@@ -2492,8 +2484,12 @@ class RtcBackend(Backend):
             s.curvature = (0.0 if math.isinf(number) or number == 0 else 1.0 / number) if param == "radius" else number
         elif param == "thickness":
             number = parse_numeric(param, value)
-            if index == 0 and math.isfinite(number) and lens.aperture_type in ("EPD", "FNO", "FLOA") and not self.standalone:
-                raise _unsupported("rtc traces an entrance pupil aperture with the object at infinity only")
+            if index == 0:
+                if not math.isfinite(number) and (lens.aperture_type == "OBNA" or lens.field_type == "OP1"):
+                    raise _unsupported("object heights and object NA require a finite object distance")
+                if math.isfinite(number) and (lens.aperture_type == "FNO" or
+                        (not self.standalone and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)))):
+                    raise _unsupported("finite distance is not supported with these system settings")
             s.thickness = number
         elif param == "conic" and s.type.upper() == "PARAXIAL":
             # 读出的 inf 原样写回（kept 恢复时）不改任何东西；其他值无处可写

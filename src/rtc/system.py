@@ -582,7 +582,7 @@ class OpticalSystem:
         """视场渐晕：取曼哈顿距离最近的表内视场那一行，不插值。
 
         由 iris_vignetting、iris_set_vignetting 的 4 个表外视场反解所得；(0.26, 0.72)、(1, 0) 排除了欧氏距离。
-        距离相等时取哪一行没有样本，这里取表中靠前的一行。浮点与 AD 共用此映射。
+        矩形归一化视场 (0.5, 0) 到前两行等距，实测取第一行。浮点与 AD 共用此映射。
         """
         hx, hy = np.broadcast_arrays(np.atleast_1d(np.asarray(hx, float)),
                                      np.atleast_1d(np.asarray(hy, float)))

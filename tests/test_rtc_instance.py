@@ -114,7 +114,7 @@ def test_finite_object_marginal_ray_has_the_object_space_na():
     y1 = backend.operand("REAY", 1, 0, [0, 0, 0, 1])
     z1 = backend.operand("REAZ", 1, 0, [0, 0, 0, 1])
     assert y1 / math.hypot(y1, 50.0 + z1) == pytest.approx(0.1, rel=1e-12)
-    assert "object space NA aperture" in backend.unverified()
+    assert "object space NA aperture" not in backend.unverified()
 
 
 def test_quick_focus_moves_the_image_to_the_smallest_rms_spot():
@@ -216,12 +216,12 @@ def test_live_view_says_where_the_numbers_come_from():
     assert z == pytest.approx(backend.sag(1, x, y))
 
 
-def test_copy_mode_still_refuses_settings_it_cannot_check(tmp_path):
+def test_copy_mode_replays_finite_object_na_without_aiming(tmp_path):
     backend = _built(_singlet())
     backend.save_as(tmp_path / "finite.zmx")
-    with pytest.raises(SaosError) as exc:
-        RtcBackend(tmp_path / "finite.zmx")
-    assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED
+    copy = RtcBackend(tmp_path / "finite.zmx")
+    args = ("REAY", 2, 1, [0.0, 0.8, 0.3, -0.6])
+    assert copy.operand(*args) == pytest.approx(backend.operand(*args), abs=1e-12)
 
 
 def test_paraxial_conic_reads_as_opticstudio_does():

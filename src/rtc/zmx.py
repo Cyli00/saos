@@ -540,7 +540,8 @@ def parse_text(text: str, path: str = "") -> Lens:
             # Float By Stop Size：行内没有数值，孔径由光阑面的半口径定（手册 §2.1.1.1）
             lens.aperture_type, lens.aperture_value = "FLOA", 0.0
         elif key == "OBNA":
-            lens.aperture_type, lens.aperture_value = "OBNA", float(parts[1])
+            lens.aperture_type = "CONE" if len(parts) > 2 and int(parts[2]) == 1 else "OBNA"
+            lens.aperture_value = float(parts[1])
         elif key == "FNUM":
             # FNUM <值> <0 像方 F/# | 1 近轴工作 F/#>（OpticStudio 24.1 存盘实测，2026-11-06）
             lens.aperture_type, lens.aperture_value = ("WFNO" if len(parts) > 2 and int(float(parts[2])) != 0 else "FNO"), float(parts[1])

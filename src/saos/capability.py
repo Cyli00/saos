@@ -237,8 +237,7 @@ def table() -> dict[str, Any]:
             "configuration_operands: multi-configuration rows rtc reads from a .zmx; any other row is refused.",
             "settings_carried_unread: saved back unchanged and never applied by rtc; they are checked when the round is "
             "re-measured on OpticStudio.",
-            "An item's why lists every path its probe lens takes, so object_na and object_height also show the finite object "
-            "they require.",
+            "An item's why lists every unreconciled path its probe lens takes.",
             "A path makes every number of the lens unreconciled, except automatic semi-diameters for a number from operands "
             "in rtc.SEMI_INDEPENDENT alone (lens operand, operand checks) when the semi-diameters do not set the aperture; "
             "results show it in unverified_affecting.",

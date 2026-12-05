@@ -298,7 +298,7 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "modes"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     args = parser.parse_args(argv)
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
@@ -331,6 +331,10 @@ def main(argv: list[str] | None = None) -> int:
         zos.start()
         for record in recorders:
             record(zos)
+        if args.what == "modes":
+            import record_modes
+
+            record_modes.record(zos, args.variants, Ctx(zos), _trace_rows)
         if args.what == "rays":
             from record_rays import record
 
