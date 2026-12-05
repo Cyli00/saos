@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rtc_accuracy import assert_reconciled
 from rtc import zmx
 from rtc.analysis.skew_gaussian import skew_gaussian
 from rtc.registry import OPERANDS
@@ -41,6 +42,8 @@ def test_skew_operand_replay(case):
             actual = [row.size, row.waist, row.position, row.radius, row.divergence]
         else:
             actual = [OPERANDS.evaluate(op, source, start, end, args[2:]) for op in d["columns"]]
+        assert_reconciled("mm", actual[:4], expected[:4])
+        assert_reconciled("radian", actual[4], expected[4])
         tolerance = np.full(5, 1e-9)
         if "plane_mirror" in d and start <= 3 <= end <= 4:
             repeatability = max(abs(1 + reflected / incident) for _, incident, reflected in d["plane_mirror"])

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from rtc_accuracy import assert_reconciled
 from rtc.analysis.fiber import fiber_coupling, na_from_mode_field
 from saos.backend.rtc import RtcBackend
 from saos.protocol import ErrorCode, SaosError
@@ -18,6 +19,7 @@ def test_sequential_backend_delivers_skew_beam_and_fiber_operands(tmp_path):
     source = tmp_path / "lens.zmx"
     source.write_bytes((CASES / "sequential.zmx").read_bytes())
     backend = RtcBackend(source, standalone=True)
+    assert backend.unreconciled(["FICL", "GBSW"]) == []
     skew = json.loads((TRUTH / "skew" / "sequential.json").read_text(encoding="utf-8"))
     args, values = skew["rows"][0]
     assert backend.operand("GBSW", *args[:2], args[2:]) == pytest.approx(values[1], rel=1e-9)
@@ -50,7 +52,9 @@ def test_ficl_argument_conventions_through_backend(tmp_path):
     backend = RtcBackend(source, standalone=True)
     for args, expected in json.loads((TRUTH / "fiber" / "operand_inputs.json").read_bytes())["FICL"]:
         tolerance = 1.08e-9 if args == [1, 2, 1, 0, .02, .02, 4, 0] else 1e-9
-        assert backend.operand("FICL", *args[:2], args[2:]) == pytest.approx(expected, rel=tolerance, abs=1e-18)
+        actual = backend.operand("FICL", *args[:2], args[2:])
+        assert_reconciled("fraction", actual, expected)
+        assert actual == pytest.approx(expected, rel=tolerance, abs=1e-18)
 
 
 def test_mixed_plate_misses_need_nonsequential_interactions(tmp_path):

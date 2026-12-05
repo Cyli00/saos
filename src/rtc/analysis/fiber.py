@@ -97,7 +97,7 @@ def fiber_coupling(system, *, wave=0, sampling=64, field=1, source_na=.1, receiv
     return evaluate(system, settings)
 
 
-@register("FICL", summary="Single mode fiber power or complex amplitude (fast or Huygens integral)")
+@register("FICL", reconciled=True, summary="Single mode fiber power or complex amplitude (fast or Huygens integral)")
 def _ficl(request):
     field, ignore, source, receiver, data, pol = request.data
     if not np.isfinite(request.data).all():
