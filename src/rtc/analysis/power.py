@@ -23,8 +23,7 @@ def power_map_value(system: OpticalSystem, surface: int, hx=0., hy=0., px=0., py
         raise NotImplementedError("power maps require mm units, an infinite object and ray aiming off")
     if np.any(system.vignetting_factors(0., 0.)):
         raise NotImplementedError("power maps with on-axis pupil vignetting factors are unreconciled")
-    if surface == 0:
-        raise NotImplementedError("power maps require an explicit surface number")
+    surface = surface or system.items[-1].index
     k = [item.index for item in system.items].index(surface)
     items = system.items[:k + 1]
     if any(item.shape.kind not in {"STANDARD", "EVENASPH"} for item in items):
@@ -43,13 +42,13 @@ def power_map_value(system: OpticalSystem, surface: int, hx=0., hy=0., px=0., py
     return float(efl if data >= 9 else 1000. / efl)
 
 
-@register("POWF", summary="功率场图；Int1/2 面、波长，Data1–3 为 Hx、Hy、数据项（已核轴上）", reconciled=False)
+@register("POWF", summary="功率场图；Int1=0 像面，Int2=0 第一波长；Data1–3 为 Hx、Hy、数据项（已核轴上）", reconciled=False)
 def _powf(request):
     hx, hy, selector = request.data[:3]
-    return power_map_value(request.system(request.int2), request.int1, hx, hy, data=selector)
+    return power_map_value(request.system(request.int2 or 1), request.int1, hx, hy, data=selector)
 
 
-@register("POWP", summary="功率瞳图；Int1/2 面、波长，Data1–5 为 Hx、Hy、Px、Py、数据项（已核轴上瞳心）", reconciled=False)
+@register("POWP", summary="功率瞳图；Int1=0 像面，Int2=0 第一波长；Data1–5 为 Hx、Hy、Px、Py、数据项（已核轴上瞳心）", reconciled=False)
 def _powp(request):
     hx, hy, px, py, selector = request.data[:5]
-    return power_map_value(request.system(request.int2), request.int1, hx, hy, px, py, data=selector)
+    return power_map_value(request.system(request.int2 or 1), request.int1, hx, hy, px, py, data=selector)

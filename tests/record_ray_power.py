@@ -44,7 +44,13 @@ def record_power_maps(zos, lens, case, text_path):
                         values.append(value if math.isfinite(value) else None)
                     rows.append([name, surface.index, wave, hx, hy, px, py, values])
     analyses = [_analysis(zos, name, {}, text_path) for name in ("PowerPupilMapSettings", "PowerFieldMapSettings")]
-    _save(DEST / f"{case}_power.json", {"columns": columns, "operands": rows, "analyses": analyses})
+    defaults = []
+    for op, length in (("POWF", 3), ("POWP", 5)):
+        for w in range(len(lens.active_wavelengths) + 1):
+            for surface in (0, 1, 2):
+                args = [0.]*length
+                defaults.append([op, surface, w, args, zos.operand(op, surface, w, args)])
+    _save(DEST / f"{case}_power.json", {"columns": columns, "operands": rows, "analyses": analyses, "defaults": defaults})
     print(case, len(rows)*18, flush=True)
 
 

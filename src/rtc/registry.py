@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 PROVIDERS: tuple[str, ...] = (".analysis.fans", ".analysis.spot", ".analysis.fieldcurve", ".analysis.colour",
                              ".analysis.cardinal", ".analysis.distortion", ".analysis.sine_condition", ".analysis.biocular",
-                             ".analysis.illumination", ".analysis.energy")
+                             ".analysis.illumination", ".analysis.energy", ".analysis.power")
 
 
 class Source(Protocol):

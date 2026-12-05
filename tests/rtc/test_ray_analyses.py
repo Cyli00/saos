@@ -72,6 +72,21 @@ def test_mixed_ray_fan_requires_group_trace():
         ray_fans(zmx.parse(CASES / "mixed.zmx"))
 
 
+def test_geometric_analyses_respect_saved_image_space_and_pupil_settings():
+    from rtc.analysis.colour import longitudinal_aberration
+    from rtc.analysis.spot import standard_spot
+
+    lens = zmx.parse(CASES / "sequential.zmx")
+    lens.raw["FTYP"] = "FTYP 0 0 3 3 0 0 1 3"
+    for analysis in (ray_fans, standard_spot, longitudinal_aberration):
+        with pytest.raises(NotImplementedError, match="afocal"):
+            analysis(lens)
+    lens.raw["FTYP"] = "FTYP 0 0 3 3 0 0 0 3"
+    lens.raw["GFAC"] = "GFAC 0 1"
+    with pytest.raises(NotImplementedError, match="apodized"):
+        standard_spot(lens)
+
+
 def test_spot_sizes_and_operands(recorded):
     from rtc.analysis.spot import standard_spot
 

@@ -18,6 +18,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def test_axial_power_map_operands(case):
     backend = RtcBackend(FIXTURES / "cases" / f"{case}.zmx", standalone=True)
     truth = json.loads((FIXTURES / "rtc" / "rays" / f"{case}_power.json").read_text(encoding="utf-8"))
+    for name, surface, wave, data, expected in truth["defaults"]:
+        assert backend.operand(name, surface, wave, data) == pytest.approx(expected, rel=1e-9)
     for name, surface, wave, hx, hy, px, py, values in truth["operands"]:
         if any((hx, hy, px, py)):
             continue
