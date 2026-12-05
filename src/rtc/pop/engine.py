@@ -1,0 +1,63 @@
+"""以首个指定面的入射垂轴面为起点，按面序传播 POP 场。"""
+
+from dataclasses import replace
+from pathlib import Path
+import math
+import operator
+
+from .. import zmx
+from ..analysis.sampling import field_xy
+from ..system import OpticalSystem
+from ..material import CatalogGlass
+from ..material.absorption import internal_transmission
+from .beam import BeamPlane
+from .propagators import propagate_axis
+from .surfaces import surface_transfer
+
+
+def _space(beam, distance, attenuation=1.):
+    f = beam.field
+    def transport(values):
+        values, dx = propagate_axis(values, 1, f.dx, f.wavelength_mm, beam.pilot_x, distance)
+        values, dy = propagate_axis(values, 0, f.dy, f.wavelength_mm, beam.pilot_y, distance)
+        return values, dx, dy
+    ex, dx, dy = transport(f.ex)
+    ey = None if f.ey is None else transport(f.ey)[0]
+    pilots = tuple(replace(p, position=p.position+distance) for p in (beam.pilot_x, beam.pilot_y))
+    ny, nx = ex.shape
+    field = replace(f, ex=ex*attenuation, ey=None if ey is None else ey*attenuation, dx=dx, dy=dy, x_min=-(nx//2)*dx, y_min=-(ny//2)*dy,
+                    reference_radii=tuple(p.reference_radius for p in pilots))
+    return BeamPlane(beam.surface, field, *pilots, beam.index)
+
+
+def propagate(system, settings, *, end=None):
+    """从镜头或给定波长的 OpticalSystem 生成所选面范围内每个面的出射复场。长度单位 mm。"""
+    from .launch import launch
+    if isinstance(system, (str, Path)):
+        lens = zmx.parse(system)
+        if not 0 <= settings.wave <= len(lens.active_wavelengths):
+            raise ValueError("POP wavelength number out of range")
+        system = OpticalSystem(lens, lens.wavelengths[settings.wave-1][0] if settings.wave else None)
+    elif settings.wave and (settings.wave > len(system.lens.active_wavelengths) or
+                            system.wavelength != system.lens.wavelengths[settings.wave-1][0]):
+        raise ValueError("POP wavelength does not match the optical system")
+    end = settings.end if end is None else operator.index(end)
+    end = len(system.items) if not end else end
+    if not 1 <= settings.start <= end <= len(system.items):
+        raise ValueError("invalid POP surface range")
+    if (system.lens.units != "MM" or system.has_pose or any(field_xy(system, settings.field))
+            or any(it.type not in {"STANDARD", "PARAXIAL"} or it.reflect for it in system.items[:end])):
+        raise NotImplementedError("POP surface transfer requires centered, on-axis, transmissive standard or paraxial surfaces in mm")
+    start = settings.start - 1
+    beam = launch(settings, system.wavelength*.001, system.n_before(start))
+    rows = []
+    for k in range(start, end):
+        if k > start:
+            previous = system.items[k-1]
+            attenuation = 1.
+            if beam.field.ey is not None and isinstance(previous.medium, CatalogGlass):
+                attenuation = math.sqrt(internal_transmission(previous.medium.glass, system.wavelength, previous.thickness))
+            beam = _space(beam, previous.thickness, attenuation)
+        beam = surface_transfer(system, k, beam)
+        rows.append(beam)
+    return tuple(rows)
