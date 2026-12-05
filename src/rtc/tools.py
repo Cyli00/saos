@@ -7,12 +7,11 @@ from dataclasses import replace
 import math
 
 from . import solves, zmx
-from .analysis.cardinal import cardinal_points
 from .firstorder import effl
 from .geometry import QTypeAsphere
-from .coordinates import _label_surfaces, refresh_coordinate_returns
+from .coordinates import label_surfaces, refresh_coordinate_returns
 from .sizing import auto_semi_diameters
-from .system import OpticalSystem
+from .system import OpticalSystem, paraxial_rays
 from .trace import trace
 
 
@@ -22,7 +21,7 @@ def _copy(lens, *, groups=False):
     if not groups and any(s.type == "NONSEQCO" for s in lens.surfaces):
         raise NotImplementedError("non-sequential component group")
     result = copy.deepcopy(lens)
-    _label_surfaces(result)
+    label_surfaces(result)
     return result
 
 
@@ -314,8 +313,8 @@ def scale_lens(lens, factor=None, *, focal_length=None):
     return result
 
 
-def make_focal(lens, focal_length):
-    """以当前主波长的有效焦距求倍率，整体缩放至指定焦距。"""
+def effective_focal_length(lens):
+    """求编辑器用于整镜缩放的主波长有效焦距。"""
     view = lens
     if any(s.type == "NONSEQCO" for s in lens.surfaces):
         group = lens.surfaces[-2]
@@ -331,13 +330,17 @@ def make_focal(lens, focal_length):
     system = OpticalSystem(view)
     if any(getattr(it.shape, "analytic_paraxial", False) or getattr(it.shape, "real_paraxial_step", False)
            for it in system.items):
-        efl = effl(system)
-    else:
-        efl = cardinal_points(system).focal_length[1] / system.items[-1].n_after
-    return scale_lens(lens, focal_length / efl)
+        return effl(system)
+    slope = paraxial_rays(system.items, 1., 0., system.n_before(0))[-1][2]
+    return -1. / slope / system.items[-1].n_after if slope else math.inf
 
 
-def _remap(lens, mapping):
+def make_focal(lens, focal_length):
+    """以当前主波长的有效焦距求倍率，整体缩放至指定焦距。"""
+    return scale_lens(lens, focal_length / effective_focal_length(lens))
+
+
+def remap_surface_references(lens, mapping):
     def mapped(index):
         if index not in mapping:
             raise ValueError(f"surface reference {index} was removed")
@@ -374,7 +377,8 @@ def _remap(lens, mapping):
         raise NotImplementedError("remapping merit-function surface references")
 
 
-def _new_surface(lens, kind="STANDARD", comment=""):
+def new_surface(lens, kind="STANDARD", comment=""):
+    """分配原生 SSID，生成尚未插入编辑器的面。"""
     uid = int(lens.raw.get("LUID", f"LUID {len(lens.surfaces)-1}").split()[1]) + 1
     lens.raw["LUID"] = f"LUID {uid}"
     raw = {k: lens.surfaces[0].raw[k] for k in ("FIMP", "HIDE", "MIRR", "POPS") if k in lens.surfaces[0].raw}
@@ -387,7 +391,7 @@ def _indices(lens):
         row.index = i
 
 
-def _transfer_gap(source, dest):
+def transfer_gap(source, dest):
     dest.thickness, source.thickness = source.thickness, 0.
     dest.solve_thickness, source.solve_thickness = source.solve_thickness, 0
     if "thickness" in source.solves:
@@ -407,11 +411,11 @@ def tilt_decenter_elements(lens, first, last, decenter_x=0., decenter_y=0.,
     result = _copy(lens, groups=True)
     if any(s.type == "NONSEQCO" for s in result.surfaces[:last + 1]):
         raise NotImplementedError("tilting elements across a non-sequential group")
-    _remap(result, {i: i + (i >= first) + 2 * (i > last) for i in range(len(result.surfaces))})
-    start = _new_surface(result, "COORDBRK", "Element Tilt")
-    dummy = _new_surface(result, comment="Dummy")
-    end = _new_surface(result, "COORDBRK", "Element Tilt:return")
-    highest = _label_surfaces(result)
+    remap_surface_references(result, {i: i + (i >= first) + 2 * (i > last) for i in range(len(result.surfaces))})
+    start = new_surface(result, "COORDBRK", "Element Tilt")
+    dummy = new_surface(result, comment="Dummy")
+    end = new_surface(result, "COORDBRK", "Element Tilt:return")
+    highest = label_surfaces(result)
     for i, row in enumerate((start, dummy, end), highest + 1):
         row.raw["SLAB"] = f"SLAB {i}"
     dummy.raw["HIDE"] = "HIDE 0 0 1 0 0 0 0 1 0 0 0 0"
@@ -419,7 +423,7 @@ def tilt_decenter_elements(lens, first, last, decenter_x=0., decenter_y=0.,
     end.params = dict(enumerate((*pose.reverse().values(), 1.), 1))
     end.solves = {f"par{k}": solves.Solve("SurfacePickup", reference=first, scale=-1.) for k in range(1, 6)}
     rear = result.surfaces[last]
-    _transfer_gap(rear, dummy)
+    transfer_gap(rear, dummy)
     dummy.material = rear.material
     dummy.solves["material"] = solves.Solve("SurfacePickup", reference=last + 1)
     rear.thickness = -sum(s.thickness for s in result.surfaces[first:last])
@@ -466,10 +470,10 @@ def add_fold_mirror(lens, surface, axis, angle):
     mirror = result.surfaces[surface]
     if mirror.type != "STANDARD" or mirror.curvature or mirror.material is not None:
         raise ValueError("add fold mirror requires a plane standard surface in air")
-    _remap(result, {i: i + (i >= surface) + (i > surface) for i in range(len(result.surfaces))})
-    start = _new_surface(result, "COORDBRK")
-    end = _new_surface(result, "COORDBRK")
-    highest = _label_surfaces(result)
+    remap_surface_references(result, {i: i + (i >= surface) + (i > surface) for i in range(len(result.surfaces))})
+    start = new_surface(result, "COORDBRK")
+    end = new_surface(result, "COORDBRK")
+    highest = label_surfaces(result)
     start.raw["SLAB"] = f"SLAB {highest + 1}"
     end.raw["SLAB"] = f"SLAB {highest + 2}"
     n = 3 if axis == "XTilt" else 4
@@ -477,7 +481,7 @@ def add_fold_mirror(lens, surface, axis, angle):
     start.params[n] = angle / 2
     end.params = start.params.copy()
     end.solves[f"par{n}"] = solves.Solve("SurfacePickup", reference=surface)
-    _transfer_gap(mirror, end)
+    transfer_gap(mirror, end)
     mirror.mirror = True
     if mirror.semi_fixed and not mirror.aperture_code:
         _aperture(mirror, 10, mirror.semi_diameter)
@@ -506,7 +510,7 @@ def reverse_elements(lens, first, last):
     sign = 1 if mirrors % 2 else -1
     mapping = {i: first + last - i if first <= i <= last else i for i in range(len(result.surfaces))}
     if len(block) > 2:
-        _remap(result, mapping)
+        remap_surface_references(result, mapping)
     rows = []
     for i, original in enumerate(reversed(block)):
         j = last - i
@@ -545,7 +549,7 @@ def make_double_pass(lens, surface):
     result = convert_semi_diameters(_copy(lens))
     image_id = result.surfaces[-1].raw.get("SSID")
     image_label = result.surfaces[-1].raw["SLAB"]
-    highest = _label_surfaces(result)
+    highest = label_surfaces(result)
     free_labels = sorted(int(s.raw["SLAB"].split()[1]) for s in result.surfaces[surface + 1:-1])
     labels = iter(free_labels + list(range(highest + 1, highest + surface + 1)))
     original_ref = result.global_reference
@@ -567,7 +571,7 @@ def make_double_pass(lens, surface):
         if j == 1 and image_id:
             r.raw["SSID"] = image_id
         elif j > 1:
-            r.raw["SSID"] = _new_surface(result).raw["SSID"]
+            r.raw["SSID"] = new_surface(result).raw["SSID"]
         r.raw["HIDE"] = "HIDE 0 0 0 0 1 0 0 0 0 0 0 0"
         if r.type != "COORDBRK":
             r.raw["OEMA"] = f'OEMA 0 1 {j} 0 1 ""'

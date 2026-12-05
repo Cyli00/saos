@@ -49,6 +49,18 @@ class Catalog:
 
 
 @dataclass(frozen=True)
+class CatalogOffset(Catalog):
+    nd_offset: float
+    vd_offset: float
+    dispersive: bool = True
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not all(_finite(v) for v in (self.nd_offset, self.vd_offset)):
+            raise MaterialInvalid("glass offsets must be finite")
+
+
+@dataclass(frozen=True)
 class Model:
     nd: float
     vd: float
