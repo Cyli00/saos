@@ -125,15 +125,11 @@ def test_first_order_quantities_match_opticstudio(name):
     assert firstorder.petzval_radius(system) == pytest.approx(want["PETZ"], rel=1e-9)
 
 
-EXIT_PUPIL_NAMES = [pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="瞄准开时 OpticStudio 的出瞳随最大视场变，规则未定（rtc.system.OpticalSystem.exit_pupil 的说明）"))
-                    if name == "iris_real" else name for name in ALL_NAMES]
-
-
-@pytest.mark.parametrize("name", EXIT_PUPIL_NAMES)
+@pytest.mark.parametrize("name", ALL_NAMES)
 def test_exit_pupil_matches_opticstudio(name):
     want = _truth(name)["operands"]
     operands = Operands(_primary(_lens(name)))
-    tol = 1e-6 if _lens(name).ray_aiming else 1e-9
+    tol = 1e-9
     assert operands.expp() == pytest.approx(want["EXPP"], rel=tol, abs=0)
     assert operands.expd() == pytest.approx(want["EXPD"], rel=tol, abs=0)
 

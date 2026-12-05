@@ -96,6 +96,17 @@ def record(zos, names, ctx, trace_rows):
         p = settings("entrance_pupil_diameter", "theodolite_angle", "off")
         p["fields"].update(x=[0., -6., 20.], y=[0., 10., 30.], normalization=normalization)
         cases[f"mixed-{normalization}"] = p
+    for base, radius, site, shift in product(("iris", "sequential"), (1.3, 3.2), ("front", "middle", "back"), (None, .37)):
+        p = case_variants.base("iris") if base == "iris" else settings("float_by_stop", "object_height", "paraxial")
+        p["fields"] = {"type": "angle", "y": [0, 3.7]} if base == "iris" else {"type": "object_height", "y": [0, 6.4]}
+        for row in p["surfaces"]:
+            row.pop("stop", None)
+            row.pop("aperture", None)
+        stop = {"front": 1, "middle": 3, "back": 6 if base == "iris" else 4}[site]
+        p["surfaces"][stop-1].update(stop=True, semi_diameter=radius)
+        p["ray_aiming"] = "real"
+        p["ray_aiming_options"] = {"cache": True} if shift is None else {"pupil_shift": [0, 0, shift], "cache": False}
+        cases[f"pupil-{base}-{radius}-{site}-{shift}"] = p
     missing = set(names) - cases.keys()
     if missing:
         raise ValueError(f"unknown modes variants: {sorted(missing)}")
@@ -107,10 +118,14 @@ def record(zos, names, ctx, trace_rows):
             zos.export_native(native)
             lens_text = zmx.decode_zmx_bytes(native.read_bytes())
         lens = zmx.parse_text(lens_text)
-        rows = [(w, hx, hy, px, py) for w, (hx, hy), (px, py) in product(range(1, 4), FIELDS, PUPIL)]
-        truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
-                 "rays": {s: trace_rows(ctx, rows, s) for s in (1, lens.stop_index, ctx.surface(-1))},
-                 "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("ENPP", "EPDI", "EXPP", "EXPD")}}
+        if name.startswith("pupil-"):
+            truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
+                     "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("EXPP", "EXPD")}}
+        else:
+            rows = [(w, hx, hy, px, py) for w, (hx, hy), (px, py) in product(range(1, 4), FIELDS, PUPIL)]
+            truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
+                     "rays": {s: trace_rows(ctx, rows, s) for s in (1, lens.stop_index, ctx.surface(-1))},
+                     "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("ENPP", "EPDI", "EXPP", "EXPD")}}
         if name in ("uniform", "gaussian", "cosine_cubed"):
             with tempfile.TemporaryDirectory() as folder:
                 truth["photometry"] = record_apodization(zos, ctx.surface(-1), Path(folder) / "analysis.txt")

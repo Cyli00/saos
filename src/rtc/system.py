@@ -424,7 +424,8 @@ class OpticalSystem:
                 self._stop_radius = ref.stop_radius()
                 return self._stop_radius
             if self.finite_object or self.lens.ray_aiming == 1:
-                self.require_verified("有限物距或近轴瞄准的光阑半径")
+                if self.has_pose:
+                    self.require_verified("变换坐标后的有限物距或近轴瞄准光阑半径")
                 self._stop_radius = self._marginal_stop_height()
                 return self._stop_radius
             ref = self
@@ -541,6 +542,10 @@ class OpticalSystem:
             raise NotImplementedError("tilted system with an entrance pupil at infinity")
 
         def rays(height):
+            if self.lens.ray_aiming and not self.has_pose:
+                from .trace import aimed_exit_probe
+
+                return aimed_exit_probe(self, height, 0., maximum)
             field = np.array([height, -height])
             if self.finite_object:
                 z = np.full(2, -self.object_thickness)
@@ -560,16 +565,17 @@ class OpticalSystem:
                 start = aim(self, *start, zero, zero)
             return _trace_block(self, zero, zero, start=start)
 
+        maximum = max((np.hypot(x, y) for x, y, _ in self.lens.fields), default=0.0)
         height = 0.01
         for _ in range(10):
             block = rays(height)
             directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
-            if not np.any(block.error) and directions[0] @ directions[1] >= 0.9999:
+            cosine = 1 - 2 * directions[0, :2] @ directions[0, :2] if len(directions) == 1 else directions[0] @ directions[1]
+            if not np.any(block.error) and cosine >= 0.9999:
                 break
             height *= 0.1
         else:
             raise NotImplementedError("exit pupil chief rays cannot be traced near the axis")
-        maximum = max((np.hypot(x, y) for x, y, _ in self.lens.fields), default=0.0)
         if 0 < maximum < height:
             block = rays(maximum)
             if np.any(block.error):
@@ -586,12 +592,14 @@ class OpticalSystem:
     def exit_pupil(self) -> tuple[float, float]:
         """出瞳：光阑被其后各面成像。返回 (相对像面的位置, 相对光阑半口径的放大率)。
 
-        同轴且关闭瞄准时，轴旁主光线确定出瞳平面，轴上 Py=0.001 的实光线确定直径。
+        同轴时，轴旁主光线确定出瞳平面，轴上 Py=0.001 的实光线确定直径。
         两条探针都忽略视场渐晕。非同轴位置取两条轴旁主光线的最近处，放大率仍用近轴值。
         """
         if self.stop is None:
             return 0.0, 1.0
-        if not self.has_pose and not self.lens.ray_aiming and self.lens.field_type in ("ANGLE", "OP1", "OP4"):
+        if not self.has_pose and self.lens.field_type in ("ANGLE", "OP1", "OP4"):
+            if self.lens.ray_aiming and any(v for i, v in enumerate(self.lens.pupil_shift) if i not in (0, 3)):
+                raise NotImplementedError("transverse pupil shift or compression in exit pupil probes")
             from .trace import _trace_block, launch
 
             primary = self.primary_system()
@@ -603,7 +611,12 @@ class OpticalSystem:
             if not np.isfinite(z):
                 return z, float("inf")
             px, py = np.zeros(1), np.array([0.001])
-            block = _trace_block(self, px, py, start=launch(self, px, py))
+            if self.lens.ray_aiming:
+                from .trace import aimed_exit_probe
+
+                block = aimed_exit_probe(self, 0., py[0], 0.)
+            else:
+                block = _trace_block(self, px, py, start=launch(self, px, py))
             if block.error[0] or block.n[0, -1] == 0:
                 raise NotImplementedError("exit pupil marginal probe cannot reach the image")
             height = block.y[0, -1] + (z - block.z[0, -1]) * block.m[0, -1] / block.n[0, -1]

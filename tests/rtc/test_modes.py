@@ -46,7 +46,7 @@ def test_finite_conjugate_rays(name):
             np.testing.assert_allclose(actual[:, 3:], expected[:, 10:], atol=1e-9, rtol=0)
         np.testing.assert_allclose(2 * system.pupil_reference()[1], data["operands"]["EPDI"], rtol=1e-9, atol=0)
 
-    if not lens.ray_aiming and lens.field_type in ("ANGLE", "OP1") and not lens.telecentric_object and lens.aperture_type in ("OBNA", "EPD", "FLOA"):
+    if lens.field_type in ("ANGLE", "OP1") and not lens.telecentric_object and lens.aperture_type in ("OBNA", "EPD", "FLOA"):
         op = Operands(system.primary_system())
         np.testing.assert_allclose((op.expp(), op.expd()), [data["operands"][key] for key in ("EXPP", "EXPD")], atol=0, rtol=1e-9)
 
@@ -111,3 +111,11 @@ def test_pupil_power_and_geometric_sampling(name, tmp_path):
     mtf = truth["GeometricMtf"]
     for curve, direction in zip(curves[3], ("Sagittal", "Tangential"), strict=True):
         np.testing.assert_allclose(np.interp(mtf["x"], axis, curve), mtf["y"][direction], rtol=1e-6, atol=1e-15)
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("pupil-*.json")))
+def test_cached_and_shifted_coaxial_exit_pupils(name):
+    truth = read(name)
+    lens = zmx.parse_text(truth["zmx"])
+    op = Operands(OpticalSystem(lens, allow_unverified=True))
+    np.testing.assert_allclose([op.expp(), op.expd()], [truth["operands"][k] for k in ("EXPP", "EXPD")], rtol=1e-9, atol=0)

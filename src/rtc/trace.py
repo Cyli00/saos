@@ -260,3 +260,69 @@ def _trace_block(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None
     out, error, vig, _ = kernel.trace(system.packed(), x0, y0, z0, d)
     return RayBlock(x=out[..., 0], y=out[..., 1], z=out[..., 2], l=out[..., 3], m=out[..., 4], n=out[..., 5], opl=out[..., 6],
                     phase=np.zeros(out.shape[:2]), error=error, vig=vig, surface_index=[it.index for it in system.items])
+
+
+def aimed_exit_probe(system, field, py, maximum):
+    ep, radius = system.pupil_reference()
+    finite = system.finite_object
+    span = ep + system.object_thickness
+    if not np.isfinite(ep) or (finite and span == 0):
+        raise NotImplementedError("exit pupil probe requires a finite entrance pupil separate from the object")
+    zero = np.zeros(1)
+    if finite:
+        obj_y = field if system.lens.field_type == "OP1" else -span * np.tan(np.deg2rad(field))
+        z = np.array([-system.object_thickness])
+        coordinate = (py * radius - obj_y) / span
+        unit = radius / span
+    else:
+        z = np.array([ep])
+        slope = np.tan(np.deg2rad(field))
+        coordinate = py * radius
+        unit = radius
+
+    def start(value):
+        y = np.array([obj_y if finite else value])
+        u = value if finite else slope
+        direction = np.array([[0.0, u, 1.0]]) / np.hypot(1.0, u)
+        return zero, y, z, direction
+
+    target = float(system.aim_target(0., 1.)[1])
+    if target == 0 or unit == 0:
+        raise NotImplementedError("zero stop or pupil radius for the exit pupil probe")
+    shift = system.lens.pupil_shift
+    dz = shift[0] if shift else 0.
+    if abs(dz) > 0:
+        if finite:
+            if span + dz == 0:
+                raise NotImplementedError("pupil shift puts the aiming plane on the object")
+            coordinate = (py * radius - obj_y) / (span + dz)
+        elif maximum > 0:
+            coordinate -= slope * dz * abs(field / maximum)
+    if py and system.lens.aiming_cache:
+        samples = np.array([0., .5, 1.])
+        _, height, _, direction = launched(system, samples * 0, samples, samples * 0, samples * 0, True)
+        values = direction[:, 1] / direction[:, 2] if finite else height
+        diffs = np.diff(values)
+        coordinate = values[0] + py * (2 * diffs[0] + (2 * py - 1) * (diffs[1] - diffs[0]))
+    previous = None
+    old_coordinate = coordinate
+    for _ in range(40):
+        residual = stop_hits(system, *start(coordinate))[1][0] / target - py
+        if not np.isfinite(residual):
+            raise NotImplementedError("exit pupil probe cannot reach the stop")
+        if abs(residual) < 1e-8:
+            break
+        if previous is None:
+            delta = -unit * .5 * residual
+        elif abs(residual - previous) >= 1e-7:
+            delta = -.9999 * residual * (coordinate - old_coordinate) / (residual - previous)
+        else:
+            delta = -unit * (.5 if finite else .25) * residual
+        old_coordinate, previous = coordinate, residual
+        coordinate += delta
+    else:
+        raise NotImplementedError("meridional exit pupil probe did not converge")
+    b = _trace_block(system, zero, zero, start=start(coordinate))
+    if b.error[0]:
+        raise NotImplementedError("meridional exit pupil probe did not reach the image")
+    return b

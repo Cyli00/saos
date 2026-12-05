@@ -565,8 +565,6 @@ def parse_text(text: str, path: str = "") -> Lens:
             lens.ray_aiming = int(parts[2])
             lens.aiming_cache = len(parts) < 5 or parts[4] != "0"
             lens.raw[key] = raw_line.strip()
-            lens.aiming_cache = len(parts) < 5 or parts[4] != "0"
-            lens.raw[key] = raw_line.strip()
         elif key == "PUSH":
             lens.pupil_shift = tuple(float(v) for v in parts[1:])
         elif key == "MNUM":

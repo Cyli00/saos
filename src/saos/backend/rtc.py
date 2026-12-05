@@ -769,8 +769,8 @@ class RtcBackend(Backend):
             out.append("光阑半口径内存变量：AD 与优化终点待对账，导出只保留固定数值")
         if lens.ray_aiming == 1:
             out.append("paraxial ray aiming")
-        if lens.ray_aiming == 2 and lens.aperture_type == "FLOA":
-            out.append("float by stop size with real ray aiming (EXPP and EXPD differ from OpticStudio by about 4e-6)")
+        if lens.ray_aiming and lens.raw.get("RAIM", "").split()[-1:] != ["0"]:
+            out.append("automatic pupil shift after lens edits requires recalibration")
         if lens.ray_aiming == 2 and any(s.mirror for s in lens.surfaces[1:]):
             out.append("mirrors with real ray aiming (rays match OpticStudio on the truth cases only)")
         for surface in lens.surfaces[1:]:
@@ -797,7 +797,7 @@ class RtcBackend(Backend):
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         known = RECONCILED_OPERANDS
-        if self.lens and (any(s.has_pose for s in self.lens.surfaces) or self.lens.ray_aiming or self.lens.field_type not in ("ANGLE", "OP1", "OP4")):
+        if self.lens and (any(s.has_pose for s in self.lens.surfaces) or (self.lens.ray_aiming and not self.lens.pupil_shift) or self.lens.field_type not in ("ANGLE", "OP1", "OP4")):
             known = known - {"EXPP", "EXPD"}
         return sorted(set(used) - known)
 
