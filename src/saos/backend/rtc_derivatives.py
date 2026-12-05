@@ -1146,6 +1146,8 @@ def segment_gradients(p, segment, base, raw, components):
 
 
 def gradients(problem, base, raw, G):
+    if problem.evaluator.stateful:
+        return
     backend = problem.backend
     start = backend.config
     components = {}

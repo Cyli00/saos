@@ -26,30 +26,31 @@ class Fan:
     values: np.ndarray
 
 
-def _intermediate(lens, surface):
-    system = OpticalSystem(lens)
+def intermediate_image(system, surface, *, refocus=True):
+    """按给定结构截取中间像面，可另加平面并放在该面的近轴焦点。"""
     ids = [it.index for it in system.items]
     k = ids.index(surface)
     it = system.items[k]
     if it.is_image:
-        return lens
+        return system.lens
     image = copy.deepcopy(system.lens)
     image.current_config, image.num_configs, image.mce = 1, 1, []
     image.surfaces = [s for s in image.surfaces if s.index <= surface]
     for s, item in zip(image.surfaces[1:], system.items):
         s.thickness = item.thickness
-    h, _, u = seidel.paraxial(system)[0][k]
-    if u == 0:
-        if system.has_pose:
-            raise NotImplementedError(
-                "posed intermediate fan has no finite paraxial focus; the afocal reference plane is unreconciled"
-            )
-        raise ValueError("intermediate group has no finite paraxial focus")
-    image.surfaces[-1].thickness = -h/u
-    medium = next((item.surface.material for item in reversed(system.items[:k+1]) if not item.reflect), None)
-    plane = zmx.Surface(index=surface+1)
-    plane.material = medium
-    image.surfaces.append(plane)
+    if refocus:
+        h, _, u = seidel.paraxial(system)[0][k]
+        if u == 0:
+            if system.has_pose:
+                raise NotImplementedError(
+                    "posed intermediate fan has no finite paraxial focus; the afocal reference plane is unreconciled"
+                )
+            raise ValueError("intermediate group has no finite paraxial focus")
+        image.surfaces[-1].thickness = -h/u
+        medium = next((item.surface.material for item in reversed(system.items[:k+1]) if not item.reflect), None)
+        plane = zmx.Surface(index=surface+1)
+        plane.material = medium
+        image.surfaces.append(plane)
     if system.stop is not None and k < system.stop:
         if system.lens.ray_aiming or system.lens.aperture_type == "OBNA":
             raise NotImplementedError("pre-stop intermediate focus with aiming or object-space NA")
@@ -81,7 +82,7 @@ def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y
         require_focal(lens)
         if kind == "pupil":
             raise ValueError("pupil fan is always evaluated at the stop")
-        lens = _intermediate(lens, surface)
+        lens = intermediate_image(OpticalSystem(lens), surface)
     fields, systems = selection(lens, field, wave)
     rays = max(rays, 5)
     u = np.arange(-rays, rays + 1, dtype=float) / rays

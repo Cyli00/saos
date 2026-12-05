@@ -2131,7 +2131,8 @@ class RtcBackend(Backend):
         if not self.merit:
             return []
         result = self._evaluate_merit()
-        return [{"row": k + 1, "type": r.type, "target": r.target, "weight": r.weight, "value": result.values[k],
+        return [{"row": k + 1, "type": r.type, "target": r.target, "weight": r.weight,
+                 "value": None if k in result.hidden else result.values[k],
                  "contribution": result.contributions[k], **({"error": result.failed[k]} if k in result.failed else {})}
                 for k, r in enumerate(self.merit) if r.type != "BLNK"]
 
