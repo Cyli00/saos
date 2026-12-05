@@ -25,17 +25,18 @@ class _CombinedCriterion(Criterion):
         return np.concatenate(residuals) / np.sqrt(lens.num_configs)
 
 
-def sab_variance(nominal, excursions):
-    """由去活塞波前及公差半宽对应的波前变化估计 SAB 的场分量，单位为波平方。"""
+def sab_variance(nominal_variance, diagonal, linear, cross):
+    """由 CODE V 的 ABC 系数求单场 SAB 残差（波平方）。cross 为上三角的非对角项。"""
     import numpy as np
 
-    diagonal = np.mean(excursions**2, axis=0)
-    linear = 2 * nominal @ excursions / len(nominal)
-    mean = np.mean(nominal**2) + diagonal.sum() / 3
-    # AUT 同轴公差的交叉系数为 2√(Ai Aj)，其平方项乘 1/3。
-    pairs = np.triu_indices(len(diagonal), 1)
-    cross = 4 * np.sum(diagonal[pairs[0]] * diagonal[pairs[1]])
-    spread = 4 / 45 * (diagonal @ diagonal) + (linear @ linear + cross) / 3
+    diagonal, linear, cross = (np.asarray(a, dtype=float) for a in (diagonal, linear, cross))
+    if (diagonal.ndim != 1 or linear.shape != diagonal.shape or
+            cross.shape != (len(diagonal) * (len(diagonal) - 1) // 2,) or
+            not np.isfinite(nominal_variance) or nominal_variance < 0 or np.any(diagonal < 0) or
+            not all(np.isfinite(v).all() for v in (diagonal, linear, cross))):
+        raise ValueError("invalid SAB variance coefficients")
+    mean = nominal_variance + diagonal.sum() / 3
+    spread = 4 / 45 * (diagonal @ diagonal) + (linear @ linear + cross @ cross) / 3
     return float(mean + 2 * np.sqrt(spread))
 
 

@@ -69,6 +69,8 @@ class Variable:
             return f"面{surf}.{self.field}.{TILT_FIELDS[self.param - 1]}"
         if self.field == "semi_diameter":
             return f"面{surf}.半口径"
+        if self.field in ("nd_offset", "vd_offset"):
+            return f"面{surf}.{'折射率偏差' if self.field == 'nd_offset' else '阿贝数偏差'}"
         return f"面{surf}.{'曲率' if self.field == 'curvature' else '圆锥' if self.field == 'conic' else '厚度'}"
 
 

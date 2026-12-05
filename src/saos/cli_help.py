@@ -580,7 +580,8 @@ MERIT_HELP_EPILOG = 'Input: wizard --file JSON object (all fields optional)\n  {
 MERIT_HELP_EPILOG += """
 
 On rtc, {"criterion":"as_built"} combines primary-wavelength RMS wavefront
-with SABR, the CODE V as-built variance criterion for centered tolerances.
+with SABR, the CODE V as-built variance criterion for centered tolerances
+and individual surface decenters.
 The wizard uses 32 rays across the pupil and a merit weight of 100. The
 weight key changes the trade-off. Method "sensitivity" selects ASBL, the RMS
 wavefront change from independent uniform tolerance limits (weight 1).
@@ -588,8 +589,8 @@ Method "tolr" selects the estimated criterion from an OpticStudio TOP file.
 Set file to 1..999 for TOLRnnn.TOP or 0 for TOP.CFG. RTC_ZEMAX_CONFIGS
 selects the directory (default Documents/Zemax/Configs). TOLR Data 0, 1
 and 2 return RSS change, nominal and estimated values respectively.
-The rtc sequential wizard also accepts manufacturing_yield_weight to add
-OpticStudio-style HYLD rays at refracting surfaces."""
+Both sequential wizards accept manufacturing_yield_weight to add HYLD rays
+at refracting surfaces."""
 
 EXEC_HELP_EPILOG = """Input: a Python script defining run(ctx)
   def run(ctx):

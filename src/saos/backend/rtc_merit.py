@@ -272,6 +272,7 @@ class Evaluator:
 
                     try:
                         values[k] = as_built(self.backend, r.int1, r.int2, r.data[0], sab=r.type == "SABR")
+                        self.backend._used.add(r.type)
                     except NotImplementedError as exc:
                         raise unsupported(str(exc), [k + 1]) from exc
                 elif r.type == "TOLR":

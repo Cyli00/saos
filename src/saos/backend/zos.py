@@ -1822,7 +1822,8 @@ class ZosBackend(Backend):
     def merit_wizard(self, settings: dict[str, Any]) -> int:
         if nsc.is_nsc(self.system):
             return self.merit_wizard_nsc(settings)
-        known = {"type", "data", "reference", "rings", "arms", "glass", "air", "start_at", "assume_axial_symmetry"}
+        known = {"type", "data", "reference", "rings", "arms", "glass", "air", "start_at", "assume_axial_symmetry",
+                 "manufacturing_yield_weight"}
         extra = sorted(set(settings) - known)
         if extra:
             raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard settings {extra} unknown; allowed {sorted(known)}")
@@ -1847,6 +1848,39 @@ class ZosBackend(Backend):
             if v is not None and not (isinstance(v, list) and len(v) == 3
                                       and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in v)):
                 raise SaosError(ErrorCode.BAD_ARGS, f"optimization wizard {key} must be [minimum, maximum, edge] numbers, got {v!r}")
+        yield_weight = settings.get("manufacturing_yield_weight", 0)
+        if type(yield_weight) not in (int, float) or not math.isfinite(yield_weight) or yield_weight < 0:
+            raise SaosError(ErrorCode.BAD_ARGS, "manufacturing_yield_weight must be finite and nonnegative")
+        if yield_weight:
+            enums = self.zosapi().Wizards
+            wiz = self.system.MFE.SEQOptimizationWizard2
+            def option(enum, key, default, choices):
+                name = settings.get(key, default).replace(" ", "").lower()
+                for choice in choices:
+                    if choice.lower() == name:
+                        return getattr(enum, choice)
+                raise SaosError(ErrorCode.BAD_ARGS, f"high-yield wizard {key} must be one of {choices}")
+            kind = option(enums.OptimizationTypes, "type", "RMS", ("RMS", "PTV"))
+            criterion = option(enums.CriterionTypes, "data", "Wavefront", ("Wavefront", "Spot", "Angular", "Contrast"))
+            reference = option(enums.ReferenceTypes, "reference", "Centroid", ("Centroid", "ChiefRay", "Unreferenced"))
+            wiz.ResetSettings()
+            wiz.Type, wiz.Criterion, wiz.Reference = kind, criterion, reference
+            wiz.UseGaussianQuadrature = True
+            wiz.Rings, wiz.Arms = rings, getattr(enums.PupilArmsCount, f"Arms_{arms}")
+            wiz.StartAt, wiz.AssumeAxialSymmetry = start_at, symmetric
+            for key in ("glass", "air"):
+                bounds = settings.get(key)
+                prefix = key.title()
+                setattr(wiz, f"Use{prefix}BoundaryValues", bounds is not None)
+                if bounds is not None:
+                    for suffix, value in zip(("Min", "Max", "EdgeThickness"), bounds):
+                        setattr(wiz, prefix + suffix, float(value))
+            if not wiz.IsHighManufacturingYieldAvailable:
+                raise SaosError(ErrorCode.BACKEND_UNSUPPORTED, "high manufacturing yield is unavailable for this lens and criterion")
+            wiz.OptimizeForManufacturingYield = True
+            wiz.ManufacturingYieldWeight = yield_weight
+            wiz.Apply()
+            return int(self.system.MFE.NumberOfOperands)
         wiz = self.system.MFE.SEQOptimizationWizard
 
         def pick(name: str, count_attr: str, getter: str, wanted: str) -> int:
