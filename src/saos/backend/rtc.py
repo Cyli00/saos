@@ -24,6 +24,8 @@ from typing import Any
 
 import numpy as np
 
+from rtc import registry as rtc_registry
+
 from saos.backend.base import DEFAULT_SUBSTITUTE_CATALOG, MATERIAL_MODES, Backend, check_field, check_size, parse_numeric
 from saos.protocol import ErrorCode, SaosError
 
@@ -46,12 +48,16 @@ RAY_OPERANDS = frozenset({"REAX", "REAY", "REAZ", "REAR", "REAA", "REAB", "REAC"
 # 与近轴光线：rtc.seidel，同轴 Standard / Even Asphere 折射面
 SEIDEL_OPERANDS = {"SPHA": "W040", "COMA": "W131", "ASTI": "W222", "FCUR": "W220P", "DIST": "W311"}
 PARAXIAL_OPERANDS = frozenset({*SEIDEL_OPERANDS, "PETC", "PARY", "PATY"})
-SYSTEM_OPERANDS = frozenset({"EFFL", "WFNO", "ISFN", "TOTR", "TTHI", "EPDI", "ENPP", "EXPP", "EXPD", "PETZ", "INDX", "SSAG", "CONF",
-                             *PARAXIAL_OPERANDS})
+BUILTIN_OPERANDS = frozenset({"EFFL", "WFNO", "ISFN", "TOTR", "TTHI", "EPDI", "ENPP", "EXPP", "EXPD", "PETZ", "INDX", "SSAG", "CONF",
+                              *PARAXIAL_OPERANDS})
+# rtc 各模块登记的操作数（rtc.registry），与上面的名字不重叠
+REGISTERED_OPERANDS = rtc_registry.OPERANDS.table()
+SYSTEM_OPERANDS = BUILTIN_OPERANDS | frozenset(REGISTERED_OPERANDS)
 # 其中已与 OpticStudio 批量追迹或操作数实测逐值对过账的（rtc.operands 的说明）；其余按手册定义实现
 # EFFL 对 tests/fixtures/cases/reference.json 的真值到 1e-9；SPHA、COMA、ASTI、FCUR 2026-11-10 真机逐面差 1.3e-15 波。
 # DIST 与 ctx.seidel 整表（SEIDEL）不在内：OpticStudio 的 Seidel 表 W311 与它自己的 DIST 操作数差 3e-3 波
-RECONCILED_OPERANDS = frozenset({"REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR"})
+RECONCILED_OPERANDS = frozenset({"REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR",
+                                 *(name for name, operand in REGISTERED_OPERANDS.items() if operand.reconciled)})
 
 AUTO_SEMI = "automatic semi-diameters (pupil-rim rays of every field and wavelength)"
 # 不依赖自动半口径的操作数：半口径只经三处进入数值，Float By Stop Size 的光阑半口径（定孔径）、浮动孔径的裁切（只改
@@ -139,6 +145,19 @@ def _same(a: float, b: float, tol: float = GEOMETRY_TOL) -> bool:
 def unreconciled(used) -> list[str]:
     """用到的名字里未与 OpticStudio 对账的那些，排好序。/ The names used that are not reconciled with OpticStudio, sorted."""
     return sorted(op for op in used if op not in RECONCILED_OPERANDS)
+
+
+class _Source:
+    """rtc.registry 求值用的镜头与系统来源：当前结构、材料已准入。"""
+
+    def __init__(self, backend: "RtcBackend"):
+        self.backend = backend
+
+    def lens_view(self):
+        return self.backend._lens_view()
+
+    def system(self, wave: int):
+        return self.backend._system(wave)
 
 
 class RtcBackend(Backend):
@@ -1178,8 +1197,9 @@ class RtcBackend(Backend):
     def operand(self, name: str, int1: int, int2: int, data: list[float]) -> float:
         """rtc 能算的操作数（RAY_OPERANDS、SYSTEM_OPERANDS），参数约定同 OpticStudio：光线类 Int1 = 面、Int2 = 波长、
         数据 = Hx、Hy、Px、Py；EFFL、PETZ 的 Int2 = 波长（0 为主波长）；TTHI 的 Int1、Int2 = 首末面；INDX 的 Int1 = 面、
-        Int2 = 波长；SSAG 的 Int1 = 面，数据 = X、Y。其余报 BACKEND_UNSUPPORTED。
-        The operands rtc computes, with OpticStudio's argument conventions; others raise BACKEND_UNSUPPORTED."""
+        Int2 = 波长；SSAG 的 Int1 = 面，数据 = X、Y；rtc.registry 登记的操作数按各自的说明。其余报 BACKEND_UNSUPPORTED。
+        The operands rtc computes, with OpticStudio's argument conventions (rtc.registry operands as each documents);
+        others raise BACKEND_UNSUPPORTED."""
         from rtc import firstorder
         from rtc.operands import Operands
 
@@ -1241,6 +1261,8 @@ class RtcBackend(Backend):
             if op == "CONF":
                 self.select_configuration(int(int1))
                 return 0.0
+            if op in REGISTERED_OPERANDS:
+                return rtc_registry.OPERANDS.evaluate(op, _Source(self), int1, int2, data)
         except NotImplementedError as exc:
             raise _unsupported(f"rtc: {exc}") from exc
         except (ValueError, ZeroDivisionError) as exc:

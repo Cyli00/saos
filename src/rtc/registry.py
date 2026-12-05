@@ -1,0 +1,99 @@
+"""操作数登记表：rtc 各模块按 OpticStudio 评价函数一行的参数约定（Int1、Int2、Data1…Data6）登记的操作数。
+
+求值函数收一个 :class:`Request`，返回一个数。参数不适用（面号越界、光线丢失）时抛 ``ValueError``；镜头带了
+rtc 还不会算的特征时抛 ``NotImplementedError``。saos 的 rtc 后端把这两种分别报成 BAD_ARGS 与 BACKEND_UNSUPPORTED。
+
+``reconciled`` 只在与 OpticStudio 同名操作数逐值对过账（录下了真值、有离线回放测试）之后才设为真。
+登记了操作数的模块列在 :data:`PROVIDERS`，第一次查表时按序导入。
+"""
+
+from __future__ import annotations
+
+import importlib
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Callable, Protocol
+
+if TYPE_CHECKING:
+    from . import zmx
+    from .system import OpticalSystem
+
+PROVIDERS: tuple[str, ...] = ()
+
+
+class Source(Protocol):
+    """求值时的镜头与系统来源，例如 saos 的 rtc 后端。"""
+
+    def lens_view(self) -> zmx.Lens:
+        """当前结构解析后的镜头。"""
+
+    def system(self, wave: int) -> OpticalSystem:
+        """当前结构下第 wave 个波长（从 1 起）的系统。"""
+
+
+@dataclass(frozen=True)
+class Request:
+    source: Source
+    int1: int
+    int2: int
+    data: tuple[float, float, float, float, float, float]
+
+    @property
+    def lens(self) -> zmx.Lens:
+        return self.source.lens_view()
+
+    def wave(self, number: int) -> int:
+        """OpticStudio 的波长编号：0 为主波长。"""
+        lens = self.lens
+        wave = int(number) or lens.primary_wave
+        if not 1 <= wave <= len(lens.active_wavelengths):
+            raise ValueError(f"wavelength {wave} out of range 1–{len(lens.active_wavelengths)}")
+        return wave
+
+    def system(self, number: int = 0) -> OpticalSystem:
+        return self.source.system(self.wave(number))
+
+
+@dataclass(frozen=True)
+class Operand:
+    name: str
+    compute: Callable[[Request], float]
+    reconciled: bool
+    summary: str
+
+
+class Registry:
+    def __init__(self, providers: tuple[str, ...] = ()):
+        self._providers = providers
+        self._table: dict[str, Operand] = {}
+        self._loaded = False
+
+    def register(self, name: str, *, summary: str, reconciled: bool = False):
+        """装饰器：把 ``compute(request) -> float`` 登记为操作数 ``name``。重名报错。"""
+        key = name.upper()
+
+        def wrap(compute: Callable[[Request], float]):
+            if key in self._table:
+                raise ValueError(f"operand {key} is registered twice")
+            self._table[key] = Operand(key, compute, bool(reconciled), summary)
+            return compute
+
+        return wrap
+
+    def table(self) -> dict[str, Operand]:
+        if not self._loaded:
+            self._loaded = True
+            for module in self._providers:
+                importlib.import_module(module, __package__)
+        return dict(self._table)
+
+    def evaluate(self, name: str, source: Source, int1: int, int2: int, data) -> float:
+        operand = self.table().get(name.upper())
+        if operand is None:
+            raise KeyError(f"operand {name.upper()} is not registered")
+        values = [float(v) for v in data][:6]
+        padded = tuple(values + [0.0] * (6 - len(values)))
+        return float(operand.compute(Request(source, int(int1), int(int2), padded)))
+
+
+OPERANDS = Registry(PROVIDERS)
+register = OPERANDS.register

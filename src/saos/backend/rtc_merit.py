@@ -276,7 +276,7 @@ class Evaluator:
                 elif r.type in ARITHMETIC:
                     values[k] = self._arithmetic(r, values)
                 else:
-                    values[k] = float(self.backend.operand(r.type, r.int1, r.int2, r.data[:4]))
+                    values[k] = float(self.backend.operand(r.type, r.int1, r.int2, r.data))
             except SaosError as exc:
                 if exc.code == ErrorCode.BACKEND_UNSUPPORTED:
                     raise
