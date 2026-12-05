@@ -3,6 +3,7 @@
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
+    uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
@@ -297,7 +298,7 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     args = parser.parse_args(argv)
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
@@ -330,6 +331,10 @@ def main(argv: list[str] | None = None) -> int:
         zos.start()
         for record in recorders:
             record(zos)
+        if args.what == "rays":
+            from record_rays import record
+
+            record(zos, args.variants)
         if args.what == "doublet":
             record_doublet(zos)
             print(f"wrote {FIXTURES / 'doublet.json'}")

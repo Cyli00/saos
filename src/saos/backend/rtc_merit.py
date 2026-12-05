@@ -40,11 +40,12 @@ LENS_DATA = frozenset({"CTVA", "CVVA", "COVA", "PMVA"})
 ARITHMETIC = frozenset({"OPVA", "SUMM", "DIFF", "PROD", "DIVI", "ABSO", "SQRT", "CONS"})
 BINARY = {"SUMM": operator.add, "DIFF": operator.sub, "PROD": operator.mul, "DIVI": operator.truediv}
 # 相对主光线（逐条有定义）与相对质心（按同组行求质心）的像差行
-CHIEF_ABERRATIONS = frozenset({"TRAR", "TRAX", "TRAY", "TRAD", "TRAE", "ANAR", "ANAX", "ANAY", "OPDC"})
-GROUP_ABERRATIONS = frozenset({"TRAC", "TRCX", "TRCY", "ANAC", "ANCX", "ANCY", "OPDX", "OPDM"})
+CHIEF_ABERRATIONS = frozenset({"TRAR", "TRAX", "TRAY", "ANAR", "ANAX", "ANAY", "OPDC"})
+ANGULAR_GROUPS = frozenset({"ANAC", "ANCX", "ANCY"})
+GROUP_ABERRATIONS = ANGULAR_GROUPS | frozenset({"TRAC", "TRCX", "TRCY", "OPDX", "OPDM"})
 # 质心参考的光斑行：OpticStudio 对同一视场的各波长用同一个复色质心（2026-11-14 真机，sequential 上 Spot Radius/X/Y
 # 三种向导：按波长各求质心差到 3.7e-4 mm，改为全部波长的行按行权重求一个质心后差 1e-14 mm）
-SPOT_GROUPS = frozenset({"TRAC", "TRCX", "TRCY", "ANAC", "ANCX", "ANCY"})
+SPOT_GROUPS = ANGULAR_GROUPS | frozenset({"TRAC", "TRCX", "TRCY"})
 ABERRATIONS = CHIEF_ABERRATIONS | GROUP_ABERRATIONS
 CONTRAST = frozenset({"MECS", "MECT"})
 WAVEFRONT = frozenset({"OPDC", "OPDX", "OPDM"})
@@ -187,7 +188,7 @@ class Evaluator:
 
         wanted, wavefront = {}, set()
         for row in rows[lo:hi]:
-            if row.type in ABERRATIONS or row.type in RAY_OPERANDS:
+            if row.type in ABERRATIONS or row.type in RAY_OPERANDS or row.type == "TRAD":
                 key = self._key(row)
                 points = wanted.setdefault(key, {(0.0, 0.0): 0})
                 point = (float(row.params[4]), float(row.params[5]))
@@ -215,7 +216,10 @@ class Evaluator:
             raise unsupported(f"rtc does not compute merit operands {names} (rows {bad[:20]}); it has {sorted(known - INERT)}. "
                               "Replace those rows, or run this merit function on an OpticStudio instance", bad)
         for k, r in enumerate(rows, 1):
-            if r.type in ABERRATIONS and (r.int1 != 0 or r.int2 < 1):
+            if r.type in {"ANAR", "ANAX", "ANAY", "TRAD", "TRAE"}:
+                if r.int1 != 0 or r.int2 < 0:
+                    raise unsupported(f"row {k} {r.type} requires Int1 = 0 and a nonnegative wavelength number", [k])
+            elif r.type in ABERRATIONS and (r.int1 != 0 or r.int2 < 1):
                 raise unsupported(f"row {k} {r.type}: rtc computes these rows with Int1 = 0 and one wavelength (Int2 ≥ 1); rebuild the "
                                   "rows with saos opt merit wizard on the rtc instance", [k])
             if r.type in BOUNDARY and BOUNDARY[r.type][0] == "OPVA" or r.type in ("OPVA", "ABSO", "SQRT"):
@@ -250,6 +254,7 @@ class Evaluator:
         from saos.backend.rtc import RAY_OPERANDS
 
         traces = self._traces(segment)
+        trad_y = 0.0
         try:
             contrast = self._contrast(rows, segment)
         except NotImplementedError as exc:
@@ -259,6 +264,16 @@ class Evaluator:
             try:
                 if r.type in INERT:
                     values[k] = 0.0
+                elif r.type == "TRAD":
+                    entry = traces[self._key(r)]
+                    i = entry["index"][tuple(r.data[2:4])]
+                    if entry["block"].error[i] or not np.isfinite(entry["cy"]):
+                        trad_y = math.nan
+                        raise ValueError("TRAD ray or reference lost")
+                    values[k] = float(entry["x"][i] - entry["cx"])
+                    trad_y = float(entry["y"][i] - entry["cy"])
+                elif r.type == "TRAE":
+                    values[k] = trad_y
                 elif r.type in CONTRAST:
                     values[k] = contrast[k]
                 elif r.type in ABERRATIONS:
@@ -409,6 +424,9 @@ class Evaluator:
         if r.type in WAVEFRONT:
             if not entry["opd_ok"][i]:
                 raise ValueError(entry.get("opd_error") or f"ray (Hx {key[1]}, Hy {key[2]}, Px {r.data[2]}, Py {r.data[3]}) does not reach the image")
+        elif r.type in ANGULAR_GROUPS:
+            if entry["block"].error[i]:
+                raise ValueError("angular aberration ray lost")
         elif not entry["ok"][i] or not entry["chief_ok"]:
             raise ValueError(f"ray (Hx {key[1]}, Hy {key[2]}, Px {r.data[2]}, Py {r.data[3]}) or its chief ray does not reach the image")
         if r.type == "OPDC":
@@ -524,7 +542,8 @@ def _group_reference(rows, group: list[int], entry, kind: str, entry_of=None):
     axial = rows[group[0]].data[:2] == [0., 0.]
     if kind in SPOT_GROUPS:
         x, y = ("l", "m") if kind.startswith("AN") else ("x", "y")
-        ref = (0.0 if mirrored else float(np.average(column(x), weights=w)),
+        mirror_x = rows[group[0]].data[0] == 0. if kind in ANGULAR_GROUPS else mirrored
+        ref = (0.0 if mirror_x else float(np.average(column(x), weights=w)),
                0.0 if mirrored and axial else float(np.average(column(y), weights=w)))
     elif kind == "OPDM":
         ref = (float(np.average(column("opd"), weights=w)), 0., 0.)
