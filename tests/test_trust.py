@@ -25,11 +25,11 @@ CLEAN = {"title": "clean singlet", "aperture": {"type": "entrance_pupil_diameter
          "surfaces": [{"radius": 50, "thickness": 5, "material": {"model": {"nd": 1.5168, "vd": 64.17}}, "stop": True, "semi_diameter": 6},
                       {"radius": -50, "thickness": 47, "semi_diameter": 6}],
          "image": {"semi_diameter": 5}}
-# REAY 已对账，TOTR 没有（rtc.RECONCILED_OPERANDS）
+# REAY 已对账，DIST 没有（rtc.RECONCILED_OPERANDS）
 REAY = {"type": "REAY", "int1": 2, "int2": 1, "data": [0, 1, 0, 1]}
-TOTR = {"type": "TOTR"}
-# 两个脚本判定经 ctx.memo 共用同一次 TOTR：第二个从缓存取值，也要算用了 TOTR
-MEMO_SCRIPT = "def run(ctx):\n    return ctx.memo('length', lambda: ctx.op('TOTR'))\n"
+DIST = {"type": "DIST"}
+# 两个脚本判定经 ctx.memo 共用同一次 DIST：第二个从缓存取值，也要算用了 DIST
+MEMO_SCRIPT = "def run(ctx):\n    return ctx.memo('distortion', lambda: ctx.op('DIST'))\n"
 
 
 def call(daemon, op, **args):
@@ -53,13 +53,13 @@ def test_a_command_result_says_how_far_its_number_can_be_trusted(saos_home):
     daemon, job = _rtc_job()
     ray = call(daemon, "lens.operand", job=job.id, **REAY)["result"]
     assert ray["trust"] == "reconciled" and ray["computed_by"]["operands_unverified"] == []
-    focal = call(daemon, "lens.operand", job=job.id, **TOTR)["result"]
-    assert focal["trust"] == "unreconciled" and focal["computed_by"]["operands_unverified"] == ["TOTR"]
+    focal = call(daemon, "lens.operand", job=job.id, **DIST)["result"]
+    assert focal["trust"] == "unreconciled" and focal["computed_by"]["operands_unverified"] == ["DIST"]
 
 
 def test_an_operand_used_by_one_request_does_not_mark_the_next(saos_home):
     daemon, job = _rtc_job()
-    assert call(daemon, "lens.operand", job=job.id, **TOTR)["ok"]
+    assert call(daemon, "lens.operand", job=job.id, **DIST)["ok"]
     source = "def run(ctx):\n    return ctx.op('REAY', 2, 1, 0, 1, 0, 1)\n"
     out = call(daemon, "script.exec", job=job.id, name="ray", source=source)["result"]
     assert out["trust"] == "reconciled" and out["computed_by"]["operands_unverified"] == []
@@ -159,7 +159,7 @@ def test_each_check_item_is_graded_by_what_it_used(saos_home):
     daemon, job = _rtc_job()
     (job.root / "checks").mkdir(exist_ok=True)
     (job.root / "checks" / "focal.py").write_text(MEMO_SCRIPT, encoding="utf-8")
-    data = {"schema": 2, "constants": [_bounded("ray", {"operand": REAY}), _bounded("focal", {"operand": TOTR}),
+    data = {"schema": 2, "constants": [_bounded("ray", {"operand": REAY}), _bounded("focal", {"operand": DIST}),
                                        _bounded("memo_a", {"script": "checks/focal.py"}), _bounded("memo_b", {"script": "checks/focal.py"}),
                                        _bounded("mtf", {"operand": {"type": "MTHA"}})],
             "objectives": [{"id": "height", "description": "height", "check": {"operand": REAY}, "origin": "user",
@@ -172,13 +172,13 @@ def test_each_check_item_is_graded_by_what_it_used(saos_home):
     result = reply["result"]
     items = {i["id"]: i for i in result["items"]}
     assert items["ray"]["trust"] == "reconciled" and "operands_unverified" not in items["ray"]
-    assert items["focal"]["trust"] == "unreconciled" and items["focal"]["operands_unverified"] == ["TOTR"]
+    assert items["focal"]["trust"] == "unreconciled" and items["focal"]["operands_unverified"] == ["DIST"]
     assert items["memo_a"]["trust"] == items["memo_b"]["trust"] == "unreconciled"
-    assert items["memo_b"]["operands_unverified"] == ["TOTR"]
+    assert items["memo_b"]["operands_unverified"] == ["DIST"]
     # rtc 算不了的项没有数
     assert items["mtf"]["trust"] == "refused" and result["backend_unsupported"] == ["mtf"]
     assert result["trust"] == "unreconciled"
-    assert result["environment"]["provenance"] == {"unverified": [], "operands_unverified": ["TOTR"]}
+    assert result["environment"]["provenance"] == {"unverified": [], "operands_unverified": ["DIST"]}
 
 
 def test_old_ledger_records_get_their_level_on_reading_and_the_file_stays(tmp_path):
@@ -209,10 +209,10 @@ def _clean_file(tmp_path):
 def test_measure_grades_each_item_in_its_own_process_without_the_daemon(tmp_path):
     from saos import measure
 
-    out = measure.run(_clean_file(tmp_path), [{"operand": REAY}, {"operand": TOTR}, {"operand": {"type": "MTHA"}}])
-    ray, length, mtf = out["items"]
+    out = measure.run(_clean_file(tmp_path), [{"operand": REAY}, {"operand": DIST}, {"operand": {"type": "MTHA"}}])
+    ray, distortion, mtf = out["items"]
     assert out["computed_by"]["unverified"] == [] and ray["trust"] == "reconciled"
-    assert length["trust"] == "unreconciled" and length["operands_unverified"] == ["TOTR"]
+    assert distortion["trust"] == "unreconciled" and distortion["operands_unverified"] == ["DIST"]
     assert mtf["trust"] == "refused" and mtf["value"] is None and "MTHA" in mtf["error"]
     with pytest.raises(SaosError) as err:
         measure.run(_clean_file(tmp_path), [{"script": "checks/x.py"}])
@@ -225,12 +225,12 @@ def test_measure_runs_a_jobs_demand_checks_item_by_item(saos_home, tmp_path):
     job = jobs.create_job("measure")
     data = {"schema": 2, "constants": [], "objectives": [
         {"id": "height", "description": "height", "check": {"operand": REAY}, "origin": "user", "must": {"max": 1e6}, "scale": 1.0, "source": "user"},
-        {"id": "length", "description": "length", "check": {"operand": TOTR}, "origin": "user", "must": {"max": 1e6}, "scale": 1.0, "source": "user"}],
+        {"id": "length", "description": "length", "check": {"operand": {"type": "TOTR"}}, "origin": "user", "must": {"max": 1e6}, "scale": 1.0, "source": "user"}],
         "summary": "measure"}
     (job.root / "sources" / "demand.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     demand._PREPARED.clear()
     rows = {r["id"]: r for r in measure.run(_clean_file(tmp_path), [], job_root=job.root, demand=True)["demand"]}
-    assert rows["height"]["trust"] == "reconciled" and rows["length"]["trust"] == "unreconciled"
+    assert rows["height"]["trust"] == "reconciled" and rows["length"]["trust"] == "reconciled"
     assert rows["length"]["value"] == pytest.approx(52.0)
 
 
@@ -242,7 +242,7 @@ def test_measure_and_the_daemon_give_the_same_numbers_for_the_same_lens(saos_hom
     (job.root / "checks").mkdir(exist_ok=True)
     (job.root / "checks" / "focal.py").write_text(MEMO_SCRIPT, encoding="utf-8")
     spot = {"metric": {"id": "spot", "params": {"fields": [[0, 0], [0, 1]]}, "pick": "rms_radius"}}
-    data = {"schema": 2, "constants": [_bounded("ray", {"operand": REAY}), _bounded("focal", {"operand": TOTR}),
+    data = {"schema": 2, "constants": [_bounded("ray", {"operand": REAY}), _bounded("focal", {"operand": DIST}),
                                        _bounded("script", {"script": "checks/focal.py"}), _bounded("spot", spot),
                                        _bounded("efl", {"metric": {"id": "efl"}}), _bounded("mtf", {"operand": {"type": "MTHA"}})],
             "objectives": [{"id": "height", "description": "height", "check": {"operand": REAY}, "origin": "user",

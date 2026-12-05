@@ -26,7 +26,7 @@ STATUS = {
                    "and 1e-6 mm, degree, wave, fraction or percentage point (1e-8 for radians and direction cosines), "
                    "with no systematic growth with aberration, field, power or sampling and either classification "
                    "permitted within 1 nm of an aperture, obscuration or spider edge."),
-    "unreconciled": "rtc computes it from the manual's definition, not yet compared with OpticStudio; results list it in "
+    "unreconciled": "rtc computes a value whose OpticStudio replay coverage or accuracy is insufficient; results list it in "
                     "computed_by (rounds: provenance) and the delivered round is re-measured on OpticStudio",
     "refused": "rtc answers BACKEND_UNSUPPORTED and gives no approximate number; a lens holding it computes on OpticStudio "
                "(backend_switch.stayed) and holds a licence while it does",
@@ -166,6 +166,7 @@ def _probes() -> dict[str, dict[str, Callable[[dict[str, Any]], None]]]:
             "automatic_semi_diameter": lambda p: p["surfaces"][1].pop("semi_diameter"),
             "mirror": _mirror(),
             "mirror_on_evenaspheric": _mirror("EvenAspheric"),
+            "mirror_on_biconic": _mirror("Biconic"),
             "decenter_tilt": lambda p: p["surfaces"][0].update(decenter_tilt={"before": {"tilt_x": 5}, "after": "reverse"}),
             "configurations_thickness": _zoom,
             "thermal": _thermal,

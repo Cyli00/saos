@@ -43,7 +43,7 @@ FIELD_NAMES = {"ANGLE": "Angle", "OP1": "ObjectHeight", "OP2": "ParaxialImageHei
 # 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）
 RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "PARAXIAL", "COORDBRK",
                     *rtc_lens.SURFACE_TYPES)
-MIRROR_TYPES = {"STANDARD", "RETROREF"}
+MIRROR_TYPES = {"STANDARD", "RETROREF", "EVENASPH", "BICONICX"}
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
@@ -64,6 +64,8 @@ SYSTEM_OPERANDS = BUILTIN_OPERANDS | frozenset(REGISTERED_OPERANDS)
 # EFFL 对 tests/fixtures/cases/reference.json 的真值到 1e-9；SPHA、COMA、ASTI、FCUR 2026-11-10 真机逐面差 1.3e-15 波。
 # DIST 与 ctx.seidel 整表（SEIDEL）不在内：OpticStudio 的 Seidel 表 W311 与它自己的 DIST 操作数差 3e-3 波
 RECONCILED_OPERANDS = frozenset({"RAED", "REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR",
+                                 "REAR", "RANG", "REAZ", "REAA", "REAB", "RAGX", "RAGY", "RAGZ", "RAGA", "RAGB", "RAGC",
+                                 "TOTR", "TTHI", "ISFN", "WFNO", "EPDI", "ENPP", "PETZ", "PETC", "PARY", "PATY",
                                  *(name for name, operand in REGISTERED_OPERANDS.items() if operand.reconciled)})
 
 AUTO_SEMI = "automatic semi-diameters (pupil-rim rays of every field and wavelength)"
@@ -374,7 +376,7 @@ class RtcBackend(Backend):
             if s.aperture_code not in SURFACE_APERTURES.values():
                 out.append(f"surface {s.index} aperture code {s.aperture_code} (not reconciled with OpticStudio)")
             if s.mirror and s.type.upper() not in MIRROR_TYPES:
-                out.append(f"surface {s.index} is a {s.type} mirror (only Standard and Retro Reflect are reconciled as mirrors)")
+                out.append(f"surface {s.index} is a {s.type} mirror (reconciled mirror types: {sorted(MIRROR_TYPES)})")
             if s.type.upper() == "PARAXIAL" and mirrors and mirrors[0] < s.index:
                 out.append(f"surface {s.index} is a paraxial surface after a mirror (not reconciled with OpticStudio)")
             if s.type.upper() not in RECONCILED_TYPES:
@@ -841,11 +843,20 @@ class RtcBackend(Backend):
 
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
+        used = set(used)
         known = RECONCILED_OPERANDS
         lens = self.lens
         if lens and math.isfinite(lens.surface(0).thickness):
             known = known - {"GENC", "GENF"}
         if lens:
+            types = {s.type.upper() for s in lens.surfaces}
+            if types & {"ELLIGRAT", "ELLIGRA2", "VARLSGRT"}:
+                known = known - {"EXPD"}
+            if {"PARY", "PATY"}.intersection(used):
+                system = self._system(lens.primary_wave)
+                if (types & {"CONJUGAT", "ELLIGRAT", "VARLSGRT"} or
+                        any(getattr(it.shape, "real_paraxial_operand", False) for it in system.items)):
+                    known = known - {"PARY", "PATY"}
             posed = any(s.has_pose for s in lens.surfaces)
             if posed and not self._system(lens.primary_wave).posed_exit_probe:
                 known = known - {"EXPD"}
@@ -855,7 +866,7 @@ class RtcBackend(Backend):
             if (lens.aperture_type == "CONE" and math.isfinite(lens.surface(0).thickness)
                     and lens.apodization == "CosineCubed"):
                 known = known - {"EXPD"}
-        return sorted(set(used) - known)
+        return sorted(used - known)
 
     def provenance(self, single: bool = False) -> dict[str, Any]:
         """脚本结果的来源记录：后端身份、未对账的计算路径、用到的未对账操作数；取走后清空操作数记录。single 为真时
@@ -1876,7 +1887,7 @@ class RtcBackend(Backend):
         kind = rtc_lens.TYPES.get(rtc_lens._type_key(str(surface_type)))
         s = lens.surface(index)
         if s.mirror and kind not in MIRROR_TYPES:
-            raise _unsupported(f"surface {index} is a mirror; only Standard and Retro Reflect are reconciled as mirrors")
+            raise _unsupported(f"surface {index} is a mirror; reconciled mirror types: {sorted(MIRROR_TYPES)}")
         if kind not in self.SURFACE_TYPES or s.type.upper() not in self.SURFACE_TYPES:
             raise _unsupported(f"rtc switches among {sorted(self.SURFACE_TYPES.values())}; surface {index} is {s.type}, "
                                f"asked for {surface_type}")

@@ -256,3 +256,30 @@ def strehl(zos):
 
 
 GROUPS["strehl"] = strehl
+
+
+def operand_rays(zos):
+    import gzip
+    from tempfile import TemporaryDirectory
+
+    name = "operand-rays.json.gz"
+    records = json.loads(gzip.decompress((DIRECTORY / name).read_bytes()))
+    with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        path = Path(folder) / "case.zmx"
+        for record in records:
+            path.write_text(record["zmx"], encoding="utf-16")
+            zos.load(path)
+            for row in record["rows"]:
+                op, surf, wave, params, _ = row
+                row[-1] = zos.operand(op, surf, wave, params)
+            if "mirror" in record:
+                samples, _, analyses = record["mirror"]
+                traced = zos.trace_batch(samples, zos.surface_count() - 1)
+                record["mirror"][1] = [getattr(traced, k).tolist() for k in ("x", "y", "z", "l", "m", "n", "error", "vignette")]
+                for row in analyses:
+                    analysis, settings, _ = row
+                    row[-1] = zos.analysis(analysis, settings, path.with_suffix(".txt"))["grids"]
+    save(name, gzip.compress(json.dumps(records, allow_nan=False, separators=(",", ":")).encode(), mtime=0))
+
+
+GROUPS["operand-rays"] = operand_rays
