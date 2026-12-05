@@ -306,8 +306,6 @@ class RtcBackend(Backend):
             out.append(f"field type {lens.field_type} (rtc has angles, and object heights with a finite object)")
         if lens.aperture_type in ("OBNA", "CONE") and not finite:
             out.append("object space NA with the object at infinity")
-        if lens.aperture_type == "CONE" and lens.apodization == "CosineCubed":
-            out.append("cosine-cubed apodization changes object cone angle launch")
         if lens.telecentric_object and (not finite or lens.field_type in ("ANGLE", "OP4") or lens.ray_aiming
                 or lens.aperture_type not in ("OBNA", "CONE", "WFNO")):
             out.append("incompatible telecentric object-space settings")

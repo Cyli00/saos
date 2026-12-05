@@ -115,15 +115,17 @@ def _normalize(v):
     return v / np.sqrt(np.sum(v * v, axis=-1, keepdims=True))
 
 
-def cone_direction(tx, ty, px, py, half_angle):
+def cone_direction(tx, ty, px, py, half_angle, solid_angle):
     """物方锥角按瞳半径线性分配角度，局部 y 轴在主光线与全局 x 轴的公垂方向。"""
     tx, ty, px, py = np.broadcast_arrays(tx, ty, px, py)
     chief = _normalize(np.stack((tx, ty, np.ones_like(tx)), axis=-1))
     ey = _normalize(np.cross(chief, [1, 0, 0]))
     ex = np.cross(ey, chief)
     angle = np.deg2rad(half_angle)
-    theta = angle * np.hypot(px, py)
-    return chief * np.cos(theta)[..., None] + (px[..., None]*ex + py[..., None]*ey) * (angle*np.sinc(theta/np.pi))[..., None]
+    rho = np.hypot(px, py)
+    theta = 2 * np.arcsin(rho * np.sin(angle / 2)) if solid_angle else angle * rho
+    radial = np.divide(np.sin(theta), rho, out=np.zeros_like(rho, dtype=float), where=rho != 0)
+    return chief * np.cos(theta)[..., None] + (px[..., None]*ex + py[..., None]*ey) * radial[..., None]
 
 
 def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
@@ -145,7 +147,7 @@ def launch(system: OpticalSystem, px, py, hx=0.0, hy=0.0):
         if span == 0:
             raise NotImplementedError("object coincides with the entrance pupil")
         if system.lens.aperture_type == "CONE":
-            d = cone_direction(-xo / span, -yo / span, px, py, system.lens.aperture_value)
+            d = cone_direction(-xo / span, -yo / span, px, py, system.lens.aperture_value, system.lens.apodization == "CosineCubed")
         else:
             d = _normalize(np.stack([(px * r - xo) / span, (py * r - yo) / span, np.ones_like(xo)], axis=-1))
         return xo.astype(float).copy(), yo.astype(float).copy(), z0, d

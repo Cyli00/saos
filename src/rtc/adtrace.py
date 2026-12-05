@@ -249,7 +249,7 @@ def _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_ai
         tx, ty = -x0 / span, -y0 / span
         dtx, dty = -(dxo + tx[:, None] * dz_ep) / span, -(dyo + ty[:, None] * dz_ep) / span
         d = cone_direction(tx[:, None] + 1e-30j*dtx, ty[:, None] + 1e-30j*dty,
-                           qx[:, None], qy[:, None], system.lens.aperture_value)
+                           qx[:, None], qy[:, None], system.lens.aperture_value, system.lens.apodization == "CosineCubed")
         seed[:, :P, 3:6] = d.imag / 1e-30
         return seed
     vx, vy, vz = qx * r - x0, qy * r - y0, np.full(n_ray, z_ep) - z0

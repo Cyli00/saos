@@ -98,6 +98,10 @@ def record(zos, names, ctx, trace_rows):
         p = settings("entrance_pupil_diameter", "object_height", "off")
         p["apodization"] = {"type": kind, **({"factor": 0.7} if kind == "gaussian" else {})}
         cases[kind] = p
+    p = settings("object_cone_angle", "object_height", "off")
+    p["aperture"]["value"] = 10
+    p["apodization"] = {"type": "cosine_cubed"}
+    cases["cosine-cone"] = p
     for distance in (0, -30):
         for aperture in ("entrance_pupil_diameter", "object_na", "float_by_stop"):
             p = settings(aperture, "object_height", "off")
@@ -162,7 +166,7 @@ def record(zos, names, ctx, trace_rows):
                 with tempfile.TemporaryDirectory() as folder:
                     truth["afocal"]["geometry"] = afocal_geometry({k: zos.analysis(k, {"Field": 3, "Wavelength": 2, "SampleSize": "S_32x32", **v},
                                                                                  Path(folder) / f"{k}.txt") for k, v in opts.items()})
-        if name in ("uniform", "gaussian", "cosine_cubed"):
+        if name in ("uniform", "gaussian", "cosine_cubed", "cosine-cone"):
             with tempfile.TemporaryDirectory() as folder:
                 truth["photometry"] = record_apodization(zos, ctx.surface(-1), Path(folder) / "analysis.txt")
         with tempfile.NamedTemporaryFile("w", dir=OUTPUT, suffix=".tmp", encoding="utf-8", delete=False) as f:

@@ -52,7 +52,7 @@ def test_finite_conjugate_rays(name):
     assert op.expd() == pytest.approx(data["operands"]["EXPD"], rel=1e-9, abs=0.)
 
 
-@pytest.mark.parametrize("name", ["entrance_pupil_diameter-angle-real", "object_na-object_height-real", "object_na-angle-paraxial",
+@pytest.mark.parametrize("name", ["cosine-cone", "entrance_pupil_diameter-angle-real", "object_na-object_height-real", "object_na-angle-paraxial",
                                   "vignetting", "object_na-distance--30", "float_by_stop-distance-0", "tele-working_f_number", "tele-object_cone_angle",
                                   "object_cone_angle", "working_f_number", "paraxial_image_height-radial-85",
                                   "paraxial_image_height-radial-inf", "real_image_height-radial-85", "real_image_height-radial-inf"])
@@ -89,7 +89,7 @@ def test_theodolite_prescription_edit_and_native_round_trip(tmp_path):
     np.testing.assert_allclose(result.y, expected[:, 8], atol=1e-9, rtol=0)
 
 
-@pytest.mark.parametrize("name", ["uniform", "gaussian", "cosine_cubed"])
+@pytest.mark.parametrize("name", ["uniform", "gaussian", "cosine_cubed", "cosine-cone"])
 def test_pupil_power_and_geometric_sampling(name, tmp_path):
     from rtc.analysis.energy import geometric_encircled_energy, geometric_mtf_curve
     from rtc.analysis.spot import standard_spot

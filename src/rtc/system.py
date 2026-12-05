@@ -686,15 +686,13 @@ class OpticalSystem:
             return np.ones_like(rho2, dtype=float)
         if self.lens.apodization == "Gaussian":
             return np.exp(-2 * self.lens.apodization_factor * rho2)
-        if self.lens.aperture_type == "CONE":
-            return np.cos(np.deg2rad(self.lens.aperture_value) * np.sqrt(rho2))**3
         z, radius = self.pupil_reference()
         return (1 + rho2 * (radius / (self.object_thickness + z))**2)**-1.5
 
     def equal_flux_pupil(self, pupil):
         """点列和几何 MTF 的等功率样点，用径向累积功率的逆函数变换单位圆。"""
         kind = self.lens.apodization
-        if kind == "Uniform" or (kind == "Gaussian" and self.lens.apodization_factor == 0):
+        if kind == "Uniform" or (kind == "Gaussian" and self.lens.apodization_factor == 0) or (kind == "CosineCubed" and self.lens.aperture_type == "CONE"):
             return pupil
         area = np.clip(np.sum(pupil*pupil, axis=1), 0., 1.)
         if kind == "Gaussian":
@@ -702,8 +700,6 @@ class OpticalSystem:
             with np.errstate(divide="ignore"):
                 mapped = -np.logaddexp(np.log1p(-area), np.log(area)-rate) / rate
         else:
-            if self.lens.aperture_type == "CONE":
-                raise NotImplementedError("equal-flux cosine-cubed sampling with object cone angle")
             z, radius = self.pupil_reference()
             a = (radius / (self.object_thickness + z))**2
             if not a:
