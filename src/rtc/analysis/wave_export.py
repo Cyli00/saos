@@ -6,10 +6,10 @@ import re
 
 import numpy as np
 
-from . import wavefront, zernike
+from . import diffraction, huygens, wavefront, zernike
 
 KINDS = {f"Zernike{kind.title()}Coefficients": kind for kind in ("fringe", "standard", "annular")}
-NAMES = ("WavefrontMap", *KINDS, "ZernikeCoefficientsVsField")
+NAMES = ("FftMtf", "FftPsf", "HuygensPsf", "HuygensMtf", "WavefrontMap", *KINDS, "ZernikeCoefficientsVsField")
 LABELS = {-8: "Peak to Valley (to centroid)", -7: "Peak to Valley (to chief)", -5: "RMS (to chief)",
           -4: "RMS (to centroid)", -3: "Variance", -2: "Strehl Ratio (Est)", -1: "RMS fit error", 0: "Maximum fit error"}
 
@@ -84,8 +84,139 @@ def _field_series(source, options):
             "series": [{"description": mode, "x_label": "Field", "x": fields.tolist(), "y": series}]}, "\n".join(rows) + "\n"
 
 
+def _fft(name, source, options):
+    lens = source.lens_view()
+    psf = name == "FftPsf"
+    allowed = {"Field", "Wavelength", "SampleSize", "Type", "Surface", "UsePolarization"}
+    allowed.update({"ImageDelta", "Normalize", "OutputSize"} if psf else {"ShowDiffractionLimit", "MaximumFrequency"})
+    if extra := options.keys() - allowed:
+        raise ValueError(f"unknown {name} settings {sorted(extra)}")
+    if options.get("Surface", "Image") not in ("Image", "image", len(lens.surfaces)-1) or _boolean(options, "UsePolarization"):
+        raise NotImplementedError("FFT analyses support the unpolarized image surface")
+    field = options.get("Field", int(psf))
+    wave = options.get("Wavelength", 0)
+    for key, value, lower, upper in (("Field", field, int(psf), len(lens.fields)), ("Wavelength", wave, 0, len(lens.active_wavelengths))):
+        if isinstance(value, bool) or not isinstance(value, int) or not lower <= value <= upper:
+            raise ValueError(f"{key} must be an integer from {lower} to {upper}")
+    waves = [(source.system(wave), 1.)] if wave else [(source.system(i), wt) for i, (_, wt) in enumerate(lens.active_wavelengths, 1) if wt > 0]
+    if not waves:
+        raise ValueError("no wavelength with positive weight")
+    scales = waves[0][0]._field_scale()
+    fields = [tuple(v/scale if scale else 0. for v, scale in zip(row, scales)) for row in lens.fields]
+    size = str(options.get("SampleSize", "PsfS_512x512" if psf else "S_64x64"))
+    n = int(size) if size.isdecimal() else _size(size.removeprefix("Psf") if psf else size)
+    if n not in (16, 32, 64, 128, 256, 512, 1024):
+        raise NotImplementedError("FFT sampling must be a power of two from 16 to 1024")
+    kind = options.get("Type", "Linear" if psf else "Modulation")
+    if not psf and kind not in ("Modulation", "Real", "Imaginary", "SquareWave"):
+        raise NotImplementedError(f"unsupported FFT MTF type {kind}")
+    out = {"backend": "rtc", "status": "ok", "header": [name], "messages": [], "series": [], "grids": [], "problems": [],
+           "message": None, "text_file": False, "settings": {"Field": field, "Wavelength": wave, "SampleSize": size, "Type": kind}}
+    if psf:
+        delta = float(options.get("ImageDelta", 0.))
+        m = _size(str(options.get("OutputSize", f"PsfS_{2*n}x{2*n}")).removeprefix("Psf"))
+        normalize = _boolean(options, "Normalize")
+        try:
+            values, dx = diffraction.fft_image(waves, *fields[field-1], n=n, delta=delta, output=m, normalize=normalize,
+                                                kind=kind, polychromatic=wave == 0, experimental=True)
+        except diffraction.Undersampled as exc:
+            out.update(status="empty", message=str(exc), messages=[str(exc)])
+            return out, None
+        step = max(1, (m+255)//256)
+        values = values[::step, ::step]
+        out["settings"].update(ImageDelta=delta, OutputSize=f"PsfS_{m}x{m}", Normalize=normalize)
+        out["grids"].append({"description": "Normalized" if normalize else "Values are not normalized.",
+                             "nx": m, "ny": m, "dx": dx, "dy": dx, "min_x": -(m//2-1)*dx, "min_y": -(m//2-1)*dx,
+                             "value_label": "None", "step": step, "values": values.tolist(),
+                             "stats": {"min": values.min(), "max": values.max(), "mean": values.mean()}})
+    else:
+        top = options.get("MaximumFrequency", 0.)
+        if isinstance(top, bool) or not isinstance(top, (int, float)) or not np.isfinite(top) or top < 0:
+            raise ValueError("MaximumFrequency must be finite and nonnegative")
+        limit = _boolean(options, "ShowDiffractionLimit")
+        out["settings"].update(MaximumFrequency=top, ShowDiffractionLimit=limit)
+        if top == 0 or kind == "SquareWave":
+            cutoffs = []
+            for h in fields:
+                try:
+                    cutoffs.extend(2*max(wavefront.marginal_na(system, *h))/(.001*system.wavelength) for system, _ in waves)
+                except (ValueError, NotImplementedError):
+                    continue
+            if not cutoffs or max(cutoffs) <= 0:
+                raise NotImplementedError("no field has a finite positive cutoff frequency")
+            cutoff = max(cutoffs)
+            quantum = 10.**(np.floor(np.log10(cutoff))-1)
+            top = cutoff if kind == "SquareWave" else np.ceil(cutoff/quantum)*quantum
+        freq = np.linspace(0., top, 300)
+        dimension = "deg" if lens.field_type == "ANGLE" else "mm"
+        selected = [field] if field else range(1, len(fields)+1)
+        curves = [("Diff. Limit", (0., 0.), False)] if limit else []
+        for i in selected:
+            x, y, _ = lens.fields[i-1]
+            curves.append((f"Field: {x:.4f}, {y:.4f} ({dimension})", fields[i-1], True))
+        for label, h, aberrated in curves:
+            try:
+                result = diffraction.mtf(waves, *h, freq, n, aberrated, kind=kind, display_top=top, polychromatic=wave == 0)
+            except (ValueError, NotImplementedError, FloatingPointError) as exc:
+                out["problems"].append({"part": label, "kind": "computation", "message": str(exc)})
+                continue
+            out["series"].append({"description": label, "x_label": "Spatial Frequency in cycles per mm", "x": freq.tolist(),
+                                  "y": {dim.title(): result[dim].tolist() for dim in ("tangential", "sagittal")}})
+        if out["problems"]:
+            out["status"] = "partial" if out["series"] else "empty"
+    return out, None
+
+
 def evaluate(name, source, options):
     """在镜头的当前结构上执行指定分析，返回可序列化的数值及文本表。"""
+    if name in ("HuygensPsf", "HuygensMtf"):
+        psf = name == "HuygensPsf"
+        allowed = {"Field", "Wavelength", "PupilSampleSize", "ImageSampleSize", "ImageDelta", "Type", "UsePolarization"}
+        allowed.update(("UseCentroid", "Normalize") if psf else ("MaximumFrequency",))
+        if extra := options.keys()-allowed:
+            raise NotImplementedError(f"unsupported {name} settings {sorted(extra)}")
+        kind = "Linear" if psf else "Modulation"
+        if options.get("Type", kind) != kind or _boolean(options, "UsePolarization"):
+            raise NotImplementedError(f"{name} supports unpolarized {kind} data")
+        pupil = _size(options.get("PupilSampleSize", "S_32x32"))
+        pixels = _size(options.get("ImageSampleSize", "S_32x32"))
+        field = options.get("Field", int(psf))
+        if isinstance(field, bool) or not isinstance(field, int) or field < int(psf):
+            raise ValueError("invalid field number")
+        selected = [field] if field else range(1, len(source.lens_view().fields)+1)
+        out = {"backend": "rtc", "status": "ok", "header": [name], "message": None, "messages": [], "settings": dict(options),
+               "text_file": False, "series": [], "problems": [], "grids": []}
+        for number in selected:
+            values, dx = huygens.field_image(source, options.get("Wavelength", 0), number, pupil, pixels,
+                                              float(options.get("ImageDelta", 0.)), _boolean(options, "Normalize"),
+                                              centroid=_boolean(options, "UseCentroid", not psf))
+            if psf:
+                step = max(1, (pixels+255)//256)
+                sampled = values[::step, ::step]
+                out["grids"].append({"description": "", "nx": pixels, "ny": pixels, "min_x": -(pixels//2)*dx,
+                                     "min_y": -(pixels//2)*dx, "dx": dx, "dy": dx, "value_label": "None", "step": step,
+                                     "values": sampled.tolist(), "stats": {"min": sampled.min(), "max": sampled.max(), "mean": sampled.mean()}})
+            else:
+                native = np.arange(pixels)*1000/((2*pixels-1)*dx)
+                top = float(options.get("MaximumFrequency", 0.))
+                if not np.isfinite(top) or top < 0.:
+                    raise ValueError("maximum frequency must be finite and nonnegative")
+                if top and top != native[-1]:
+                    raise NotImplementedError("a custom maximum frequency for Huygens MTF is not reconciled")
+                frequencies = np.linspace(0., native[-1], 300)
+                curves = {}
+                for axis, label in ((1, "Tangential"), (0, "Sagittal")):
+                    line = values.sum(axis=axis)
+                    modulation = abs(np.fft.fft(line, 2*pixels)[:pixels])/line.sum()
+                    if axis == 0:
+                        # 24.1 的弧矢曲线将最后一个频率节点置零，轴对称光瞳也如此。
+                        modulation[-1] = 0.
+                    curves[label] = np.clip(diffraction._display_curve(native, modulation, frequencies), 0., 1.).tolist()
+                out["series"].append({"description": f"Field {number}", "x_label": "Spatial Frequency in cycles per mm",
+                                      "x": frequencies.tolist(), "y": curves})
+        return out, None
+    if name in ("FftPsf", "FftMtf"):
+        return _fft(name, source, options)
     if name == "ZernikeCoefficientsVsField":
         return _field_series(source, options)
     lens = source.lens_view()

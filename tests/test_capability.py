@@ -58,7 +58,7 @@ def test_the_table_says_what_the_backend_does(table):
     assert status["surface_type"]["coordinatebreak"] == status["surface_type"]["other"] == "refused"
     assert status["lens"]["decenter_tilt"] == "refused" and status["lens"]["mirror"] == "reconciled"
     assert status["lens"]["automatic_semi_diameter"] == "unreconciled"
-    assert status["measurements"]["huygens"] == "refused"
+    assert status["measurements"]["huygens"] == "unreconciled"
     assert status["analyses"]["other"] == "refused"
     assert all(status["analyses"][name] == "unreconciled" for name in (
         "FftMtf", "WavefrontMap", "ZernikeStandardCoefficients", "ZernikeFringeCoefficients",
@@ -87,8 +87,8 @@ def test_operand_statuses_follow_the_rule_computed_by_uses(table):
     backend.operand("TOTR", 0, 0, [])
     assert "TOTR" in operands["unreconciled"] and backend.provenance()["operands_unverified"] == ["TOTR"]
     with pytest.raises(SaosError) as err:
-        backend.operand("MTFT", 0, 1, [])
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTFT" not in operands["reconciled"] + operands["unreconciled"]
+        backend.operand("MTHA", 0, 1, [])
+    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTHA" not in operands["reconciled"] + operands["unreconciled"]
     merit = table["rtc"]["merit_operands"]
     assert {"TRAC", "OPDX", "MNEG"} <= set(merit["unreconciled"]) and "BLNK" not in merit["unreconciled"]
 
@@ -142,12 +142,12 @@ def test_a_merit_row_rtc_lacks_is_named(tmp_path):
     backend.merit_add([{"type": "EFFL", "int1": 0, "int2": 1, "target": 50, "weight": 1}])
     path = tmp_path / "probe.zmx"
     backend.save_as(path)
-    # 把存盘的评价函数行换成 rtc 不算的操作数，相当于一份在 OpticStudio 里写了 MTFT 的镜头
+    # 把存盘的评价函数行换成 rtc 不算的操作数，相当于一份在 OpticStudio 里写了 MTHA 的镜头
     text = path.read_bytes().decode("utf-16")
     assert text.count("EFFL") == 1
-    path.write_bytes(text.replace("EFFL", "MTFT").encode("utf-16"))
+    path.write_bytes(text.replace("EFFL", "MTHA").encode("utf-16"))
     verdict = capability.lens(path)
-    assert verdict["backend"] == "rtc" and verdict["merit_refused"] == ["MTFT"]
+    assert verdict["backend"] == "rtc" and verdict["merit_refused"] == ["MTHA"]
 
 
 def test_the_command_answers_without_a_daemon(capsys, tmp_path):

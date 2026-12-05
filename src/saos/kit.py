@@ -369,8 +369,7 @@ def huygens(ctx, wave: int | None = None, pupil: int = 64, image: int = 128) -> 
     returns kit.Psf (values[y][x] unnormalised, dx and dy in um) or None; field is a field number or (x, y) in field
     units, added for the session only and removed when it ends. Calling psf() again after changing the field, pixel
     pitch or the lens (ctx.set, ctx.kept) recomputes. Keep focus scans and field sweeps in one session: each session
-    opens an analysis window on OpticStudio, and a few hundred crashed it. rtc raises BACKEND_UNSUPPORTED until its PSF
-    is reconciled with OpticStudio."""
+    opens an analysis window on OpticStudio, and a few hundred crashed it. rtc supports a planar reference at a flat image surface; requests requiring a spherical reference are unsupported."""
     session = ctx.backend.huygens(primary_wave(ctx) if wave is None else int(wave), int(pupil), int(image))
     try:
         yield _PsfSession(session)
@@ -508,7 +507,7 @@ def wavefront_rms(ctx, field: Any, wave: int | None = None) -> Any:
     """光线积分的 RMS 波前误差（波长，参考质心：扣除平移与倾斜，默认主波长）；field 同 huygens 的 psf()，算不出时为 None。
     给一组视场（列表）时返回同样顺序的列表，OpticStudio 上只开一个分析窗口，多个视场要一起给。
     RMS wavefront error from ray integration (waves, to centroid: piston and tilt removed; primary wave by default);
-    field as in huygens' psf(); None where the chief ray is blocked or the value is not computable. A list of fields
+    field as in huygens' psf(); None where the wavefront cannot be evaluated. A list of fields
     gives a list in the same order and runs one analysis on OpticStudio, so pass several fields together."""
     many = isinstance(field, list)
     got = ctx.backend.wavefront_rms(primary_wave(ctx) if wave is None else int(wave), field if many else [field])

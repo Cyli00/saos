@@ -311,7 +311,7 @@ COMMANDS = {
     "lens analysis": (
         "Run an analysis on the current backend and export numeric and text results.",
         "TYPE is an AnalysisIDM name; --list lists the current backend's types, including\n"
-        "  FFT MTF, wavefront map and Zernike coefficients on rtc. --set KEY=VALUE\n"
+        "  FFT and Huygens PSF/MTF, wavefront map and Zernike coefficients on rtc. --set KEY=VALUE\n"
         "  uses settings object names; Field/Wavelength/Surface accept numbers or all,\n"
         "  enums use member names.\n"
         "  Writes analyses/NNN-TYPE.json and .txt; grids larger than 256x256 are reduced.\n"

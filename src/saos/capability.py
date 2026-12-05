@@ -183,6 +183,14 @@ def _ask(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     return _entry("unreconciled" if why else "reconciled", why)
 
 
+def _huygens(backend):
+    session = backend.huygens(1, 32, 32)
+    try:
+        session.psf(1, .25)
+    finally:
+        session.close()
+
+
 def _measured(backend, call: Callable[[Any], Any]) -> dict[str, Any]:
     """一次测量调用按 provenance() 的规则归类：拒绝，或用到了未对账的项。/ Classify one call the way provenance() does."""
     backend.provenance()
@@ -209,7 +217,7 @@ def table() -> dict[str, Any]:
         raise SaosError(ErrorCode.INTERNAL_ERROR, f"the capability probe lens is no longer fully reconciled on rtc: {base.unverified()}")
     with tempfile.TemporaryDirectory() as folder:
         analyses = {name: _measured(base, lambda b, n=name: b.analysis(n, {}, Path(folder) / "analysis.txt")) for name in base.analysis_types()}
-        analyses["other"] = _measured(base, lambda b: b.analysis("HuygensPsf", {}, Path(folder) / "analysis.txt"))
+        analyses["other"] = _measured(base, lambda b: b.analysis("DiffractionEncircledEnergy", {}, Path(folder) / "analysis.txt"))
     computed = rtc.RAY_OPERANDS | rtc.SYSTEM_OPERANDS
     return {
         "status": STATUS,
@@ -223,7 +231,7 @@ def table() -> dict[str, Any]:
             "measurements": {
                 "seidel": _measured(base, lambda b: b.seidel()),
                 "wavefront_rms": _measured(base, lambda b: b.wavefront_rms(1, [1])),
-                "huygens": _measured(base, lambda b: b.huygens(1, 32, 32)),
+                "huygens": _measured(base, _huygens),
                 "spot": _measured(base, lambda b: kit.spot(SimpleNamespace(backend=b), [(0.0, 0.0)])),
                 "quick_focus": _measured(_built(_probe()), lambda b: b.quick_focus()),
             },

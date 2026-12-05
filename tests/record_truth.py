@@ -251,7 +251,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("what", choices=["cases", "thermal", "doublet", "wave"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
+    parser.add_argument("--codev", action="store_true", help="also cross-check sequential MTF on CODE V (wave only)")
     args = parser.parse_args(argv)
+    if args.codev and args.what != "wave":
+        parser.error("--codev is only available with wave")
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
             else _chosen(wave_truth.variants(), args.variants) if args.what == "wave"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
@@ -271,17 +274,23 @@ def main(argv: list[str] | None = None) -> int:
             elif args.what == "wave":
                 wave_truth.record(zos, variant)
                 if variant.is_base and variant.case != "non_sequential":
+                    zos.load(case_variants.CASES / f"{variant.name}.zmx")
                     wave_truth.diffraction(zos, variant.name)
                     if variant.name in ("sequential", "iris", "reflective"):
+                        wave_truth.diffraction_sampling(zos, variant.name)
                         wave_truth.grouped_zernike(zos, variant.name)
                         wave_truth.energy_sampling(zos, variant.name)
                         wave_truth.energy_and_apodization(zos, variant.name)
+                elif not variant.is_base and variant.case != "non_sequential":
+                    wave_truth.variant_diffraction(zos, variant.name)
                 print(f"[{variant.name}] recorded", flush=True)
             else:
                 thermal_variants.save_truth(variant.name, record_thermal(zos, variant))
                 print(f"[{variant.name}] recorded")
     finally:
         zos.close()
+    if args.codev:
+        wave_truth.codev_mtf()
     return 0
 
 

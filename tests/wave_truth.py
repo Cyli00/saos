@@ -155,27 +155,45 @@ def diffraction(zos, name):
                     for grid in (0, 1):
                         args = [field, 20., grid, 0, 0, 0]
                         data["operands"].append([op, 1, wave, args, zos.operand(op, 1, wave, args)])
-    dest = DIRECTORY / (name + "-diffraction.json")
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=DIRECTORY, delete=False) as tmp:
-        try:
-            json.dump(data, tmp, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-            tmp.close()
-            os.replace(tmp.name, dest)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+    _save(name+"-diffraction", data)
 
 
-def grouped_zernike(zos, name):
-    rows = [{"type": "ZERN", "params": [term, 1, 1, 3, kind, .3, 0, 0], "weight": 1.}
-            for kind in (0, 1, 2) for term in (3, 8, 22, 4, 37)]
-    zos.merit_clear()
-    zos.merit_add(rows)
+def diffraction_sampling(zos, name):
+    """记录离轴采样收敛、复振幅、不同参考点与能量操作数，图像按规则稀疏保存。"""
+    rows, operands = [], []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        path = Path(folder) / "group.zmx"
-        zos.export_native(path)
-        value = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(),
-                 "rows": zos.merit_rows(), "zmx": zmx.decode_zmx_bytes(path.read_bytes())}
-    _save(name+"-zernike-rows", value)
+        target = Path(folder) / "result.txt"
+
+        def add(analysis, options):
+            out = zos.analysis(analysis, options, target)
+            for grid in out["grids"]:
+                step = max(1, len(grid["values"])//64)
+                grid["values"] = [r[::step] for r in grid["values"][::step]]
+                grid["step"] *= step
+            rows.append([analysis, options, out["grids"], out["series"], out["status"]])
+
+        for n in (32, 64, 128):
+            sample = f"S_{n}x{n}"
+            for wave in (0, 1):
+                selection = {"Field": 3, "Wavelength": wave}
+                add("FftPsf", {**selection, "SampleSize": "Psf" + sample, "OutputSize": f"PsfS_{2*n}x{2*n}"})
+                add("FftMtf", {**selection, "SampleSize": sample, "MaximumFrequency": 100.})
+                add("HuygensPsf", {**selection, "PupilSampleSize": sample, "ImageSampleSize": "S_32x32", "ImageDelta": 1.})
+            for op in ("MTFT", "MTFS", "MTFA", "MTFN", "MTFX", "MSWT", "MSWS", "MSWA", "MSWN", "MSWX"):
+                for grid in (0, 1):
+                    for kind in range(4 if op in ("MTFT", "MTFS", "MTFA") and grid == 1 else 1):
+                        args = [3, 20., grid, kind, 0, 0]
+                        level = n.bit_length()-5
+                        operands.append([op, level, 1, args, zos.operand(op, level, 1, args)])
+        for kind in ("Real", "Imaginary", "Phase", "SquareWave"):
+            add("FftMtf", {"Field": 3, "Wavelength": 1, "Type": kind, "SampleSize": "S_32x32", "MaximumFrequency": 100.})
+        for kind in ("Real", "Imaginary", "Linear"):
+            add("FftPsf", {"Field": 3, "Wavelength": 1, "Type": kind, "SampleSize": "PsfS_32x32",
+                           "OutputSize": "PsfS_32x32", "ImageDelta": 1.5, "Normalize": kind == "Linear"})
+        for analysis in ("FftThroughFocusMtf", "FftMtfvsField", "DiffractionEncircledEnergy"):
+            add(analysis, {})
+        value = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "analyses": rows, "operands": operands}
+    _save(name+"-sampling", value)
 
 
 def energy_and_apodization(zos, name):
@@ -206,6 +224,47 @@ def energy_and_apodization(zos, name):
     _save(name+"-energy", data)
 
 
+def grouped_zernike(zos, name):
+    rows = [{"type": "ZERN", "params": [term, 1, 1, 3, kind, .3, 0, 0], "weight": 1.}
+            for kind in (0, 1, 2) for term in (3, 8, 22, 4, 37)]
+    zos.merit_clear()
+    zos.merit_add(rows)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        path = Path(folder) / "group.zmx"
+        zos.export_native(path)
+        value = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(),
+                 "rows": zos.merit_rows(), "zmx": zmx.decode_zmx_bytes(path.read_bytes())}
+    _save(name+"-zernike-rows", value)
+
+
+def variant_diffraction(zos, name):
+    """保留各变体每个视场、波长的 FFT/Huygens/能量稀疏网格和曲线，记录抽取步长。"""
+    result = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "analyses": [], "series_step": 10}
+    info = zos.system_info()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        target = Path(folder) / "analysis.txt"
+        for field in range(1, len(info["fields"]["items"])+1):
+            for wave in range(len(info["wavelengths"])+1):
+                for analysis, options in (
+                    ("FftPsf", {"SampleSize": "PsfS_32x32", "OutputSize": "PsfS_64x64"}),
+                    ("FftMtf", {"SampleSize": "S_32x32"}),
+                    ("HuygensPsf", {"PupilSampleSize": "S_32x32", "ImageSampleSize": "S_32x32", "ImageDelta": 1.}),
+                    ("HuygensMtf", {"PupilSampleSize": "S_32x32", "ImageSampleSize": "S_32x32"}),
+                    ("DiffractionEncircledEnergy", {"SampleSize": "S_32x32", "ShowDiffractionLimit": False}),
+                ):
+                    options.update(Field=field, Wavelength=wave)
+                    out = zos.analysis(analysis, options, target)
+                    for grid in out["grids"]:
+                        step = max(1, len(grid["values"])//16)
+                        grid["values"] = [r[::step] for r in grid["values"][::step]]
+                        grid["step"] *= step
+                    for series in out["series"]:
+                        series["x"] = series["x"][::10]
+                        series["y"] = {k: v[::10] for k, v in series["y"].items()}
+                    result["analyses"].append([analysis, options, out["grids"], out["series"], out["status"]])
+    _save(name+"-diffraction", result)
+
+
 def energy_sampling(zos, name):
     """同一口径 32/64/128 方格下的能量和 STRH。"""
     data = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "operands": []}
@@ -219,3 +278,36 @@ def energy_sampling(zos, name):
                 args = [field, 0, 0, 0, 0, 0]
                 data["operands"].append(["STRH", level, wave, args, zos.operand("STRH", level, wave, args)])
     _save(name+"-energy-sampling", data)
+
+
+def codev_mtf():
+    """以 CODE V 的文本 MTF 表交叉核对，不参与 OpticStudio 真值判定。"""
+    import re
+
+    from bench_codev import CodeV
+
+    path = (case_variants.CASES / "sequential.zmx").resolve()
+    lens = zmx.parse(path)
+    macro = Path("C:/CodeV/macro/zemaxos_to_cv.seq")
+    values, import_errors = [], []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, CodeV(Path(folder), 70) as cv:
+        cv.command(f'in "{macro}" "{path}"')
+        for surface in lens.surfaces[1:-1]:
+            for key, expected in (("CUY", surface.curvature), ("THI", surface.thickness)):
+                error = cv.number(f"({key} S{surface.index})")-expected
+                if abs(error) > 1e-9:
+                    raise ValueError("CODE V imported a different lens")
+                import_errors.append([surface.index, key, error])
+        listing = cv.command("mtf; mfr 60; ifr 20; cht fre n; go")
+        field = None
+        for line in listing.splitlines():
+            if match := re.search(r"FIELD (\d+) \(ANG\)", line):
+                field = int(match[1])
+            if field and re.fullmatch(r"\s*(?:0|20|40|60)(?:\s+\.?\d+\.?(?:\d+)?){3,5}\s*", line):
+                row = list(map(float, line.split()))
+                if len(row) in (4, 6):
+                    values.append([field, row[0], row[-2] if len(row) == 6 else row[-1], row[-1]])
+    if len(values) != 12:
+        raise ValueError("incomplete CODE V MTF listing")
+    _save("sequential-codev", {"source": "CODE V 2026 COM", "date": date.today().isoformat(), "commands": ["mtf", "mfr 60", "ifr 20", "cht fre n", "go"],
+                               "import_errors": import_errors, "columns": ["field", "cycles_per_mm", "radial", "tangential"], "data": values})
