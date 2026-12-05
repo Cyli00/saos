@@ -104,6 +104,21 @@ def plane_stops():
                 yield f"direct-{case}-{aperture}-{distance}-{field}-{aim}", p
 
 
+VIGNETTE_FIELDS = [(0., 0.), (1., 0.), (0., 1.), (.625, .75), (.75, .875), (.5, 0.), (0., .5), (.75, .75),
+                   (.5625, .75), (.5, .5), (.49, .5), (.51, .5), (.5, .49), (.5, .51), (-.25, .875), (1., 1.)]
+
+
+def unequal_field_tables():
+    sites = {"O": (0., 0.), "X": (8., 0.), "Y": (0., 2.)}
+    factors = {"O": (.08, -.03, .12, .18, 13.), "X": (-.12, .14, .24, -.07, -23.), "Y": (.21, .11, -.14, .31, 37.)}
+    for field, norm in product(("angle", "object_height", "paraxial_image_height", "theodolite_angle"), ("rectangular", "radial")):
+        for order in (("OXY", "OYX", "XYO") if field == "angle" and norm == "rectangular" else ("OYX",)):
+            p = settings("entrance_pupil_diameter", field, "off")
+            p["fields"].update(x=[sites[k][0] for k in order], y=[sites[k][1] for k in order], normalization=norm,
+                               vignetting={k: [factors[j][i] for j in order] for i, k in enumerate(("vdx", "vdy", "vcx", "vcy", "van"))})
+            yield f"vignette-{field}-{norm}-{order}", p
+
+
 def record(zos, names, ctx, trace_rows):
     cases = {name: settings(ap, ft, aim) for name, ap, ft, aim in variants()}
     p = settings("entrance_pupil_diameter", "angle", "off")
@@ -165,6 +180,7 @@ def record(zos, names, ctx, trace_rows):
         p["surfaces"][stop-1]["stop"] = True
         cases[f"pupil-cone-{int(tele)}-{angle}-{stop}"] = p
     cases.update(plane_stops())
+    cases.update(unequal_field_tables())
     for mode, distance, aim in product(("OP2", "OP4", "WFNO"), (85, "inf"), ("paraxial", "real")):
         field = {"OP2": "paraxial_image_height", "OP4": "theodolite_angle", "WFNO": "angle"}[mode]
         p = settings("working_f_number" if mode == "WFNO" else "entrance_pupil_diameter", field, aim)
@@ -205,6 +221,12 @@ def record(zos, names, ctx, trace_rows):
         if name.startswith("pupil-"):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("EXPP", "EXPD")}}
+        elif name.startswith("vignette-"):
+            scale_y = .25 if lens.field_normalization == "radial" else 1.
+            rows = [(lens.primary_wave, x, y * scale_y, *pupil) for x, y in VIGNETTE_FIELDS
+                    for pupil in ((0., 0.), (.5, -.25), (-.25, .75))]
+            truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
+                     "rays": {s: trace_rows(ctx, rows, s) for s in (1, lens.stop_index, ctx.surface(-1))}}
         elif name.startswith("calibration-"):
             rows = [(lens.primary_wave, 0, 0, 0, py) for py in (0, .05, .25, .5, .75, 1)]
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,

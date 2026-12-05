@@ -22,7 +22,7 @@ def read(name):
 
 @pytest.mark.parametrize("name", [*FINITE, "vignetting", "object_cone_angle", "working_f_number",
                                   *(p.stem for p in FIXTURES.glob("tele-*.json")), *(p.stem for p in FIXTURES.glob("mixed-*.json")),
-                                  *(p.stem for p in FIXTURES.glob("*-radial-*.json")), *(p.stem for p in FIXTURES.glob("*-rectangular-*.json"))])
+                                  *(p.stem for p in FIXTURES.glob("*-radial-[0-9i]*.json")), *(p.stem for p in FIXTURES.glob("*-rectangular-[0-9i]*.json"))])
 def test_finite_conjugate_rays(name):
     data = read(name)
     lens = zmx.parse_text(data["zmx"])
@@ -167,8 +167,8 @@ def test_automatic_semi_diameters_for_decentred_pupils_and_fields(name):
         assert sizes[surface.index] == pytest.approx(surface.semi_diameter, rel=0, abs=1e-9)
 
 
-@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("direct-*.json")))
-def test_uncached_plane_stop_replays_through_the_backend(name, tmp_path):
+@pytest.mark.parametrize("name", sorted(p.stem for pattern in ("direct-*.json", "vignette-*.json") for p in FIXTURES.glob(pattern)))
+def test_reconciled_stop_and_field_launches_through_the_backend(name, tmp_path):
     from saos.backend.rtc import RtcBackend
 
     data = read(name)

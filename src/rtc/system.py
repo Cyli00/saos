@@ -638,7 +638,7 @@ class OpticalSystem:
 
     # ---- 视场渐晕因子 ----
     def vignetting_factors(self, hx, hy) -> np.ndarray:
-        """视场渐晕：取曼哈顿距离最近的表内视场那一行，不插值。
+        """视场渐晕：取原生物理坐标下曼哈顿距离最近的表内视场，等距取首行。
 
         由 iris_vignetting、iris_set_vignetting 的 4 个表外视场反解所得；(0.26, 0.72)、(1, 0) 排除了欧氏距离。
         矩形归一化视场 (0.5, 0) 到前两行等距，实测取第一行。浮点与 AD 共用此映射。
@@ -652,11 +652,10 @@ class OpticalSystem:
         if not rows or not np.any(rows):
             return out
         sx, sy = self._field_scale()
-        fields = np.asarray([(x / sx if sx else 0.0, y / sy if sy else 0.0)
-                             for x, y, _ in self.lens.fields], dtype=float)
+        fields = np.asarray([(x, y) for x, y, _ in self.lens.fields], dtype=float)
         factors = np.zeros((len(fields), 5))
         factors[:min(len(rows), len(fields))] = rows[:len(fields)]
-        points = np.column_stack([hx.ravel(), hy.ravel()])
+        points = np.column_stack([(hx * sx).ravel(), (hy * sy).ravel()])
         nearest = np.abs(points[:, None, :] - fields).sum(axis=2).argmin(axis=1)
         return factors[nearest].reshape(hx.shape + (5,))
 
