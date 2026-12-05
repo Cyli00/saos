@@ -73,7 +73,8 @@ def test_an_operand_that_does_not_read_semi_diameters_keeps_its_grade_on_automat
     # 像面半口径不固定：自动半口径未对账，但 EFFL、REAY 不读半口径，只有它们的结果保持 reconciled
     from saos import measure
 
-    daemon, job = _rtc_job(AUTO_IMAGE)
+    surfaces = [{**AUTO_IMAGE["surfaces"][0], "decenter_tilt": {"before": {"tilt_x": 1}, "after": "reverse"}}, *AUTO_IMAGE["surfaces"][1:]]
+    daemon, job = _rtc_job({**AUTO_IMAGE, "surfaces": surfaces})
     for spec in (EFFL, REAY):
         out = call(daemon, "lens.operand", job=job.id, **spec)["result"]
         # 镜头的全部路径照旧列在 unverified
@@ -91,7 +92,7 @@ def test_an_operand_that_does_not_read_semi_diameters_keeps_its_grade_on_automat
 
 def test_paths_that_change_the_geometry_still_mark_every_number(saos_home, tmp_path):
     # 有限物距、近轴边缘光线高度求解改的是光线或几何，EFFL 照旧降档
-    daemon, job = _rtc_job({**AUTO_IMAGE, "object": {"thickness": 200}})
+    daemon, job = _rtc_job({**AUTO_IMAGE, "object": {"thickness": 200}, "ray_aiming": "real"})
     out = call(daemon, "lens.operand", job=job.id, **EFFL)["result"]
     assert out["trust"] == "unreconciled" and any("finite object" in p for p in out["computed_by"]["unverified_affecting"])
     backend = RtcBackend(None, glass_dir=config.glass_dir(), standalone=True)
@@ -109,7 +110,7 @@ def test_paths_that_change_the_geometry_still_mark_every_number(saos_home, tmp_p
     # 用了不在名单里的操作数也照旧算
     backend = RtcBackend(None, glass_dir=config.glass_dir(), standalone=True)
     backend.load(CASES / "reflective.zmx")
-    assert backend.affected_by({"EFFL"}) == [] and backend.affected_by({"EFFL", "TOTR"}) == [rtc.AUTO_SEMI]
+    assert backend.affected_by({"EFFL"}) == [] and backend.affected_by({"EFFL", "TOTR"}) == []
 
 
 def _scaled_semi(name, k, floating=False):

@@ -64,7 +64,7 @@ def _intermediate(lens, surface):
 
 def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y", sagittal="x",
              check_apertures=True, vignetted_pupil=True, surface=None):
-    """像面扇图；kind 为 transverse（µm）、opd（波）或 pupil（%）。编号从 1 起，0 选全部视场或波长。
+    """像面扇图；kind 为 transverse（有焦 µm、无焦用系统角度单位）、opd（波）或 pupil（%）。编号从 1 起，0 选全部视场或波长。
 
     rays 为每半轴采样数。横向扇图可分别选 x、y 分量；渐晕光瞳选项控制横坐标。多色横向扇图
     以主波长主光线为参考，单色以本波长为参考。OPD 的出瞳位置始终取主波长。
@@ -77,9 +77,8 @@ def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y
     rays = operator.index(rays)
     if rays < 1:
         raise ValueError("rays must be positive")
-    if kind == "transverse":
-        require_focal(lens)
     if surface is not None:
+        require_focal(lens)
         if kind == "pupil":
             raise ValueError("pupil fan is always evaluated at the stop")
         lens = _intermediate(lens, surface)
@@ -114,9 +113,13 @@ def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y
                     center, _, _ = psf.reference_sphere(ref, ref_chief)
                     distance = primary.exit_pupil()[0] / (ref.items[-1].sign * chief.n[0, -1])
                     reference = center, abs(distance), np.sign(distance)
+                    normal = ref.items[-1].sign * np.array([chief.l[0, -1], chief.m[0, -1], chief.n[0, -1]]) if lens.afocal_unit else None
                     opd, _ = psf.opd_from_trace(system, free, chief_index=rays, reference=reference,
-                                                experimental=True, hx=hx, hy=hy)
+                                                experimental=True, hx=hx, hy=hy, plane_normal=normal)
                     values = opd * 1000 / system.wavelength
+                elif lens.afocal_unit:
+                    axis_index = 0 if component == "x" else 1
+                    values = (block.image_angles()[:, axis_index] - chief.image_angles()[0, axis_index]) / zmx.RADIANS_PER_UNIT[lens.afocal_unit]
                 else:
                     if chief.error[0]:
                         raise ValueError("chief ray does not reach the image")

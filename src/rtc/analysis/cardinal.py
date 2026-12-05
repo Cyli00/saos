@@ -138,7 +138,7 @@ def _efla(request):
         return 0.
     element = [replace(front, n_after=abs(front.n_after)), replace(back, n_after=-1. if back.surface.mirror else 1.)]
     slope = paraxial_rays(element, 1., 0.)[-1][2]
-    return -1 / slope if slope else 1e8
+    return -back.sign / slope if slope else 1e8
 
 
 @register("BSER", summary="轴上主光线像高与主波长焦距之比；Int2 光线波长", reconciled=True)

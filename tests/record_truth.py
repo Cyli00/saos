@@ -7,7 +7,9 @@
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
     uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
     uv run python tests/record_truth.py rays [案例 ...]     → tests/fixtures/rtc/rays/
+    uv run python tests/record_truth.py beams [案例 ...]    → tests/fixtures/rtc/beams/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
+    uv run python tests/record_truth.py utils [tools|quick|variants|reports] [案例 ...] → tests/fixtures/rtc/utils/
     uv run python tests/record_truth.py polar [变体 ...]    → tests/fixtures/rtc/polar/
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
@@ -304,12 +306,13 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "surfaces2"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils", "beams",
+                                         "modes", "surfaces2"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
-    parser.add_argument("--codev", action="store_true", help="also cross-check sequential MTF on CODE V (wave only)")
+    parser.add_argument("--codev", action="store_true", help="also cross-check wave MTF or utils higher-order aberrations on CODE V")
     args = parser.parse_args(argv)
-    if args.codev and args.what != "wave":
-        parser.error("--codev is only available with wave")
+    if args.codev and args.what not in ("wave", "utils"):
+        parser.error("--codev is only available with wave or utils")
     plan = (_chosen(case_variants.ALL, args.variants) if args.what == "cases"
             else _chosen(wave_truth.variants(), args.variants) if args.what == "wave"
             else _chosen(case_variants.GEOMETRY, args.variants) if args.what == "geometry"
@@ -346,12 +349,26 @@ def main(argv: list[str] | None = None) -> int:
     zos = ZosBackend()
     try:
         zos.start()
+        if args.what == "utils":
+            import utils_truth
+
+            utils_truth.record(zos, args.variants)
         if args.what == "polar":
             import polar_truth
 
             polar_truth.record(zos, args.variants)
         for record in recorders:
             record(zos)
+        if args.what == "beams":
+            import record_beams
+            import record_ghost
+
+            record_beams.record(zos, args.variants)
+            record_ghost.record(zos, args.variants)
+        if args.what == "modes":
+            import record_modes
+
+            record_modes.record(zos, args.variants, Ctx(zos), _trace_rows)
         if args.what == "rays":
             from record_rays import record
 
@@ -396,7 +413,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[{variant.name}] recorded")
     finally:
         zos.close()
-    if args.codev:
+    if args.codev and args.what == "utils":
+        import utils_codev_truth
+
+        utils_codev_truth.main()
+    elif args.codev:
         wave_truth.codev_mtf()
     return 0
 

@@ -125,16 +125,13 @@ def test_first_order_quantities_match_opticstudio(name):
     assert firstorder.petzval_radius(system) == pytest.approx(want["PETZ"], rel=1e-9)
 
 
-EXIT_PUPIL_NAMES = [pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="瞄准开时 OpticStudio 的出瞳随最大视场变，规则未定（rtc.system.OpticalSystem.exit_pupil 的说明）"))
-                    if name == "iris_real" else name for name in ALL_NAMES]
-
-
-@pytest.mark.parametrize("name", EXIT_PUPIL_NAMES)
+@pytest.mark.parametrize("name", ALL_NAMES)
 def test_exit_pupil_matches_opticstudio(name):
     want = _truth(name)["operands"]
     operands = Operands(_primary(_lens(name)))
-    assert operands.expp() == pytest.approx(want["EXPP"], rel=1e-6)
-    assert operands.expd() == pytest.approx(want["EXPD"], rel=1e-6)
+    tol = 1e-9
+    assert operands.expp() == pytest.approx(want["EXPP"], rel=tol, abs=0)
+    assert operands.expd() == pytest.approx(want["EXPD"], rel=tol, abs=0)
 
 
 def test_real_aiming_changes_the_recorded_expd():
@@ -214,19 +211,19 @@ def test_elliptical_obscuration_includes_its_boundary():
 # ---------------------------------------------------------------- 自动半口径
 
 
-@pytest.mark.parametrize("name", [v.name for v in ALL if "R5" in v.serves])
+@pytest.mark.parametrize("name", [v.name for v in ALL if "R5" in v.serves or v.name in ("reflective_toroidal", "reflective_biconic")])
 def test_adaptive_semi_diameters_match_recorded_lde(name):
     lens = _lens(name)
     systems = _systems(lens)
     got = rtc_lens.auto_semi_diameters(
-        systems[lens.primary_wave], lens, lens.current_config, len(systems),
-        lambda wave, hx, hy, px, py: trace(systems[wave], px, py, hx, hy), experimental=True)
+        systems[lens.primary_wave], lens, len(systems),
+        lambda wave, hx, hy, px, py: trace(systems[wave], px, py, hx, hy))
     for surface, (expected, solve) in _truth(name)["semi_diameters"].items():
         if solve == "Automatic":
             assert got[int(surface)] == pytest.approx(expected, abs=1e-6, rel=0), (name, surface)
 
 
-def test_experimental_adaptive_sampling_is_bounded():
+def test_automatic_semi_sampling_is_bounded():
     lens = _lens("iris_fast_off")
     systems = _systems(lens)
     counts = []
@@ -235,7 +232,7 @@ def test_experimental_adaptive_sampling_is_bounded():
         counts.append(len(px))
         return trace(systems[wave], px, py, hx, hy)
 
-    rtc_lens.auto_semi_diameters(systems[lens.primary_wave], lens, lens.current_config, len(systems), measured, experimental=True)
+    rtc_lens.auto_semi_diameters(systems[lens.primary_wave], lens, len(systems), measured)
     assert sum(counts) <= len(lens.fields) * len(systems) * 256 * 20
 
 

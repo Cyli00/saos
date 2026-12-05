@@ -1,7 +1,8 @@
 """顺序网格的 GDAT/GARR 和 ASCII DAT 交换格式。格点按先行后列、从左上开始排列。"""
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -48,6 +49,22 @@ class GridData:
     ydec: float
     nodes: np.ndarray
     native_tail: tuple = ()
+    _original: tuple[str, ...] = field(default=(), init=False, repr=False)
+    _original_state: tuple = field(default=(), init=False, repr=False)
+
+    def _state(self):
+        return (self.nx, self.ny, self.dx, self.dy, self.xdec, self.ydec, self.native_tail,
+                sha256(np.ascontiguousarray(self.nodes)).digest())
+
+    @classmethod
+    def from_native(cls, records):
+        header = records[0].split()
+        if header[0] != "GDAT" or any(line.split(maxsplit=1)[0] != "GARR" for line in records[1:]):
+            raise ValueError("expected one GDAT header followed by GARR nodes")
+        grid = cls.from_records(header[1:], [line.split()[1:] for line in records[1:]])
+        grid._original = tuple(records)
+        grid._original_state = grid._state()
+        return grid
 
     @classmethod
     def from_records(cls, header, records):
@@ -74,6 +91,9 @@ class GridData:
         return cls(nx, ny, dx, dy, xdec, ydec, nodes, tuple(header[6:]))
 
     def records(self, *, phase=False):
+        if self._original and self._state() == self._original_state:
+            yield from self._original
+            return
         yield "GDAT " + " ".join(map(str, (self.nx, self.ny, self.dx, self.dy, self.xdec, self.ydec,
                                             *(self.native_tail or (() if phase else ("0", "0", "0", "1"))))))
         for i, (z, zx, zy, zxy, invalid) in enumerate(self.nodes.reshape(-1, 5)):

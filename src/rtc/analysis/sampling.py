@@ -9,16 +9,22 @@ import numpy as np
 from ..system import OpticalSystem
 
 
+def require_scalar_paraxial(system):
+    """要求每个面的近轴传递可由两个独立子午截面表达。"""
+    for item in system.items:
+        if getattr(item.shape, "real_paraxial_step", False):
+            raise NotImplementedError(f"surface {item.index} ({item.type}) requires finite-height paraxial transfer")
+
+
 def require_focal(lens):
     """要求像面数据以长度表示。FTYP 的第七个数为无焦像空间开关。"""
-    fields = lens.raw.get("FTYP", "").split()
-    if len(fields) > 7 and int(fields[7]):
+    if lens.afocal_unit:
         raise NotImplementedError("afocal image-space analysis units are unsupported")
 
 
 def require_uniform_pupil(lens):
     """要求均匀瞳照明；切趾会改变采样密度或光线权重。"""
-    if lens.pupil_apodization[1] != 0:
+    if lens.apodization != "Uniform":
         raise NotImplementedError("apodized pupil sampling is unsupported")
 
 
