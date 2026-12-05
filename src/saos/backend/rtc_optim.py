@@ -266,6 +266,8 @@ def variable_step(backend, key: str) -> float:
         if backend.lens.surface(surface).type.upper() == "EVENASPH":
             return 1e-7 / h ** (2 * n)
         return max(1e-7 * abs(value), 1e-9)
+    if param.startswith("grid"):
+        return max(1e-7 * abs(value), 1e-7)
     if param == "nd":
         return 1e-7
     if param == "vd":

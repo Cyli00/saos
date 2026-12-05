@@ -70,6 +70,8 @@ class Item:
 
 
 def _paraxial_slope(it, height, slope, n, axis):
+    if it.type == "RETROREF" and it.reflect:
+        return slope
     if it.type == "PARAXIAL" and it.focal:
         return (n * slope - height / it.focal) / it.n_after
     if it.type == "PARAX_XY":
@@ -90,7 +92,10 @@ def paraxial_rays(items, y, u, n: float = 1.0, axis: str = "y"):
     for k, it in enumerate(items):
         if k > 0:
             y = y + u * items[k - 1].thickness
-        ua = _paraxial_slope(it, y, u, n, axis)
+        if it.type == "ABCDSURF":
+            y, ua = it.shape.paraxial(y, u, n, it.n_after, axis)
+        else:
+            ua = _paraxial_slope(it, y, u, n, axis)
         n = it.n_after
         rows.append((y, u, ua))
         u = ua
@@ -99,6 +104,14 @@ def paraxial_rays(items, y, u, n: float = 1.0, axis: str = "y"):
 
 def stop_transfer(items, stop: int, axis: str = "y"):
     """第 1 面到光阑面的近轴传递系数 (A, B)：y_stop = A·y1 + B·u1。入瞳、Float By Stop Size、OBNA 都由它们定义。"""
+    if items[stop].type == "ABCDSURF":
+        if stop == 0:
+            return 1., 0.
+        result = []
+        for h, u in ((1., 0.), (0., 1.)):
+            y, _, slope = paraxial_rays(items[:stop], h, u, axis=axis)[-1]
+            result.append(y+items[stop-1].thickness*slope)
+        return tuple(result)
     return paraxial_rays(items, 1.0, 0.0, axis=axis)[stop][0], paraxial_rays(items, 0.0, 1.0, axis=axis)[stop][0]
 
 
@@ -133,15 +146,20 @@ def fno_pupil_radius(items, f_number: float, axis: str = "y"):
 class OpticalSystem:
     """一个结构、一个波长下的可追迹系统。
 
+    ``sag_normals=True`` 在 Grid Sag 双线性模式、Polynomial 和 Q Freeform 的实光线中使用求交面的梯度，
+    默认采用 OpticStudio 的法线。该计算选项只属于本次追迹，处方仍可用原生格式交换。
+
     ``media``：调用方持有的介质缓存，同一镜头环境与玻璃库下跨多次重建复用，
     改参数后重建系统时不必重算折射率。``primary``：同一结构主波长下的系统，非主波长系统借它取光阑半径。
     """
 
     def __init__(self, lens: zmx.Lens, wavelength_um: float | None = None, config: int | None = None,
                  aim_scale: tuple[float, float] | None = None, glasses: GlassCatalog | None = None,
-                 media: dict | None = None, primary: "OpticalSystem | None" = None, allow_unverified: bool = False):
+                 media: dict | None = None, primary: "OpticalSystem | None" = None, allow_unverified: bool = False,
+                 *, sag_normals: bool = False):
         # 只按手册定义实现、尚未与 OpticStudio 逐条对账的路径（有限物距发射、物高视场、按实光线定的 OBNA 光阑半径）
         # 默认拒绝；调用方显式打开时照算，结果须标 unverified
+        self.sag_normals = sag_normals
         self.allow_unverified = bool(allow_unverified)
         # 调用方可以给自己的玻璃库（例如 OpticStudio 实际使用的 Glasscat 目录）；默认用进程内共享的那份
         self.glasses = glasses if glasses is not None else catalog()
@@ -163,6 +181,7 @@ class OpticalSystem:
         # 带符号的折射率：每过一次反射面符号翻一次（OpticStudio 的序列模式约定，反射面之后介质不变）。
         # 这样同一套 Snell 与近轴公式在 n' = −n 时正好给出反射，光程按 |n|·路程累计。
         sigma, material_before = 1.0, 1.0
+        incoming_medium = None
         for s in sorted(lens.surfaces, key=lambda s: s.index):
             if s.index == 0:
                 continue
@@ -184,7 +203,7 @@ class OpticalSystem:
             item = Item(
                 index=s.index,
                 surface=s,
-                shape=geometry.make(s),
+                shape=geometry.make(s, sag_normals=sag_normals),
                 thickness=lens.thickness(s.index, self.config),
                 n_after=n_after,
                 semi=s.semi_diameter,
@@ -198,6 +217,10 @@ class OpticalSystem:
                 sign=sigma,
                 wavelength=self.wavelength,
             )
+            if s.type == "ZONEPLAT":
+                item.shape.media = incoming_medium, medium, lens.environment, reflect
+            if not reflect and s.type != "COORDBRK":
+                incoming_medium = medium
             self.items.append(item)
             if np.isfinite(item.thickness):
                 z += item.thickness
@@ -288,7 +311,7 @@ class OpticalSystem:
                     row.value = lens.surface(row.surface).thickness
             self.primary = OpticalSystem(lens, wavelength_um=wavelength, config=self.config,
                                          aim_scale=self.aim_scale, glasses=self.glasses,
-                                         media=self._media, allow_unverified=self.allow_unverified)
+                                         media=self._media, allow_unverified=self.allow_unverified, sag_normals=self.sag_normals)
         return self.primary
 
     def n_before(self, k: int) -> float:
@@ -381,7 +404,7 @@ class OpticalSystem:
             direction = rotation @ direction
             if abs(direction[2]) < 1e-15:
                 raise ValueError(f"paraxial ray is parallel to surface {it.index}")
-            if real_surfaces and getattr(it.shape, "real_paraxial_step", False):
+            if it.type == "ABCDSURF" or (real_surfaces and getattr(it.shape, "real_paraxial_step", False)):
                 from . import kernel
 
                 incoming = direction / np.linalg.norm(direction)

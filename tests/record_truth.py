@@ -2,6 +2,7 @@
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
     uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
+    uv run python tests/record_truth.py surfaces2 [变体 ...] → tests/fixtures/rtc/surfaces2/
     uv run python tests/record_truth.py surfaces [变体 ...] → tests/fixtures/rtc/surfaces/
     uv run python tests/record_truth.py thermal [变体 ...]  → tests/fixtures/cases/thermal.json，回放：tests/rtc/test_thermal_truth.py
     uv run python tests/record_truth.py wave [变体 ...]     → tests/fixtures/rtc/wave/
@@ -9,6 +10,7 @@
     uv run python tests/record_truth.py beams [案例 ...]    → tests/fixtures/rtc/beams/
     uv run python tests/record_truth.py optim2 [case ...]  → tests/fixtures/rtc/optim2/
     uv run python tests/record_truth.py optim [solves|wizard|constraints|diagnostics]  → tests/fixtures/rtc/optim/
+    uv run python tests/record_truth.py utils [tools|quick|variants|reports] [案例 ...] → tests/fixtures/rtc/utils/
     uv run python tests/record_truth.py polar [变体 ...]    → tests/fixtures/rtc/polar/
     uv run python tests/record_truth.py doublet             → tests/fixtures/rtc/doublet.*，回放：tests/test_rtc_backend.py
 
@@ -305,13 +307,13 @@ def _chosen(variants, names: list[str]):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "beams",
-                                         "modes", "optim2"])
+    parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils", "beams",
+                                         "modes", "surfaces2", "optim2"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
-    parser.add_argument("--codev", action="store_true", help="also cross-check wave MTF or optimized designs on CODE V")
+    parser.add_argument("--codev", action="store_true", help="also cross-check wave MTF, higher-order aberrations or optimized designs on CODE V")
     args = parser.parse_args(argv)
-    if args.codev and args.what not in ("wave", "optim2"):
-        parser.error("--codev is only available with wave or optim2")
+    if args.codev and args.what not in ("wave", "utils", "optim2"):
+        parser.error("--codev is only available with wave, utils or optim2")
     if args.what == "optim2":
         import optim2_truth
 
@@ -321,6 +323,11 @@ def main(argv: list[str] | None = None) -> int:
             else _chosen(wave_truth.variants(), args.variants) if args.what == "wave"
             else _chosen(case_variants.GEOMETRY, args.variants) if args.what == "geometry"
             else _chosen(thermal_variants.ALL, args.variants) if args.what == "thermal" else [])
+    if args.what == "surfaces2":
+        import surface2_truth
+
+        if unknown := set(args.variants) - surface2_truth.VARIANTS.keys():
+            parser.error(f"unknown surfaces2 variants: {sorted(unknown)}")
     if args.what == "surfaces" and (unknown := set(args.variants) - surface_truth.VARIANTS.keys()):
         parser.error(f"unknown surfaces: {sorted(unknown)}")
     recorders = []
@@ -354,6 +361,10 @@ def main(argv: list[str] | None = None) -> int:
                 import optim2_codev
 
                 optim2_codev.record(args.variants, zos=zos)
+        if args.what == "utils":
+            import utils_truth
+
+            utils_truth.record(zos, args.variants)
         if args.what == "polar":
             import polar_truth
 
@@ -374,6 +385,10 @@ def main(argv: list[str] | None = None) -> int:
             from record_rays import record
 
             record(zos, args.variants)
+        if args.what == "surfaces2":
+            for name in args.variants or surface2_truth.VARIANTS:
+                surface2_truth.record(zos, name, FIXTURES / "surfaces2", _cells, rtc_roundtrip=True)
+                print(f"[{name}] recorded", flush=True)
         if args.what == "surfaces":
             for name in args.variants or surface_truth.VARIANTS:
                 surface_truth.record(zos, name, FIXTURES / "surfaces", _cells)
@@ -410,7 +425,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[{variant.name}] recorded")
     finally:
         zos.close()
-    if args.codev and args.what == "wave":
+    if args.codev and args.what == "utils":
+        import utils_codev_truth
+
+        utils_codev_truth.main()
+    elif args.codev and args.what == "wave":
         wave_truth.codev_mtf()
     return 0
 

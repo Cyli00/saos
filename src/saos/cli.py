@@ -445,7 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = lens_cmd("set")
     p.add_argument("--surface", type=int, required=True)
     p.add_argument("--param", required=True, help="radius / thickness / conic / semi_diameter / mech_semi_diameter (the part's outer edge, "
-                                                   "used by the interference check) / material / comment / par<N> (a Lens Data parameter column)")
+                                                   "used by the interference check) / material / comment / par<N> (a Lens Data parameter column) / rtc grid<N> (zero-based row-major node)")
     p.add_argument("--value", required=True, help="a number, inf, a material name or comment text")
     p = lens_cmd("save")
     p.add_argument("--as", dest="as_name", help="save as this file name inside lenses/")
@@ -485,7 +485,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     q = opt_cmd("vary")
     q.add_argument("--param", help="radius, curvature (the same variable as radius; bounds in 1/mm), thickness, conic, par<N> "
-                                   "(a Lens Data parameter column: aspheric terms, tilts, …), material，或 rtc 浮动孔径光阑的 semi_diameter（内存变量）")
+                                   "(a Lens Data parameter column: aspheric terms, tilts, …), rtc grid<N> (zero-based row-major node; variable flag is in memory), material，或 rtc 浮动孔径光阑的 semi_diameter（内存变量）")
     q.add_argument("--mode", choices=("model", "substitute"), help="for material: model = a model glass whose nd and Vd vary (exploration, not deliverable); substitute = OpticStudio swaps real glasses (Hammer / global search)")
     q.add_argument("--catalog", help="for --mode substitute: the catalog to substitute from (default: SAOS_CDGM_INPROD)")
     q.add_argument("--surfaces", help="e.g. 1-16 or 1,3,5-7")

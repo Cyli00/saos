@@ -42,6 +42,7 @@ FIELD_NAMES = {"ANGLE": "Angle", "OP1": "ObjectHeight", "OP2": "ParaxialImageHei
 # 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）
 RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "PARAXIAL", "COORDBRK",
                     *rtc_lens.SURFACE_TYPES)
+MIRROR_TYPES = {"STANDARD", "RETROREF"}
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
@@ -77,17 +78,20 @@ WAVEFRONT_GRID = 64
 THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN", "GLSS", "TEMP", "PRES", "MOFF"})
 # .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
-              "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
+              "ABCDSURF": "ABCD", "RETROREF": "Retro Reflect",
+              "GRID_SAG": "Grid Sag", "GRID_PHA": "Grid Phase", "CUSPLINE": "Cubic Spline", "XCUSPLIN": "Extended Cubic Spline",
+              "PERIODIC": "Periodic", "ODDCOSIN": "Odd Cosine", "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
               "ALTERNAT": "Alternate Even", "ALTERNAO": "Alternate Odd", "ODDASPHE": "Odd Asphere", "XASPHERE": "Extended Asphere", "XOSPHERE": "Extended Odd Asphere",
-              "XPOLYNOM": "Extended Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere",
+              "XPOLYNOM": "Extended Polynomial", "POLYNOMI": "Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere",
               "SUPERCON": "Superconic", "IRREGULA": "Irregular", "CONJUGAT": "Conjugate",
               "FZERNSAG": "Zernike Fringe Sag", "SZERNSAG": "Zernike Standard Sag", "AZERNSAG": "Zernike Annular Standard Sag",
               "OFFAXISCF": "Off-Axis Conic Freeform", "QFREEFORM": "Q-Type Freeform",
-              "CHEBYSHV": "Chebyshev Polynomial", "PARAX_XY": "Paraxial XY", "BINARY_1": "Binary 1", "BINARY_2": "Binary 2", "DGRATING": "Diffraction Grating",
+              "CHEBYSHV": "Chebyshev Polynomial", "PARAX_XY": "Paraxial XY", "BINARY_1": "Binary 1", "BINARY_2": "Binary 2", "BINARY_3": "Binary 3", "BINARY_4": "Binary 4", "ZONEPLAT": "Zone Plate", "DGRATING": "Diffraction Grating",
               "RGRATING": "Radial Grating", "TOROGRAT": "Toroidal Grating", "ELLIGRAT": "Elliptical Grating 1",
               "ELLIGRA2": "Elliptical Grating 2", "VARLSGRT": "Variable Line Space Grating",
               "FZERNPHA": "Zernike Fringe Phase", "SZERNPHA": "Zernike Standard Phase", "AZERNPHA": "Zernike Annular Phase",
-              "HOLOGRM1": "Hologram 1", "HOLOGRM2": "Hologram 2", "FRESNELS": "Fresnel"}
+              "HOLOGRM1": "Hologram 1", "HOLOGRM2": "Hologram 2", "FRESNELS": "Fresnel", "XFRESNEL": "Extended Fresnel",
+              "CFRESNEL": "Cylinder Fresnel", "GEN_FRES": "Generalized Fresnel"}
 UNREAD_SETTINGS: tuple[str, ...] = ()
 # 局部优化 cycles 与迭代次数；auto 也有上限
 CYCLES = {"auto": 200, "1": 1, "5": 5, "10": 10, "50": 50}
@@ -368,8 +372,8 @@ class RtcBackend(Backend):
         for s in lens.surfaces[1:]:
             if s.aperture_code not in SURFACE_APERTURES.values():
                 out.append(f"surface {s.index} aperture code {s.aperture_code} (not reconciled with OpticStudio)")
-            if s.mirror and s.type.upper() != "STANDARD":
-                out.append(f"surface {s.index} is a {s.type} mirror (only standard surfaces are reconciled as mirrors)")
+            if s.mirror and s.type.upper() not in MIRROR_TYPES:
+                out.append(f"surface {s.index} is a {s.type} mirror (only Standard and Retro Reflect are reconciled as mirrors)")
             if s.type.upper() == "PARAXIAL" and mirrors and mirrors[0] < s.index:
                 out.append(f"surface {s.index} is a paraxial surface after a mirror (not reconciled with OpticStudio)")
             if s.type.upper() not in RECONCILED_TYPES:
@@ -779,8 +783,8 @@ class RtcBackend(Backend):
         lens = self.lens
         if lens is None:
             return []
-        out = [f"surface {s.index} Fresnel: geometric trace reconciled, phase path unsupported"
-               for s in lens.surfaces if s.type == "FRESNELS"]
+        out = [f"surface {s.index} {TYPE_NAMES[s.type]}: geometric trace reconciled, phase path unsupported"
+               for s in lens.surfaces if s.type in ("FRESNELS", "XFRESNEL", "CFRESNEL", "GEN_FRES", "ABCDSURF")]
         if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
         if lens.afocal_unit:
@@ -1484,6 +1488,10 @@ class RtcBackend(Backend):
         k = next((k for k, it in enumerate(system.items) if it.index == index), None)
         if k is None:
             raise SaosError(ErrorCode.BAD_ARGS, f"{op}: paraxial rays start at surface 1, got {surf}")
+        if any(getattr(it.shape, "real_paraxial_operand", False) for it in system.items[:k+1]):
+            from rtc.analysis.cardinal import paraxial_ray
+
+            return float(paraxial_ray(system, index, hx, hy, px, py)[op])
         mixed = not system.has_pose and any(it.type in ("CONJUGAT", "ELLIGRAT", "VARLSGRT") for it in system.items[:k + 1])
         if system.consider_breaks or mixed:
             from rtc.seidel import launch, max_field
@@ -1722,7 +1730,7 @@ class RtcBackend(Backend):
         return self._need_lens()
 
     def variables(self) -> list[str]:
-        """当前的变量（get_param 的键），按面序：曲率、厚度、圆锥、Par 列、模型玻璃的 nd 与 vd。换料变量不在其中。
+        """当前的变量（get_param 的键），按面序：曲率、厚度、圆锥、Par 列、格点、模型玻璃的 nd 与 vd。换料变量不在其中。
         The current variables as get_param keys, in surface order; substituted materials are not among them."""
         lens = self._designing("variables")
         out = []
@@ -1737,6 +1745,7 @@ class RtcBackend(Backend):
             if s.semi_variable:
                 out.append(f"{i}.semi_diameter")
             out += [f"{i}.par{n}" for n in sorted(s.variable_params)]
+            out += [f"{i}.grid{n}" for n in sorted(s.variable_grid)]
             if self.material_vars.get(i, {}).get("mode") == "model":
                 out += [f"{i}.nd", f"{i}.vd"]
         for j, (op, surface, par) in enumerate(lens.row_keys(), 1):
@@ -1745,11 +1754,12 @@ class RtcBackend(Backend):
         return out
 
     def vary(self, surface: int, param: str, on: bool, mode: str | None = None, catalog: str | None = None) -> str:
-        from saos.lensdata import PAR_RE
+        from saos.lensdata import GRID_RE, PAR_RE
 
         lens = self._designing("saos opt vary")
-        if param not in ("radius", "curvature", "thickness", "conic", "material", "semi_diameter") and not PAR_RE.match(param):
-            raise SaosError(ErrorCode.BAD_ARGS, "可调参数为 radius、thickness、conic、par<N>、material 或浮动孔径光阑的 semi_diameter")
+        grid = GRID_RE.fullmatch(param)
+        if param not in ("radius", "curvature", "thickness", "conic", "material", "semi_diameter") and not (PAR_RE.match(param) or grid):
+            raise SaosError(ErrorCode.BAD_ARGS, "可调参数为 radius、thickness、conic、par<N>、grid<N>、material 或浮动孔径光阑的 semi_diameter")
         image = len(lens.surfaces) - 1
         if not (0 < surface < image or (surface == 0 and param == "thickness")):
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {param} cannot be a variable")
@@ -1775,6 +1785,15 @@ class RtcBackend(Backend):
             if on and (lens.aperture_type != "FLOA" or not s.is_stop or s.semi_diameter <= 0):
                 raise SaosError(ErrorCode.BAD_ARGS, "semi_diameter 变量仅用于 Float By Stop Size 的光阑，数值必须大于零")
             s.semi_variable, s.semi_fixed = bool(on), True
+        elif grid:
+            n = int(grid[1])
+            row = self._grid_node(s, n)
+            if on and row[4]:
+                raise SaosError(ErrorCode.BAD_ARGS, f"grid node {n} is marked invalid")
+            if on:
+                s.variable_grid.add(n)
+            else:
+                s.variable_grid.discard(n)
         elif name == "radius":
             s.solve_radius = 1 if on else 0
         elif param == "thickness":
@@ -1840,8 +1859,8 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"only surfaces 1–{len(lens.surfaces) - 2} can change type, got {index!r}")
         kind = rtc_lens.TYPES.get(rtc_lens._type_key(str(surface_type)))
         s = lens.surface(index)
-        if s.mirror:
-            raise _unsupported(f"surface {index} is a mirror; only standard surfaces are reconciled as mirrors")
+        if s.mirror and kind not in MIRROR_TYPES:
+            raise _unsupported(f"surface {index} is a mirror; only Standard and Retro Reflect are reconciled as mirrors")
         if kind not in self.SURFACE_TYPES or s.type.upper() not in self.SURFACE_TYPES:
             raise _unsupported(f"rtc switches among {sorted(self.SURFACE_TYPES.values())}; surface {index} is {s.type}, "
                                f"asked for {surface_type}")
@@ -1854,7 +1873,10 @@ class RtcBackend(Backend):
                 raise _unsupported(f"surface {index}: thermal rows for {kind} have not been reconciled")
             from rtc import geometry
 
-            candidate = replace(s, type=kind, params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})), extra={}, variable_params=set())
+            candidate = replace(s, type=kind, grid=None, grid_records=[], variable_grid=set(), params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})),
+                                extra={}, variable_params=set(), raw={k: v for k, v in s.raw.items() if k not in ("FIMP", "XDAT")})
+            if kind == "ZONEPLAT":
+                candidate.params[3] = lens.wavelengths[lens.primary_wave-1][0]
             if kind == "BICONICZ":
                 candidate.params[1] = 1. / s.curvature if s.curvature else 0.
             if kind in rtc_lens.PLANE_TYPES:
@@ -2477,10 +2499,17 @@ class RtcBackend(Backend):
 
         return surface(self, ref)
 
-    def get_param(self, key: str) -> Any:
-        from saos.lensdata import PAR_RE, parse_key
+    @staticmethod
+    def _grid_node(surface, n):
+        grid = surface.grid
+        if grid is None or not 0 <= n < grid.nx * grid.ny:
+            raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface.index} has no grid node {n}")
+        return grid.nodes[n // grid.nx, n % grid.nx]
 
-        kind, ref, param = parse_key(key)
+    def get_param(self, key: str) -> Any:
+        from saos.lensdata import GRID_RE, PAR_RE, parse_key
+
+        kind, ref, param = parse_key(key, grid_nodes=True)
         lens = self.lens
         if kind == "system":
             if ref == "aperture":
@@ -2520,6 +2549,8 @@ class RtcBackend(Backend):
 
             spec = _material_call(as_model, s.material, self._catalog(), lens.catalogs)
             return getattr(spec, param)
+        if grid := GRID_RE.fullmatch(param):
+            return float(self._grid_node(s, int(grid[1]))[0])
         m = PAR_RE.match(param)
         if m:
             return float(s.params.get(int(m.group(1)), 0.0))
@@ -2539,9 +2570,9 @@ class RtcBackend(Backend):
             raise
 
     def _set_param(self, key: str, value: Any) -> None:
-        from saos.lensdata import PAR_RE, parse_key
+        from saos.lensdata import GRID_RE, PAR_RE, parse_key
 
-        kind, ref, param = parse_key(key)
+        kind, ref, param = parse_key(key, grid_nodes=True)
         lens = self.lens
         if kind == "system":
             self._guard(key)
@@ -2631,6 +2662,12 @@ class RtcBackend(Backend):
                 s.semi_fixed = True
                 if s.aperture_code == 10:
                     s.ap_max = number
+        elif grid := GRID_RE.fullmatch(param):
+            row = self._grid_node(s, int(grid[1]))
+            number = parse_numeric(param, value)
+            if not math.isfinite(number):
+                raise SaosError(ErrorCode.BAD_ARGS, "grid node values must be finite")
+            row[0] = number
         elif PAR_RE.match(param):
             n = int(PAR_RE.match(param).group(1))
             number = parse_numeric(param, value)

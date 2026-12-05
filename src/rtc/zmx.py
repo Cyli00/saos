@@ -1,11 +1,8 @@
-"""OpticStudio ``.zmx`` 读取：只解析复现范围内用到的字段。
+"""读取 OpticStudio 顺序 .zmx。未识别的记录保存在 Surface.raw 或 Lens.raw 中。
 
-设计原则：
-- 只读。绝不写回 ``.zmx``（权威文件由 OpticStudio 保存）。
-- 未识别的关键字一律保留在 ``Surface.raw`` / ``Lens.raw`` 里，不静默丢弃，
-  这样扫描脚本能如实报告"文件里存在但我没处理"的东西。
-- XDAT 表按 ``XDAT_i == 参数(12+i)`` 处理（见 rtc.geometry 模块说明），
-  这是从三件镜头里 BICONICZ / TOROIDAL 的取值反推出来的，仍需 SSAG 实测确认。
+Lens.import_surface_dat 与 Lens.export_surface_dat 处理网格和扩展样条的外部文件。
+.zmx 的写出入口是 saos.backend.rtc_lens.write。XDAT 第 i 项对应面参数 12+i，
+网格数据由 GDAT 和 GARR 记录保存。字段约定和真值来源见 rtc.geometry。
 """
 
 from __future__ import annotations
@@ -17,6 +14,7 @@ from math import isfinite, pi
 from pathlib import Path
 from typing import Any, Callable
 
+from .grid_data import GridData, dat_output, dat_path
 from .solves import Solve, read_record
 from .textio import decode_text
 from .material.types import Catalog, Environment, MaterialSpec, MaterialUnsupported, Mirror, Model
@@ -113,6 +111,10 @@ class Surface:
     coating: str = ""
     coating_layers: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     coating_pickups: bool = False
+    grid: GridData | None = None
+    component_records: list[str] = field(default_factory=list)
+    grid_records: list[str] = field(default_factory=list)
+    variable_grid: set[int] = field(default_factory=set)
 
     @property
     def has_pose(self) -> bool:
@@ -352,6 +354,45 @@ class Lens:
         """有效波长 (µm, 权重)：``FTYP`` 给出个数时只取前 N 个槽位。"""
         return self.wavelengths[: self.num_waves] if self.num_waves else self.wavelengths
 
+    def import_surface_dat(self, index, path, *, directory=None):
+        """导入网格或扩展样条，存盘时数值嵌入 .zmx。directory 可指定用户选择的数据目录。"""
+        s = self.surface(index)
+        if s.type in ("GRID_SAG", "GRID_PHA"):
+            s.grid = GridData.read_dat(path, lens_units=self.units, phase=s.type == "GRID_PHA", grid_directory=directory)
+            return
+        if s.type != "XCUSPLIN":
+            raise ValueError(f"{s.type} does not use a surface DAT file")
+        values = []
+        with dat_path(path, directory, "Data").open(encoding="ascii") as source:
+            for line in source:
+                fields = line.split()
+                if fields and not fields[0].startswith("!"):
+                    if len(values) >= 242:
+                        raise ValueError("too many Extended Cubic Spline DAT entries")
+                    values.append(float(fields[0]))
+        if not values or not all(map(isfinite, values)) or not 4 <= values[0] <= 240 or values[0] != int(values[0]):
+            raise ValueError("invalid Extended Cubic Spline point count or sag data")
+        if len(values) == 1:
+            values.append(1.)
+        if values[1] <= 0.:
+            raise ValueError("Extended Cubic Spline spacing must be positive")
+        s.params = {**{k: v for k,v in s.params.items() if k < 13}, **dict(enumerate(values, 13))}
+        s.extra = dict(enumerate(values, 1))
+
+    def export_surface_dat(self, index, path, *, unitflag=0):
+        """以 DAT 导出原生网格或扩展样条的参数。网格单位由 unitflag 指定，样条沿用镜头单位。"""
+        s = self.surface(index)
+        if s.type in ("GRID_SAG", "GRID_PHA") and s.grid is not None:
+            s.grid.write_dat(path, lens_units=self.units, unitflag=unitflag, phase=s.type == "GRID_PHA")
+            return
+        if s.type != "XCUSPLIN" or unitflag != 0:
+            raise ValueError(f"{s.type} has no exportable DAT in these units")
+        with dat_output(path) as out:
+            end = max(14+int(s.params.get(13, 4)), max(s.params, default=0))
+            for k in range(13, end+1):
+                default = 4. if k == 13 else 1. if k == 14 else 0.
+                print(f"{s.params.get(k, default):.17g}", file=out)
+
     def surface(self, index: int) -> Surface:
         for s in self.surfaces:
             if s.index == index:
@@ -484,8 +525,8 @@ def parse_text(text: str, path: str = "") -> Lens:
                 elif parts[1].upper() == "___BLANK":
                     if len(parts) < 6:
                         raise MaterialUnsupported(f"面 {cur.index}: GLAS 模型缺少 nd/Vd")
-                    if "material" in cur.solves and float(parts[4]) == 1 and float(parts[5]) == 0:
-                        cur.material = None
+                    if "material" in cur.solves:
+                        cur.material = lens.surface(cur.solves["material"].reference).material
                     else:
                         cur.material = Model(float(parts[4]), float(parts[5]), float(parts[6]) if len(parts) > 6 else 0.0)
                 else:
@@ -501,6 +542,9 @@ def parse_text(text: str, path: str = "") -> Lens:
             elif key == "PARM":
                 cur.params[int(parts[1])] = float(parts[2])
             elif key == "SCBD":
+                if len(parts) == 4 and parts[1:3] == ["3", "3"] and 0 <= int(parts[3]) < cur.index:
+                    cur.raw[key] = raw_line.strip()
+                    continue
                 if len(parts) != 9:
                     raise ValueError(f"surface {cur.index}: invalid SCBD record")
                 side, order, mode = map(int, parts[1:4])
@@ -518,10 +562,13 @@ def parse_text(text: str, path: str = "") -> Lens:
                 # 同时写进 params，面型代码只认 params，extra 留作原始记录。
                 n = int(parts[1])
                 v = float(parts[2])
+                cur.raw["XDAT"] = "\n".join(filter(None, (cur.raw.get("XDAT"), raw_line.strip())))
                 cur.extra[n] = v
                 cur.params.setdefault(12 + n, v)
                 if len(parts) > 3 and parts[3] == "1":
                     cur.variable_params.add(12 + n)
+            elif key in ("GDAT", "GARR"):
+                cur.grid_records.append(raw_line.strip())
             elif key == "VPAR":
                 cur.variable_params.add(int(parts[1]))
             elif key == "STOP":
@@ -548,6 +595,8 @@ def parse_text(text: str, path: str = "") -> Lens:
                 cur.ap_dy = nums[1] if len(nums) > 1 else 0.0
                 cur.raw[key] = raw_line.strip()
             else:
+                if cur.type == "NONSEQCO" and (key.startswith("NS") or key == "NOID"):
+                    cur.component_records.append(raw_line.strip())
                 cur.raw[key] = raw_line.strip()
             continue
 
@@ -645,12 +694,36 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    for s in lens.surfaces:
+        if s.type == "GRID_PHA":
+            s.curvature = s.conic = 0.
+        if s.type in ("GRID_SAG", "GRID_PHA") and s.grid_records:
+            s.grid = GridData.from_native(s.grid_records)
+            s.grid_records = []
     _system_settings_from_raw(lens)
     _coatings_from_raw(lens)
     _polarization_from_raw(lens)
     _fields_from_raw(lens)
     _environment_from_raw(lens)
     return lens
+
+
+def extra_data_records(surface: Surface):
+    """生成 XDAT 值并保留每项原有的求解字段。"""
+    tails = {}
+    for record in surface.raw.get("XDAT", "").splitlines():
+        parts = record.split(maxsplit=3)
+        tails[int(parts[1])] = parts[3] if len(parts) > 3 else ""
+    columns = surface.params.keys() | surface.variable_params | {12 + n for n in surface.extra}
+    for col in sorted(n for n in columns if n > 12):
+        number = col - 12
+        value = surface.params.get(col, surface.extra.get(number, 0.))
+        fields = tails.get(number, '0 0 1 0 0 ""').split(maxsplit=1)
+        if fields and fields[0] in ("0", "1"):
+            fields[0] = str(int(col in surface.variable_params))
+        elif not fields and col in surface.variable_params:
+            fields = ['1 0 1 0 0 ""']
+        yield f"XDAT {number} {value:.17g} {' '.join(fields)}".rstrip()
 
 
 def _system_settings_from_raw(lens):

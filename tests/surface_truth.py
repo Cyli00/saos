@@ -172,10 +172,10 @@ def _record_dormant_binary(zos, name, directory, cells):
         result.replace(directory / f"{name}.json")
 
 
-def record(zos, name, directory, cells):
+def record(zos, name, directory, cells, *, variant=None):
     if name == "BINARY_2_dormant":
         return _record_dormant_binary(zos, name, directory, cells)
-    surface_type, parameters = VARIANTS[name]
+    surface_type, parameters = VARIANTS[name] if variant is None else variant
     p = case_variants.base("sequential")
     del p["surfaces"][2]["solves"]
     surface = 2 if name == "FRESNELS_second" else 1

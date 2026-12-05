@@ -38,7 +38,7 @@ class RayBlock:
     m: np.ndarray
     n: np.ndarray
     opl: np.ndarray    # 几何光程（与 OpticStudio 批量追迹的 OPL 列同口径，不含理想透镜相位）
-    phase: np.ndarray  # 累计的理想透镜相位（mm）；波前/OPD 用 opl + phase
+    phase: np.ndarray  # 累计的波前光程修正（mm）；波前/OPD 用 opl + phase
     error: np.ndarray  # int，0 = 正常
     vig: np.ndarray    # int，0 = 未渐晕·未遮挡
     surface_index: list[int]
@@ -253,7 +253,7 @@ def trace(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None, start
     """
     block = _trace_block(system, px, py, hx, hy, aim, start)
     _, _, hx, hy = np.broadcast_arrays(*(np.atleast_1d(np.asarray(v, dtype=float)) for v in (px, py, hx, hy)))
-    block.phase = _paraxial_phase(system, block, hx.ravel(), hy.ravel(), aim)
+    block.phase += _paraxial_phase(system, block, hx.ravel(), hy.ravel(), aim)
     return block
 
 
@@ -275,7 +275,7 @@ def launched(system: OpticalSystem, px, py, hx, hy, do_aim):
 
 
 def _trace_block(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None, start=None) -> RayBlock:
-    """``trace`` 的追迹部分，``phase`` 留零。"""
+    """``trace`` 的追迹部分，``phase`` 保留网格剪切的波前光程修正。"""
     px, py, hx, hy = np.broadcast_arrays(*(np.atleast_1d(np.asarray(v, dtype=float)) for v in (px, py, hx, hy)))
     px, py, hx, hy = (np.ascontiguousarray(v.ravel()) for v in (px, py, hx, hy))
     # 视场渐晕因子只改光瞳坐标：先换成本视场的偏心/压缩/旋转，再发射与瞄准（手册 Vignetting Factors）
@@ -286,9 +286,11 @@ def _trace_block(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None
         d = np.broadcast_to(np.asarray(d, dtype=float), px.shape + (3,))
     else:
         x0, y0, z0, d = launched(system, px, py, hx, hy, aim)
-    out, error, vig, _ = kernel.trace(system.packed(), x0, y0, z0, d)
+    packed = system.packed()
+    wavefront = isinstance(packed.P, tuple) and any(it.type == "GRID_PHA" for it in system.items)
+    out, error, vig, _ = kernel.trace(packed, x0, y0, z0, d, wavefront=wavefront)
     return RayBlock(x=out[..., 0], y=out[..., 1], z=out[..., 2], l=out[..., 3], m=out[..., 4], n=out[..., 5], opl=out[..., 6],
-                    phase=np.zeros(out.shape[:2]), error=error, vig=vig, surface_index=[it.index for it in system.items])
+                    phase=out[..., 7] if wavefront else np.zeros(out.shape[:2]), error=error, vig=vig, surface_index=[it.index for it in system.items])
 
 
 def aimed_exit_probe(system, field, py, maximum):

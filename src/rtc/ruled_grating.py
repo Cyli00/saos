@@ -3,7 +3,7 @@
 import numpy as np
 from numba import njit
 
-from . import grating, implicit
+from . import grating, implicit, zoned
 from .surface_layout import BASIS, COEFF, OFFSET_X, OFFSET_Y
 
 RADIAL, TOROIDAL = 18, 19
@@ -12,6 +12,8 @@ _JIT = dict(cache=True, nogil=True, error_model="numpy")
 
 @njit(**_JIT)
 def sag(row, x, y):
+    if row[BASIS].real <= zoned.BINARY3:
+        return zoned.sag(row, x, y)
     params = row[COEFF:]
     if row[BASIS].real >= grating.ELLIPTICAL1:
         return grating.sag(int(row[BASIS].real), x, y, params)
@@ -48,6 +50,8 @@ def _frequency(terms, u):
 
 @njit(**_JIT)
 def phase(row, x, y):
+    if row[BASIS].real <= zoned.BINARY3:
+        return zoned.phase(row, x, y, True)
     params = row[COEFF:]
     if row[BASIS].real >= grating.ELLIPTICAL1:
         return grating.phase(int(row[BASIS].real), x, y, params)

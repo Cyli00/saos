@@ -208,11 +208,18 @@ class Prescription:
                 self.add(index, name, deriv)
 
         if any(
-            it.shape.mode == kernel.ALTERNATE or getattr(it.shape, "basis", None) == grating.ELLIPTICAL2
+            it.shape.mode in (kernel.ALTERNATE, kernel.ABCD, kernel.ZONE_PLATE)
+            or it.type in ("GRID_PHA", "CUSPLINE")
+            or getattr(it.shape, "basis", None) == grating.ELLIPTICAL2
             for it in self.system.items
         ):
             for variable, derivative in zip(self.variables, self.chain):
                 if variable.field in ("nd", "vd"):
+                    self.unsupported |= derivative != 0
+
+        if self.system.consider_breaks:
+            for variable, derivative in zip(self.variables, self.chain):
+                if variable.field == "grid" and variable.item <= self.system.stop:
                     self.unsupported |= derivative != 0
 
         normalized = [it for it in self.system.items if not it.surface.semi_fixed and it.shape.links("semi_diameter")]
@@ -230,6 +237,8 @@ class Prescription:
             return
         if name.startswith("par"):
             field, param = "param", int(name[3:])
+        elif name.startswith("grid"):
+            field, param = "grid", int(name[4:])
         else:
             field, param = name, 0
         self.cache.clear()
@@ -385,6 +394,9 @@ class Prescription:
         return seeded(it.semi, d)
 
     def sag(self, it, h, axis=(0.0, 1.0)):
+        if it.type in ("GRID_SAG", "GRID_PHA", "CUSPLINE", "XCUSPLIN", "ZONEPLAT",
+                        "BINARY_3", "BINARY_4", "XFRESNEL", "CFRESNEL", "GEN_FRES"):
+            raise NotImplementedError
         if it.type in ("PARAXIAL", "PARAX_XY", "FRESNELS"):
             return seeded(0.0, self.zero)
         if it.shape.kind not in ("STANDARD", "EVENASPH"):
@@ -435,7 +447,13 @@ class Prescription:
                 axes = zip(np.cos(angles), np.sin(angles))
             else:
                 axes = [axis]
-            ha, hb = (self.radius(it, row.data[1]) * zone for it in (a, b))
+            radii = [self.radius(it, row.data[1]) for it in (a, b)]
+            if not row.data[1] and kind not in ("TTGT", "TTLT", "TTVA"):
+                for k, it in enumerate((a, b)):
+                    clear = lens_data._circular_edge(it).semi
+                    if clear < radii[k].real[0]:
+                        radii[k] = seeded(clear, self.zero)
+            ha, hb = (radius * zone for radius in radii)
             edges = []
             for axis in axes:
                 sa, sb = self.sag(a, ha, axis), self.sag(b, hb, axis)
@@ -671,7 +689,7 @@ class Prescription:
             rotation = frame[:, :3]
             point = np.einsum("ijk,jk->ik", rotation, point) + frame[:, 3]
             direction = np.einsum("ijk,jk->ik", rotation, direction)
-            if real_surfaces and getattr(it.shape, "real_paraxial_step", False):
+            if it.type == "ABCDSURF" or (real_surfaces and getattr(it.shape, "real_paraxial_step", False)):
                 local = packed.local_surface(k, diffraction=getattr(it.shape, "paraxial_diffraction", True))
                 select = slice(ptr[k], ptr[k + 1])
                 links = (np.array([0, ptr[k + 1] - ptr[k]]), columns[select], fields[select], scales[select])
@@ -1017,10 +1035,10 @@ def segment_gradients(p, segment, base, raw, components):
             elif op in ("PARY", "PATY"):
                 wave = r.int2 or p.system.lens.primary_wave
                 sys = p.backend._system(wave)
-                if sys.consider_breaks:
+                k = p.indices[p.backend._index(r.int1)]
+                if sys.consider_breaks or any(getattr(it.shape, "real_paraxial_operand", False) for it in sys.items[:k + 1]):
                     continue
                 coord = p.backend._field_fraction(sys, r.data[1])
-                k = p.indices[p.backend._index(r.int1)]
                 col = 0 if op == "PARY" else 2
                 grad = tangent(
                     r.data[3] * p.paraxial(False, coord, wave)[k][col] + p.paraxial(True, coord, wave)[k][col]
