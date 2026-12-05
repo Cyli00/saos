@@ -42,9 +42,39 @@ class Item:
     sign: float = 1.0
     wavelength: float = 0.0  # 微米，衍射面的光焦度要用
 
+    axial_step: float = 0.0
+    _relative: np.ndarray | None = None
+    _absolute: np.ndarray | None = None
+
+    @property
+    def relative_pose(self):
+        """本面局部系到上一面局部系的姿态；第一个面相对发射系。"""
+        if self._relative is not None:
+            return self._relative
+        pose = np.eye(4)
+        pose[2, 3] = self.axial_step
+        return pose
+
+    def launch_pose(self):
+        """面坐标到发射坐标的姿态。"""
+        if self._absolute is not None:
+            return self._absolute
+        pose = np.eye(4)
+        pose[2, 3] = self.vertex_z
+        return pose
+
     @property
     def type(self) -> str:
         return self.surface.type.upper()
+
+
+def _paraxial_slope(it, height, slope, n, axis):
+    if it.type == "PARAXIAL" and it.focal:
+        return (n * slope - height / it.focal) / it.n_after
+    power = it.shape.vertex_curvature(axis) * (it.n_after - n)
+    if it.shape.diffractive:
+        power += it.shape.phase_power(it.wavelength)
+    return (n * slope - height * power) / it.n_after
 
 
 def paraxial_rays(items, y, u, n: float = 1.0, axis: str = "y"):
@@ -56,14 +86,7 @@ def paraxial_rays(items, y, u, n: float = 1.0, axis: str = "y"):
     for k, it in enumerate(items):
         if k > 0:
             y = y + u * items[k - 1].thickness
-        if it.type == "PARAXIAL" and it.focal:
-            # 与实际追迹同一规则 n'u' = n·u − y/f，之后换成面后折射率（面后是玻璃时出瞳才对）
-            ua = (n * u - y / it.focal) / it.n_after
-        else:
-            power = it.shape.vertex_curvature(axis) * (it.n_after - n)
-            if it.shape.diffractive:
-                power = power + it.shape.phase_power(it.wavelength)
-            ua = (n * u - y * power) / it.n_after
+        ua = _paraxial_slope(it, y, u, n, axis)
         n = it.n_after
         rows.append((y, u, ua))
         u = ua
@@ -131,7 +154,13 @@ class OpticalSystem:
                 continue
             medium, n_material = self._medium(s.material)
             reflect = bool(getattr(medium, "reflect", False))
-            if reflect:
+            if s.type == "COORDBRK":
+                if s.before or s.after or s.reverse_after:
+                    raise NotImplementedError("surface tilt/decenter on a coordinate break")
+                if s.material is not None or s.curvature or s.conic:
+                    raise ValueError(f"surface {s.index}: a coordinate break is a plane and inherits its medium")
+                n_after = sigma * material_before
+            elif reflect:
                 sigma = -sigma
                 n_after = sigma * material_before
             else:
@@ -148,6 +177,7 @@ class OpticalSystem:
                 is_stop=s.is_stop,
                 is_image=s.index == image_index,
                 vertex_z=z,
+                axial_step=self.items[-1].thickness if self.items else 0.0,
                 focal=focal,
                 medium=medium,
                 reflect=reflect,
@@ -157,8 +187,36 @@ class OpticalSystem:
             self.items.append(item)
             if np.isfinite(item.thickness):
                 z += item.thickness
+        self._update_poses()
         self.image_z = z
         self.stop = next((i for i, it in enumerate(self.items) if it.is_stop), None)
+
+    def _update_poses(self):
+        self.has_pose = any(it.surface.has_pose for it in self.items)
+        self.consider_breaks = self.has_pose and self.lens.consider_coordinate_breaks
+        if self.has_pose:
+            absolute = np.eye(4)
+            for it, relative in zip(self.items, geometry.relative_poses(self.items)):
+                absolute = absolute @ relative
+                it._relative, it._absolute = relative, absolute
+
+    def global_matrix(self, index: int):
+        """局部点 p 在 GLRS 参考系中的位置为 R @ p + t。"""
+        ref = self.lens.global_reference
+
+        def pose(i):
+            if i == 0:
+                if not self.finite_object:
+                    raise ValueError("object surface is at infinity")
+                matrix = np.eye(4)
+                matrix[2, 3] = -self.object_thickness
+                return matrix
+            if not 1 <= i <= len(self.items):
+                raise ValueError(f"surface {i} out of range")
+            return self.items[i - 1].launch_pose()
+
+        result = geometry.inverse_pose(pose(ref)) @ pose(index)
+        return result[:3, :3], result[:3, 3]
 
     # ---- 材料 ----
     def _medium(self, spec) -> tuple[Medium, float]:
@@ -188,7 +246,15 @@ class OpticalSystem:
 
     def invalidate(self) -> None:
         """改过 items 之后调用：丢掉由面数据导出的缓存（内核数据、入瞳、光阑半径、Float By Stop Size 的入瞳半径）。"""
-        for name in ("_packed", "_entrance_pupil", "_stop_radius", "_stop_hits", "_float_pupil_radius", "_fno_pupil_radius"):
+        z, step = 0.0, 0.0
+        for it in self.items:
+            it.vertex_z, it.axial_step = z, step
+            it._relative = it._absolute = None
+            step = it.thickness if np.isfinite(it.thickness) else 0.0
+            z += step
+        self.image_z = z
+        self._update_poses()
+        for name in ("_packed", "_entrance_pupil", "_exit_position", "_stop_radius", "_stop_hits", "_float_pupil_radius", "_fno_pupil_radius"):
             self.__dict__.pop(name, None)
         self.primary = None
 
@@ -268,6 +334,26 @@ class OpticalSystem:
     def _paraxial(self, y: float, u: float, k0: int = 0, n: float | None = None, axis: str = "y"):
         """逐面近轴追迹，见 :func:`paraxial_rays`。"""
         return paraxial_rays(self.items[k0:], y, u, self.n_before(k0) if n is None else n, axis)
+
+    def paraxial_path(self, xy, slopes, last=None):
+        """考虑坐标断点的近轴光线：在各面局部顶点平面上传递，返回 (x,y,ux,uy)。"""
+        dtype = np.result_type(*xy, *slopes, float)
+        point = np.array([*xy, 0.0], dtype=dtype)
+        direction = np.array([*slopes, 1.0], dtype=dtype)
+        rows = []
+        for k, it in enumerate(self.items if last is None else self.items[:last + 1]):
+            frame = it.relative_pose
+            rotation = frame[:3, :3].T
+            point = rotation @ (point - frame[:3, 3])
+            direction = rotation @ direction
+            if abs(direction[2]) < 1e-15:
+                raise ValueError(f"paraxial ray is parallel to surface {it.index}")
+            direction /= direction[2]
+            point -= point[2] * direction
+            for j, axis in enumerate(("x", "y")):
+                direction[j] = _paraxial_slope(it, point[j], direction[j], self.n_before(k), axis)
+            rows.append((point[0], point[1], direction[0], direction[1]))
+        return rows
 
     def aim_target(self, px, py):
         """光阑面上的瞄准目标点（毫米）。
@@ -394,15 +480,82 @@ class OpticalSystem:
     def _find_entrance_pupil(self) -> tuple[float, float]:
         if self.stop is None:
             return 0.0, self.items[0].vertex_z
+        if self.consider_breaks:
+            slope = np.tan(np.deg2rad(0.001))
+            height = 0.0
+            for _ in range(30):
+                y = self.paraxial_path((0, height + 1e-30j), (0, slope), self.stop)[-1][1]
+                if abs(y.real) < 1e-14:
+                    return -height / slope, self.items[self.stop].vertex_z
+                derivative = y.imag / 1e-30
+                if abs(derivative) < 1e-14:
+                    return float("inf"), self.items[self.stop].vertex_z
+                height -= y.real / derivative
+            raise NotImplementedError("paraxial entrance pupil did not converge")
         A, B = stop_transfer(self.items, self.stop)
         if abs(A) < 1e-12:
             return float("inf"), self.items[self.stop].vertex_z
         return B / A, self.items[self.stop].vertex_z
 
+    def _real_exit_position(self):
+        """在像面局部系求两条轴旁主光线最近处的出瞳 z，取负视场光线上的点。"""
+        from .trace import _trace_block, aim, aiming
+
+        primary = self.primary_system()
+        if primary is not self:
+            return primary._real_exit_position()
+        if hasattr(self, "_exit_position"):
+            return self._exit_position
+        zero = np.zeros(2)
+        ep, _ = self.entrance_pupil()
+        if not np.isfinite(ep):
+            raise NotImplementedError("tilted system with an entrance pupil at infinity")
+
+        def rays(height):
+            field = np.array([height, -height])
+            if self.finite_object:
+                z = np.full(2, -self.object_thickness)
+                y = field
+                span = self.object_thickness + ep
+                if span == 0:
+                    raise NotImplementedError("exit pupil probe at an object coincident with the entrance pupil")
+                slopes = -y / span
+            else:
+                z = np.full(2, ep)
+                y = zero
+                slopes = np.tan(np.deg2rad(field))
+            d = np.column_stack((zero, slopes, np.ones(2)))
+            d /= np.linalg.norm(d, axis=1)[:, None]
+            start = (zero, y, z, d)
+            if aiming(self):
+                start = aim(self, *start, zero, zero)
+            return _trace_block(self, zero, zero, start=start)
+
+        height = 0.01
+        for _ in range(10):
+            block = rays(height)
+            directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
+            if not np.any(block.error) and directions[0] @ directions[1] >= 0.9999:
+                break
+            height *= 0.1
+        else:
+            raise NotImplementedError("exit pupil chief rays cannot be traced near the axis")
+        maximum = max((np.hypot(x, y) for x, y, _ in self.lens.fields), default=0.0)
+        if 0 < maximum < height:
+            block = rays(maximum)
+            if np.any(block.error):
+                raise ValueError("exit pupil chief ray misses a surface")
+            directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
+        positions = np.column_stack((block.x[:, -1], block.y[:, -1], block.z[:, -1]))
+        parameters, _, rank, _ = np.linalg.lstsq(directions.T * [1.0, -1.0], positions[1] - positions[0], rcond=None)
+        self._exit_position = positions[1, 2] + parameters[1] * directions[1, 2] if rank == 2 else -np.inf
+        return self._exit_position
+
     def exit_pupil(self) -> tuple[float, float]:
         """出瞳：光阑被其后各面成像。返回 (相对像面的位置, 相对光阑半口径的放大率)。
 
-        这里是近轴定义。OpticStudio 的 EXPP、EXPD 不是纯近轴量（2026-11-05 实测）：
+        非同轴镜头用轴旁主光线求位置，见 rtc.geometry；放大率仍是近轴值。
+        同轴镜头采用近轴定义。OpticStudio 的 EXPP、EXPD 不是纯近轴量（2026-11-05 实测）：
         - EXPP，瞄准关：一条 0.01° 的实主光线，发向主波长的近轴入瞳中心，取它在像方与光轴的交点；11 组真值里 10 组差 ≤ 1.7e-13 mm。
           面很强时角度降到 0.001°、0.0001°，随曲率和光线高度变，确切规则未定。
         - EXPD，瞄准关：从光阑面高度 1e-3·R 平行出发的实光线在出瞳面上的高度比，再乘 2R。
@@ -420,9 +573,9 @@ class OpticalSystem:
         # 出瞳在过光阑中心的光线（B）与光轴的交点；放大率取光阑边缘出发的光线（A）在那里的高度。
         # 此前取 A、B 两条线的交点，与 OpticStudio 不符（piB 的 EXPP：旧 +0.2665，新 −0.226188 与 golden 一致）
         if abs(uB) < 1e-300:
-            return float("-inf"), float("inf")
+            return self._real_exit_position() if self.has_pose else float("-inf"), float("inf")
         z = -yB / uB                  # 相对像面的偏移（负为在像面之前）
-        return z, abs(yA + uA * z)
+        return self._real_exit_position() if self.has_pose else z, abs(yA + uA * z)
 
     # ---- 视场渐晕因子 ----
     def vignetting_factors(self, hx, hy) -> np.ndarray:
@@ -486,7 +639,8 @@ class OpticalSystem:
         if getattr(self, "_float_pupil_radius", None) is None:
             if self.stop is None:
                 raise NotImplementedError("系统里没有光阑面，Float By Stop Size 没有定义")
-            transfer = stop_transfer(self.items, self.stop)[0]
+            transfer = (self.paraxial_path((0, 1), (0, 0), self.stop)[-1][1] if self.consider_breaks
+                        else stop_transfer(self.items, self.stop)[0])
             if not (np.isfinite(float(transfer)) and float(transfer) != 0.0):
                 raise NotImplementedError("第 1 面到光阑面的近轴传递系数为 0，Float By Stop Size 的入瞳半径无定义")
             self._float_pupil_radius = self.stop_semi_diameter() / abs(float(transfer))
