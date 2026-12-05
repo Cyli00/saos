@@ -9,6 +9,7 @@ from dataclasses import dataclass
 class PopSettings:
     """sampling、width、waist 和 Jones 分量按 X、Y 排列。width=None 自动计算采样宽度。
 
+    polarization 打开时，jones 省略则使用镜头的已指定偏振态。
     parameters 沿用各输入束的 OpticStudio 参数顺序，GaussianWaist 省略参数时取 waist。
     peak_irradiance 按采样峰值归一化，input_power 按总功率归一化；两者均省略时峰值为 1。
     Multimode 通过 multimode_lines 接收 ZMM 指令。Laguerre 采用随软件发布的 Laguerre beam 模式。
@@ -28,7 +29,7 @@ class PopSettings:
     parameters: tuple[float, ...] = ()
     input_power: float | None = None
     peak_irradiance: float | None = None
-    jones: tuple[complex, complex] = (1.+0j, 0j)
+    jones: tuple[complex, complex] | None = None
     multimode_lines: tuple[str, ...] = ()
 
     def __post_init__(self):
@@ -49,5 +50,5 @@ class PopSettings:
         for value in (self.peak_irradiance, self.input_power):
             if value is not None and (not math.isfinite(value) or value <= 0):
                 raise ValueError("POP power and peak irradiance must be positive and finite")
-        if len(self.jones) != 2 or not 0 < sum(abs(v)**2 for v in self.jones) < math.inf:
+        if self.jones is not None and (len(self.jones) != 2 or not 0 < sum(abs(v)**2 for v in self.jones) < math.inf):
             raise ValueError("POP needs two finite Jones components of nonzero combined power")

@@ -64,3 +64,15 @@ def test_prescription_to_polarized_complex_fields(case):
         for component, truth in zip((actual.field.ex, actual.field.ey), (expected.ex, expected.ey)):
             assert np.linalg.norm(component-truth) <= 1e-6*np.linalg.norm(truth)
             assert np.max(abs(component-truth)) <= 1e-6*np.max(abs(truth))
+
+
+def test_uses_prescribed_incident_polarization():
+    from rtc import zmx
+    from rtc.system import OpticalSystem
+
+    lens = zmx.parse(ROOT / "cases/sequential.zmx")
+    lens.polarization = replace(lens.polarization, unpolarized=False, jx=.8, jy=.6, x_phase=0., y_phase=37.)
+    actual = propagate(OpticalSystem(lens, .5876), replace(SOURCE, polarization=True, separate_xy=True))[-1].field
+    expected = read_beam(POP / "sequential_jones/s4.zbf", input_power=1.)[0].field
+    for component, reference in zip((actual.ex, actual.ey), (expected.ex, expected.ey)):
+        assert np.linalg.norm(component-reference) < 1e-6*np.linalg.norm(reference)

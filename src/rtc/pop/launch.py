@@ -182,6 +182,8 @@ def launch(settings: PopSettings, wavelength: float, index: float = 1.) -> BeamP
         scale = math.sqrt(settings.input_power / power)
     ex, ey = amplitude * scale, None
     if settings.polarization:
+        if settings.jones is None:
+            raise ValueError("polarized beam launch requires a Jones vector")
         jx, jy = np.asarray(settings.jones) / np.linalg.norm(settings.jones)
         ex, ey = ex*jx, ex*jy
     radii = tuple(p.reference_radius for p in references)
