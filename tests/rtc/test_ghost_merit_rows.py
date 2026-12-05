@@ -39,6 +39,8 @@ def test_ghost_jacobian_against_central_differences(case):
         backend.merit_add([{"type": name, "int1": 2, "int2": 1, "data": data, "weight": 1.}])
     for mode in (0., 2.):
         backend.merit_add([{"type": "GPIM", "int1": 2, "int2": 1, "data": [mode], "weight": 1.}])
+    if case == "sequential":
+        backend.merit_add([{"type": "GAOI", "int1": 2, "int2": 1, "data": [0, 0, .34, -.45, -1, 1], "weight": 1.}])
     result = backend.merit_jacobian()
     assert result["differenced_rows"] == [6]
     for j, key in enumerate(result["variables"]):

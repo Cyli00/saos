@@ -1,10 +1,11 @@
 """把鬼像展开系统各次经过同一原面的局部偏导投影回设计变量。"""
 
 from copy import copy
+from dataclasses import replace
 
 import numpy as np
 
-from rtc.analysis.ghost_rows import incidence_index, ray_path, strongest_ghost
+from rtc.analysis.ghost_rows import axial_compression, incidence_index, ray_path, strongest_ghost
 from rtc.system import paraxial_rays
 from .rtc_derivatives import tangent
 from .rtc_ray_jacobian import surface_value
@@ -92,7 +93,9 @@ def ghost_gradient(p, row):
         return _paraxial(local, row)
     if row.type == "GAOI":
         if row.data[5]:
-            raise NotImplementedError
+            hx, hy, px, py, selector, flag = row.data
+            radius = 1. - axial_compression(path.system, hx, hy)
+            row = replace(row, params=[row.int1, row.int2, hx, hy, px * radius, py * radius, selector, flag])
         index = incidence_index(path, int(row.data[4])) + 1
         return tangent(surface_value(local, row, "MXRI", index, p.system.lens.primary_wave, system=path.system))
     hx, hy, px, py = row.data[:4]

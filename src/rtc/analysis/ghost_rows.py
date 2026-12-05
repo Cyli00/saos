@@ -88,7 +88,8 @@ def _aoi(path, rays, direction, selector):
     return math.degrees(math.atan2(np.linalg.norm(np.cross(normal, d)), abs(normal @ d)))
 
 
-def _axis_vignetting(system, hx, hy):
+def axial_compression(system, hx, hy):
+    """求无遮挡圆瞳在轴上通过全部表面的原生量化压缩值。"""
     if (hx != 0. or hy != 0. or system.has_pose
             or not any(x == y == 0. for x, y, _ in system.lens.fields)
             or any(it.type not in ("STANDARD", "EVENASPH") or it.surface.aperture_code not in (0, 1)
@@ -125,7 +126,7 @@ def _ghost_ray(request, name):
     if name in ("GPSX", "GPSY"):
         return paraxial_ray(system, len(system.items), hx, hy, px, py)["PAR"+name[-1]]
     if name == "GAOI" and int(request.data[5]):
-        radius = 1. - _axis_vignetting(system, hx, hy)
+        radius = 1. - axial_compression(system, hx, hy)
         px, py = px * radius, py * radius
     start = launched(system, *system.vignetted_pupil(px, py, hx, hy), hx, hy, None)
     rays = trace(system, px, py, hx, hy, start=start)

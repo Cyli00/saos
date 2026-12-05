@@ -35,6 +35,9 @@ def record(zos):
         for first, second in (*pairs, (0, 0), (-1, -1), (-1, 1), (2, -1), (1, 2), (last, last-1)):
             for mode in (0, 1, 2):
                 read("GPIM", first, second, (mode,))
+        if case == "sequential":
+            for first, second in pairs:
+                read("GAOI", first, second, (0., 0., .34, -.45, -1, 1))
         _save(destination / f"{case}.json", {"case": case, "source": "OpticStudio 24.1 ZOS-API GetOperandValue", "rows": rows})
         print(f"[ghost operands {case}] {len(rows)} native values", flush=True)
     record_vignetting(zos)
