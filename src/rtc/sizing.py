@@ -4,6 +4,8 @@ import math
 
 import numpy as np
 
+NON_ROTATIONAL_GRIN = frozenset(("GRINSUR4", "GRINSUR5", "GRINSUR8", "GRINSUR9", "GRINSU10", "GRINSU12"))
+
 NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "TILTSURF", "XPOLYNOM", "IRREGULA", "CONJUGAT",
                         "FZERNSAG", "SZERNSAG", "AZERNSAG", "PARAX_XY", "TOROGRAT", "ELLIGRAT", "ELLIGRA2", "VARLSGRT", "CHEBYSHV", "QFREEFORM", "OFFAXISCF", "BINARY_1", "DGRATING", "FZERNPHA",
                         "SZERNPHA", "AZERNPHA", "HOLOGRM1", "HOLOGRM2", "GRID_SAG", "GRID_PHA", "POLYNOMI", "PERIODIC",
@@ -33,7 +35,7 @@ def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
     """按 SDMA 的采样与余量求半口径。
     旋转对称且没有视场渐晕时，快速模式只需物理视场方向上的两条边缘光线。
     其余情形沿子午方向开始，嵌套加倍方位角，所有面累计最大值增长不超过 0.01% 时停止。
-    慢速模式至少 32 个方位。
+    慢速模式至少 32 个方位。非旋转对称的 GRIN 面型最多采样 128 个方位。
     追迹失败的光线按 0.05 的光瞳步长缩小，最多 19 次；各面在失败前的交点仍有效。
     面孔径不影响自动半口径：iris 带 6 mm 圆孔时面 1 报 7.221506，与去掉所有面孔径的 iris_no_apertures 逐面相同。
     """
@@ -44,7 +46,9 @@ def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
     if not all(math.isfinite(x) for x in (percent, fast, margin)) or fast not in (0.0, 1.0):
         raise ValueError("SDMA 余量必须有限，快速模式开关须为 0 或 1")
     sx, sy = system._field_scale()
-    rotational = not system.has_pose and not any(s.type.upper() in NON_ROTATIONAL_TYPES for s in lens.surfaces)
+    types = {s.type.upper() for s in lens.surfaces}
+    asymmetric_grin = bool(types & NON_ROTATIONAL_GRIN)
+    rotational = not system.has_pose and not asymmetric_grin and types.isdisjoint(NON_ROTATIONAL_TYPES)
     best = np.zeros(len(system.items))
     physical = np.array([it.type != "COORDBRK" for it in system.items])
     if (system.has_pose and not system.finite_object and lens.aperture_type == "EPD" and lens.field_type == "ANGLE"
@@ -69,12 +73,16 @@ def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
         for wave in range(1, waves + 1):
             _widen_to_rim(best, trace, wave, hx, hy, px, py)
     else:
+        counts = (2, 4, 8, 16, 32, 64, 128)
+        if system.has_pose:
+            counts = (1, *counts)
+        elif not asymmetric_grin:
+            counts = (*counts, 256)
         for x, y, _ in lens.fields:
             hx, hy = x / sx if sx else 0.0, y / sy if sy else 0.0
             for wave in range(1, waves + 1):
                 sign = -1. if system.has_pose and lens.field_type == "ANGLE" else 1.
                 base = math.atan2(sign * y, sign * x) if x or y else np.pi / 2
-                counts = (1, 2, 4, 8, 16, 32, 64, 128) if system.has_pose else (2, 4, 8, 16, 32, 64, 128, 256)
                 for count in counts:
                     previous = best.copy()
                     indices = np.arange(count) if count == counts[0] else np.arange(1, count, 2)

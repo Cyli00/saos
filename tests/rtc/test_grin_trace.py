@@ -20,8 +20,11 @@ DATA = Path(__file__).parents[1] / "fixtures" / "rtc" / "grin"
 def test_native_gradient_medium_after_saving(file, tmp_path):
     record = json.loads(file.read_bytes())
     path = tmp_path / "roundtrip.zmx"
-    rtc_lens.write(zmx.parse_text(record["zmx"]), path)
+    native = zmx.parse_text(record["zmx"])
+    rtc_lens.write(native, path)
     backend = RtcBackend(path, standalone=True, glass_dir=DATA / "catalog")
+    np.testing.assert_allclose([row["semi_diameter"] for row in backend.surfaces()[1:]],
+                               [s.semi_diameter for s in native.surfaces[1:]], rtol=0., atol=1e-9)
     rays = np.asarray(record["rays"])
     for w, (um, _) in enumerate(backend.lens.active_wavelengths, 1):
         indices = np.flatnonzero(rays[:, 0] == w)
