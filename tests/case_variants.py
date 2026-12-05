@@ -293,6 +293,22 @@ def _misaligned_sequential(order, coordinate_break=False):
     return edit
 
 
+def _break_before_stop(raw):
+    _iris_no_apertures(raw)
+    raw["fields"] = {"type": "angle", "x": [0, 0.0008], "y": [0, 0.002]}
+    raw["surfaces"].insert(5, {"type": "CoordinateBreak", "thickness": 3.5,
+                               "params": {"par1": 0.23, "par2": 0.35, "par3": 5, "par4": -4, "par5": 8, "par6": 1}})
+
+
+def _break_before_stop_epd(raw):
+    _break_before_stop(raw)
+    raw["aperture"] = {"type": "entrance_pupil_diameter", "value": 6}
+
+
+def _reference_at_cement(zos):
+    zos.system.LDE.GetSurfaceAt(2).TypeData.IsGlobalCoordinateReference = True
+
+
 def _consider_breaks(zos):
     zos.system.SystemData.Advanced.ParaxialRays = zos.zosapi().SystemData.ParaxialRaysSetting.ConsiderCoordinateBreaks
 
@@ -305,6 +321,10 @@ GEOMETRY = [
     Variant("sequential_break_1", "sequential", "逆序旋转后偏心", _misaligned_sequential(1, True)),
     Variant("sequential_break_consider", "sequential", "近轴光线考虑坐标断点", _misaligned_sequential(0, True), _consider_breaks),
     Variant("sequential_reverse", "sequential", "面后反转面前姿态", _misaligned_sequential(0)),
+    Variant("sequential_reverse_reference", "sequential", "倾斜面自身为全局参考面", _misaligned_sequential(0), _reference_at_cement),
+    Variant("iris_break_before_stop_ignore", "iris", "忽略光阑前坐标断点的一阶量", _break_before_stop),
+    Variant("iris_break_before_stop_consider", "iris", "三轴断点后的浮动光阑决定入瞳", _break_before_stop, _consider_breaks),
+    Variant("iris_break_before_stop_epd", "iris", "指定入瞳直径，近轴追迹考虑光阑前断点", _break_before_stop_epd, _consider_breaks),
     Variant("sequential_explicit", "sequential", "面前逆序、面后显式姿态", _misaligned_sequential(1)),
     Variant("sequential_tilted_image", "sequential", "倾斜像面和 OPD", _tilted_image),
     *(Variant(f"iris_tilted_stop_{mode}", "iris", "偏心倾斜光阑的局部瞄准、半口径与面孔径", _decentred_stop(mode))
