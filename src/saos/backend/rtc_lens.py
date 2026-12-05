@@ -5,7 +5,6 @@ Lenses of the rtc instance: prescription → rtc lens, rtc lens → .zmx, and wh
 
 .zmx 只写 OpticStudio 24.1 存盘样本里的格式（含 tests/fixtures/cases/truth.json 的 zmx 字段）。
 膜层等未建模的处方项报 BACKEND_UNSUPPORTED。
-蜘蛛、椭圆和矩形遮挡仅供 experimental=True 的底层候选入口，后端准入另行检查。
 """
 
 from __future__ import annotations
@@ -243,9 +242,6 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     lens.surfaces.append(obj)
     rows = list(p["surfaces"]) + [{**(p.get("image") or {"type": "standard", "radius": math.inf}), "image": True}]
     for k, s in enumerate(rows, start=1):
-        ap = s.get("aperture") or {}
-        if not experimental and ap.get("type") == "spider":
-            problems.append(f"surface {k} aperture {ap['type']} (not reconciled with OpticStudio)")
         try:
             surface = _surface(k, s)
             if surface.type == "ZONEPLAT":

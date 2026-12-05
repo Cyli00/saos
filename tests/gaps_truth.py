@@ -184,3 +184,21 @@ def diffraction_energy(zos):
 
 
 GROUPS["energy"] = diffraction_energy
+
+
+def spider_arms(zos):
+    import gzip
+    from saos import prescription
+
+    records = []
+    for count in (1, 2, 3, 4, 5, 6, 8):
+        raw = case_variants.base("sequential")
+        aperture = dict(SHAPES["spider"], arms=count, x_decenter=.3125, y_decenter=-.15625)
+        raw["surfaces"][0]["aperture"] = aperture
+        zos.build(prescription.normalize(raw))
+        hits = zos.trace_batch(_samples(aperture), 1)
+        records.append([count, [[x, y, int(v)] for x, y, v in zip(hits.x, hits.y, hits.vignette, strict=True)]])
+    save("spider-arms.json.gz", gzip.compress(json.dumps(records).encode(), mtime=0))
+
+
+GROUPS["spider-arms"] = spider_arms

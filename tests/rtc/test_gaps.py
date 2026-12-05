@@ -41,16 +41,16 @@ def test_posed_exit_diameter_and_huygens_pixels(name, tmp_path):
     np.testing.assert_allclose(result["grids"][0]["values"], doc["huygens"], rtol=1e-6, atol=1e-9)
 
 
-@pytest.mark.parametrize("shape", ["ellipse", "ellipse_obscuration", "rect_obscuration"])
-@pytest.mark.parametrize("suffix", ["", "-decentred"])
-def test_aperture_edges_and_diffraction(shape, suffix, tmp_path):
+@pytest.mark.parametrize("path", sorted(DATA.glob("sequential-*.gz")) + sorted(DATA.glob("reflective-*.gz")),
+                         ids=lambda p: p.name.split(".")[0])
+def test_aperture_edges_and_diffraction(path, tmp_path):
     import gzip
 
     import case_variants
     from saos import prescription
     from saos.backend.rtc_lens import from_prescription
 
-    doc = json.loads(gzip.decompress((DATA / f"sequential-{shape}{suffix}.json.gz").read_bytes()))
+    doc = json.loads(gzip.decompress(path.read_bytes()))
     raw = case_variants.base(doc["case"])
     raw["surfaces"][doc["index"] - 1]["aperture"] = doc["aperture"]
     from_prescription(prescription.normalize(raw))
@@ -59,7 +59,18 @@ def test_aperture_edges_and_diffraction(shape, suffix, tmp_path):
     backend = RtcBackend(path, standalone=True)
     rays = backend.trace_batch(doc["rays"], backend.surface_count() - 1)
     np.testing.assert_array_equal(rays.error, doc["error"])
-    np.testing.assert_array_equal(rays.vignette, doc["vignette"])
+    if doc["aperture"]["type"] == "spider":
+        from rtc_accuracy import assert_reconciled
+
+        ap = doc["aperture"]
+        surface = doc["index"]
+        hits = backend.trace_batch(doc["rays"], surface)
+        for i in np.flatnonzero(rays.vignette != doc["vignette"]):
+            assert surface in (rays.vignette[i], doc["vignette"][i])
+            distance = _spider_edge_distance(ap, hits.x[i], hits.y[i])
+            assert_reconciled("mm", distance, 0.)
+    else:
+        np.testing.assert_array_equal(rays.vignette, doc["vignette"])
     for name, settings, grids, series in doc["analyses"]:
         result = backend.analysis(name, settings, path.with_suffix(".txt"))
         for actual, expected in zip(result["grids"], grids, strict=True):
@@ -95,3 +106,35 @@ def test_replay_tolerance_uses_the_larger_bound():
         assert_reconciled("mm", 10.0000105, 10.)
     with pytest.raises(AssertionError, match="direction_cosine"):
         assert_reconciled("direction_cosine", 2e-8, 0.)
+
+
+def _spider_edge_distance(aperture, x, y):
+    x -= aperture.get("x_decenter", 0.)
+    y -= aperture.get("y_decenter", 0.)
+    angles = np.arange(aperture["arms"]) * (2*np.pi / aperture["arms"])
+    along = x*np.cos(angles) + y*np.sin(angles)
+    side = abs(-x*np.sin(angles) + y*np.cos(angles)) - aperture["width"]/2
+    side_edge = np.hypot(np.minimum(along, 0.), side)
+    end_edge = np.hypot(along, np.maximum(side, 0.))
+    return np.minimum(side_edge, end_edge).min()
+
+
+def test_spider_arm_counts_at_measured_edges():
+    import gzip
+
+    import case_variants
+    from gaps_truth import SHAPES, _samples
+    from rtc_accuracy import assert_reconciled
+    from saos import prescription
+
+    for arms, hits in json.loads(gzip.decompress((DATA / "spider-arms.json.gz").read_bytes())):
+        raw = case_variants.base("sequential")
+        aperture = dict(SHAPES["spider"], arms=arms, x_decenter=.3125, y_decenter=-.15625)
+        raw["surfaces"][0]["aperture"] = aperture
+        backend = RtcBackend(None, standalone=True)
+        backend.build(prescription.normalize(raw))
+        rays = backend.trace_batch(_samples(aperture), 1)
+        recorded = np.array(hits)
+        np.testing.assert_allclose(np.column_stack((rays.x, rays.y)), recorded[:, :2], rtol=0, atol=1e-12)
+        for i in np.flatnonzero(rays.vignette != recorded[:, 2]):
+            assert_reconciled("mm", _spider_edge_distance(aperture, *recorded[i, :2]), 0.)

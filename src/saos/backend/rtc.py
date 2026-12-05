@@ -33,7 +33,7 @@ from saos.prescription import POLARIZATION_METHODS
 from saos.protocol import ErrorCode, SaosError
 
 PLAIN_SOLVES = ("Fixed", "Variable")
-SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "RectangularAperture": 4,
+SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "Spider": 3, "RectangularAperture": 4,
                      "RectangularObscuration": 5, "EllipticalAperture": 6, "EllipticalObscuration": 7, "FloatingAperture": 10}
 # 系统孔径类型：OpticStudio 的名字 ↔ .zmx 的写法。float_by_stop 的孔径值由光阑半口径定，文件里没有数值。
 APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA",
