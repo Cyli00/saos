@@ -38,6 +38,11 @@ class Variable:
         it = system.items[self.item]
         if self.field in ("nd","vd"):
             return getattr(it.surface.material, self.field)
+        if self.field in ("nd_offset", "vd_offset"):
+            from .material.types import Catalog
+            if not isinstance(it.surface.material, Catalog):
+                raise ValueError("index offsets require catalog glass")
+            return getattr(it.surface.material, self.field, 0.)
         if self.field == "thickness":
             return float(it.thickness)
         if self.field == "semi_diameter":
@@ -115,6 +120,14 @@ def system_with_variables(system: OpticalSystem, variables: list[Variable], thet
                 raise ValueError("only explicit surface tilt/decenter parameters 1–5 can vary")
             spec = getattr(s, v.field) or TiltDecenter()
             setattr(s, v.field, replace(spec, **{TILT_FIELDS[v.param - 1]: float(value)}))
+        elif v.field in ("nd_offset", "vd_offset"):
+            from .material.types import Catalog, CatalogOffset
+            if not isinstance(s.material, Catalog):
+                raise ValueError("index offsets require catalog glass")
+            if not isinstance(s.material, CatalogOffset):
+                band = all(.3 <= w <= 2.5 for w, _ in lens.active_wavelengths)
+                s.material = CatalogOffset(s.material.name, 0., 0., band)
+            s.material = replace(s.material, **{v.field: float(value)})
         elif v.field in ("nd", "vd"):
             from .material.types import Model
             if not isinstance(s.material, Model):
@@ -203,11 +216,22 @@ def index_derivatives(system, variables):
 
     result = np.zeros((len(system.items),len(variables)))
     for j,v in enumerate(variables):
-        if v.field not in ("nd","vd"):
+        if v.field not in ("nd", "vd", "nd_offset", "vd_offset"):
             continue
         it = system.items[v.item]
         spec = it.surface.material
-        if spec.vd <= 0:
+        if v.field.endswith("_offset"):
+            glass = it.medium.glass
+            dispersive = getattr(spec, "dispersive", all(.3 <= w <= 2.5 for w, _ in system.lens.active_wavelengths))
+            slope = float(v.field == "nd_offset")
+            if dispersive and glass.vd:
+                nd = glass.nd + getattr(spec, "nd_offset", 0.)
+                vd = glass.vd + getattr(spec, "vd_offset", 0.)
+                if vd > 0:
+                    slope = dispersion(system.wavelength, nd + 1e-30j * (v.field == "nd_offset"),
+                                       vd + 1e-30j * (v.field == "vd_offset"), glass.dpgf).imag / 1e-30
+            relative = slope / abs(it.n_after)
+        elif spec.vd <= 0:
             relative = float(v.field == "nd")/spec.nd
         else:
             value = dispersion(system.wavelength, spec.nd + (1e-30j if v.field == "nd" else 0.),
