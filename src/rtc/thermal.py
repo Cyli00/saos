@@ -362,7 +362,7 @@ def make(lens, temperatures: list[float], tce: float) -> None:
     lens.environment = _replace(env, adjust=True)
     for s in ordered[1:-1]:
         s.raw["TCED"] = f"TCED {float(tce):.12E} 0 0"
-        s.raw.pop("MAZH", None)
+        s.solves.pop("thickness", None)
     alphas = _alphas(lens, 1)
     mechs = _element_mech(ordered, alphas)
     count = lens.num_configs

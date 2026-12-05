@@ -4,7 +4,7 @@ Lenses of the rtc instance: prescription → rtc lens, rtc lens → .zmx, and wh
 (marginal-ray-height solves, automatic semi-diameters).
 
 .zmx 只写 OpticStudio 24.1 存盘样本里的格式（含 tests/fixtures/cases/truth.json 的 zmx 字段）。
-拾取、F 数求解、膜层、倾斜偏心等未建模的处方项报 BACKEND_UNSUPPORTED。
+膜层、倾斜偏心等未建模的处方项报 BACKEND_UNSUPPORTED。
 蜘蛛、椭圆和矩形遮挡仅供 experimental=True 的底层候选入口，后端准入另行检查。
 """
 
@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from rtc import solves
 from saos.protocol import ErrorCode, SaosError
 
 # 处方面型（小写去分隔符）→ .zmx 的 TYPE
@@ -203,44 +204,15 @@ def _surface(k: int, s: dict[str, Any]):
             out.raw["VDSZ"] = "VDSZ 0 0"
         elif solve["type"] == "variable" and column.startswith("par"):
             out.variable_params.add(int(column[3:]))
-        elif solve["type"] == "marginal_ray_height" and float(solve.get("zone", 0.0)) == 0.0:
-            out.raw["MAZH"] = f"MAZH {float(solve['height']):.17g} 0"
         else:
-            raise unsupported(f"{where} {column} solve {solve['type']} (rtc recomputes paraxial marginal ray height solves only)")
+            try:
+                out.solves[column] = solves.from_spec(column, solve)
+            except (NotImplementedError, ValueError) as exc:
+                raise unsupported(f"{where} {column}: {exc}") from exc
     return out
 
 
 # ---- OpticStudio 会重算的量
-
-def marginal_height_solves(lens) -> list[tuple[int, float]]:
-    """镜头里的边缘光线高度求解：[(面号, 目标高度)]，只认瞳带 0（近轴边缘光线）。"""
-    out = []
-    for s in lens.surfaces:
-        raw = s.raw.get("MAZH")
-        if raw:
-            parts = raw.split()
-            if len(parts) > 2 and float(parts[2]) != 0.0:
-                raise unsupported(f"surface {s.index} marginal ray height solve at pupil zone {parts[2]} (rtc solves zone 0 only)")
-            out.append((s.index, float(parts[1])))
-    return out
-
-
-def paraxial_marginal(system) -> list[tuple[float, float, float]]:
-    """主波长的近轴边缘光线逐面 (y, u_前, u_后)；物在无穷远时从入瞳边缘平行入射，有限物距时从物面中心射向入瞳边缘。
-    The primary-wavelength paraxial marginal ray per surface: parallel at the pupil edge, or from the object centre."""
-    r = float(system.pupil_radius())
-    if not system.finite_object:
-        return system._paraxial(r, 0.0)
-    z_ep, _ = system.entrance_pupil()
-    u = r / (z_ep + system.object_thickness)
-    return system._paraxial(u * system.object_thickness, u)
-
-
-def solve_thickness(rows, k: int, height: float) -> float | None:
-    """第 k 项（items 下标）之后的厚度，使近轴边缘光线在下一面的高度为 height；光线与轴平行时无解。"""
-    y, _, u = rows[k]
-    return None if u == 0.0 else (height - y) / u
-
 
 def auto_semi_diameters(system, lens, config: int, waves: int, trace, *, experimental: bool = False) -> dict[int, float]:
     """自动半口径：各视场、各波长沿光瞳边缘的光线在每面的最大径向高度（OpticStudio 自动半口径的口径定义，未与它对账）。
@@ -339,7 +311,7 @@ GENERATED_HEADER = frozenset({"VERS", "MODE", "NAME", "UNIT", "ENPD", "OBNA", "F
 # 面块里 rtc 不建模、但 OpticStudio 存盘总会写的显示类行：原样带过去
 SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID")
 # 面块里 rtc 建模并自己写出的行
-SURFACE_MODELLED = frozenset({"VDSZ", "VCON", "MAZH", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
+SURFACE_MODELLED = frozenset({"VDSZ", "VCON", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
 
 
 def carried_lines(text: str) -> dict[str, list[str]]:
@@ -395,8 +367,8 @@ def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
 
 
 def unknown_surface_lines(lens) -> list[str]:
-    """面块里 rtc 没见过、也不建模的行（拾取等求解、膜层…）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
-    Surface lines rtc has neither seen nor models (pickups and other solves, coatings, …); the caller refuses them."""
+    """面块里 rtc 没见过、也不建模的行（例如未建模的求解或膜层）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
+    Surface lines rtc has neither seen nor models (unsupported solves, coatings, …); the caller refuses them."""
     known = SURFACE_MODELLED | set(SURFACE_PASSTHROUGH)
     return [f"surface {s.index}: {s.raw[key]}" for s in lens.surfaces for key in s.raw if key not in known]
 
@@ -448,7 +420,9 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         lines.append(f"  TYPE {s.type}")
         if s.comment:
             lines.append(f"  COMM {s.comment}")
-        lines.append(f"  CURV {_num(s.curvature)} {1 if s.solve_radius == 1 else 0} 0 0 0 \"\"")
+        radius = s.solves.get("radius")
+        suffix = solves.record("radius", radius) if radius else f'{int(s.solve_radius == 1)} 0 0 0 ""'
+        lines.append(f"  CURV {_num(s.curvature)} {suffix}")
         for n in sorted(s.params):
             if n > 12 and n - 12 in s.extra:
                 continue
@@ -459,10 +433,14 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         if "VDSZ" in s.raw:
             # 厚度变量：OpticStudio 存盘写成单独的 VDSZ 行（rtc fixtures/rounds 里所见）
             lines.append("  VDSZ 0 0")
-        if "MAZH" in s.raw:
-            lines.append(f"  {s.raw['MAZH']}")
+        for col, solve in sorted(s.solves.items(), key=lambda item: solves.column_order(item[0])):
+            if col not in ("radius", "semi_diameter", "material"):
+                lines.append(f"  {solves.record(col, solve)}")
         spec = s.material
-        if isinstance(spec, Model):
+        if "material" in s.solves:
+            name = "MIRROR" if isinstance(spec, Mirror) else "___BLANK" if isinstance(spec, Model) else s.glass or "___BLANK"
+            lines.append(f"  GLAS {name} {solves.record('material', s.solves['material'])}")
+        elif isinstance(spec, Model):
             lines.append(f"  GLAS ___BLANK 1 0 {_num(spec.nd)} {_num(spec.vd)} {_num(spec.dpgf)} 0 0 0 0 0 ")
         elif isinstance(spec, Mirror):
             lines.append("  GLAS MIRROR 0 0 1.5 40 0 0 0 0 0 0 ")
@@ -472,7 +450,9 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
             lines.append(f"  CONI {_num(s.conic)}")
         if "VCON" in s.raw:
             lines.append("  VCON")
-        lines.append(f"  DIAM {_num(s.semi_diameter)} {1 if s.semi_fixed else 0} 0 0 1 \"\"")
+        semi = s.solves.get("semi_diameter")
+        suffix = solves.record("semi_diameter", semi) if semi else f'{int(s.semi_fixed)} 0 0 1 ""'
+        lines.append(f"  DIAM {_num(s.semi_diameter)} {suffix}")
         lines.append(f"  MEMA {_num(s.mech_semi_diameter)} {1 if s.mech_fixed else 0} 0 0 1 \"\"")
         if s.aperture_code:
             line = APERTURE_LINES_BY_CODE.get(s.aperture_code)
@@ -489,10 +469,9 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     lines.extend((carried or {}).get("tail", []))
     if lens.mce:
         lines.append(f"MNUM {lens.num_configs} {lens.current_config}")
-        if not lens.plain_configurations:
-            from rtc import thermal
+        from rtc import thermal
 
-            thermal.refresh(lens)
+        thermal.refresh(lens)
         for row in lens.mce:
             if row.raw and not row.edited:
                 # 没改过的行原样写回

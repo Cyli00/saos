@@ -17,6 +17,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, Callable
 
+from .solves import Solve, read_record
 from .textio import decode_text
 from .material.types import Catalog, Environment, MaterialSpec, MaterialUnsupported, Mirror, Model
 
@@ -76,6 +77,7 @@ class Surface:
     mirror: bool = False
     raw: dict[str, str] = field(default_factory=dict)
     model_dpgf: float = 0.0
+    solves: dict[str, Solve] = field(default_factory=dict)
 
     @property
     def tce(self) -> float:
@@ -124,13 +126,8 @@ class MCEOperand:
     #: 中间轮次出现过 pickup（scale −1 / offset 0.1），见 rtc.geometry 模块说明「其它实测事实」。
     solve: list[float] = field(default_factory=list)
     raw: str = ""
-    #: pickup 的 (scale, offset)：值 = scale·源厚度 + offset。
-    #: 只有 scale/offset 偏离 (1, 0) 才算 pickup——这个判据来自实测的 30 个轮次
-    #: （固定行的列是 ``1.0 0.0``，pickup 行是 ``-1.0 0.1``），比猜 solve 类型码更可靠。
+    #: 厚度拾取的比例、偏移，以及解析源行与源结构得到的 (面号, 结构号)。
     pickup: tuple[float, float] | None = None
-    #: pickup 的源（面号, 结构号）。面号取 ``solve[4]``；**结构号一律同当前结构**：
-    #: ``solve[3]`` 在 r003 随结构变、在 r004 恒为 1，而两份文件实测的取值关系都是
-    #: "源自同结构"，所以那一列不参与计算（只在 ``solve`` 里留原样）。
     pickup_source: tuple[int, int] | None = None
     #: GLSS 行的玻璃名（去掉引号）；其余行为空
     text: str = ""
@@ -269,10 +266,7 @@ class Lens:
     def thickness(self, index: int, config: int = 1, _seen=None) -> float:
         """面 index 在结构 config 的厚度：热跟随格按 :mod:`rtc.thermal` 算，没有这一行时取 LDE。
 
-        pickup（``scale/offset``）按 ``值 = scale·源厚度 + offset`` 求解。源面号取
-        ``solve[4]``，源结构固定为当前结构（见 :attr:`MCEOperand.pickup_source`）。
-        比例和偏移都是默认值的结构拾取（求解码 2）跟到同一行的源结构。
-        源可以再是拾取或热跟随，递归求解并检测环。
+        厚度拾取按源行和源结构取值，再乘比例、加偏移；检测依赖环。
         """
         cell = self.cell("THIC", index, config)
         if cell is None:
@@ -292,8 +286,7 @@ class Lens:
             src_surf, src_cfg = cell.pickup_source or key
             scale, offset = cell.pickup
             if (src_surf, src_cfg) == key:
-                # 源自指：按 LDE 基准值求解（否则无解）
-                return scale * self.surface(index).thickness + offset
+                raise ThermalUnsupported(f"多重结构拾取成环：THIC 面 {index} 结构 {config}")
             return scale * self.thickness(src_surf, src_cfg, seen) + offset
         if cell.solve_code == 2:
             return self.thickness(index, cell.source_config, seen)
@@ -355,6 +348,11 @@ def parse_text(text: str, path: str = "") -> Lens:
         if indented:
             if cur is None:
                 continue
+            try:
+                if read_record(cur, parts):
+                    continue
+            except (ValueError, IndexError) as exc:
+                raise ValueError(f"surface {cur.index}: invalid solve record {raw_line.strip()}: {exc}") from exc
             if key == "TYPE":
                 cur.type = parts[1]
             elif key == "CURV":
@@ -441,17 +439,6 @@ def parse_text(text: str, path: str = "") -> Lens:
                 raw=raw_line.strip(),
                 text=parts[3].strip('"') if key == "GLSS" and len(parts) > 3 else "",
             )
-            # pickup 判据：``solve[5]``/``solve[6]`` 是 (scale, offset)，固定行是 (1, 0)。
-            # 只有厚度行按这个判据；GLSS 的这两列是另外的含义（存盘为 0 0.0）。
-            if key == "THIC" and len(solve) >= 7:
-                scale, offset = solve[5], solve[6]
-                if (scale, offset) != (1.0, 0.0) and isfinite(scale) and isfinite(offset):
-                    row.pickup = (scale, offset)
-                    # 源面号取 solve[4]。**源结构号不取 solve[3]**：r003 的 solve[3] 随结构
-                    # 变（1,2,3）、r004 恒为 1，但两边实测的取值关系都是"源自同结构"
-                    # （codex r003/r004：−THIC(1, 同结构) + 0.1 逐位符），所以按同结构解。
-                    src_surf = int(solve[4]) if len(solve) > 4 and isfinite(solve[4]) else row.surface
-                    row.pickup_source = (src_surf, row.config)
             lens.mce.append(row)
             continue
 
@@ -517,6 +504,17 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    rows = lens.row_keys()
+    for cell in lens.mce:
+        if cell.op == "THIC" and cell.solve_code == 2:
+            source = int(cell.solve[4])
+            if not 1 <= source <= len(rows) or not 1 <= cell.source_config <= lens.num_configs:
+                raise ValueError(f"invalid THIC pickup source row {source} configuration {cell.source_config}")
+            op, surface, _ = rows[source - 1]
+            if op != "THIC":
+                raise ValueError(f"THIC pickup from {op} is not supported")
+            cell.pickup = cell.pickup_terms
+            cell.pickup_source = (surface, cell.source_config)
     _fields_from_raw(lens)
     _environment_from_raw(lens)
     return lens

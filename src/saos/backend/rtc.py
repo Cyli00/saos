@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from rtc import registry as rtc_registry
+from rtc import solves as lde_solves
 
 from saos.backend.base import DEFAULT_SUBSTITUTE_CATALOG, MATERIAL_MODES, Backend, check_field, check_size, parse_numeric
 from saos.protocol import ErrorCode, SaosError
@@ -389,7 +390,9 @@ class RtcBackend(Backend):
                     self.held[f"{i}.{name}"] = solve
             if kind == "FloatingAperture" and (s.get("solves") or {}).get("semi_diameter") not in PLAIN_SOLVES:
                 self.held[f"{i}.semi_diameter"] = str((s.get("solves") or {}).get("semi_diameter"))
-            if (s.get("solves") or {}).get("material") not in (None, "Fixed", "Variable", "MaterialModel", "MaterialSubstitute"):
+            if (s.get("solves") or {}).get("material") == "SurfacePickup" and "material" in self.lens.surface(i).solves:
+                self.held[f"{i}.material"] = "SurfacePickup"
+            elif (s.get("solves") or {}).get("material") not in (None, "Fixed", "Variable", "MaterialModel", "MaterialSubstitute"):
                 out.append(f"surface {i} material solve {s['solves']['material']}")
         return out
 
@@ -608,32 +611,65 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.NO_LENS_LOADED, "the rtc instance holds no lens; build or load one first")
         return self.lens
 
-    def _recompute(self) -> None:
-        """改参数后 OpticStudio 会替用户重算的量：近轴边缘光线高度求解（按面序，前一个改了后面的光线就变），
-        再按各视场、各波长的光瞳边缘光线定自动半口径（机械半口径未固定时跟随）。
-        What OpticStudio recomputes after a change: paraxial marginal-ray-height solves in surface order, then automatic
-        semi-diameters from the pupil-rim rays of every field and wavelength (and unfixed mechanical ones with them)."""
+    def _recompute(self, maxima: dict[int, float] | None = None) -> None:
+        """按面序、同面按 LDE 列序更新求解；下游求解和自动半口径使用更新后的光路。"""
+        lens = self.lens
+        max_surfaces = [s.index for s in lens.surfaces if "semi_diameter" in s.solves and s.solves["semi_diameter"].kind == "Maximum"]
+        if maxima is None and max_surfaces:
+            maxima = dict.fromkeys(max_surfaces, 0.0)
+            for config in range(1, lens.num_configs + 1):
+                trial = copy.copy(self)
+                trial.lens = copy.deepcopy(lens)
+                trial.config, trial._systems, trial._view, trial.held = config, {}, None, {}
+                trial._recompute({})
+                for i in max_surfaces:
+                    maxima[i] = max(maxima[i], trial.lens.surface(i).semi_diameter)
+        self._sync()
+        self.held.clear()
+        for surface in lens.surfaces:
+            for col in sorted(surface.solves, key=lde_solves.column_order):
+                solve = surface.solves[col]
+                index = surface.index
+                op = {"thickness": "THIC", "radius": "CRVT", "material": "GLSS", "semi_diameter": "SDIA", "conic": "CONN"}.get(col, "PRAM")
+                par = int(col[3:]) if op == "PRAM" else 0
+                if lens.cell(op, index, self.config, par) is not None:
+                    raise _unsupported(f"surface {index} has both a {solve.kind} solve and a multi-configuration {op} row")
+                self.held[f"{index}.{col}"] = solve.kind
+                if solve.kind == "Maximum":
+                    if index in maxima:
+                        surface.semi_diameter = maxima[index]
+                        self._systems.clear()
+                        self._view = None
+                    continue
+                if solve.kind == "SurfacePickup" and (solve.source == 4 or (not solve.source and col == "semi_diameter")):
+                    source = lens.surface(solve.reference)
+                    if not source.semi_fixed and "semi_diameter" not in source.solves:
+                        source.semi_diameter = self._automatic_sizes().get(source.index, 0.0)
+                try:
+                    value = lde_solves.evaluate(lens, self.config, index, col, solve, lambda: self._system(lens.primary_wave))
+                    lde_solves.apply(surface, col, value)
+                except (KeyError, ValueError, ZeroDivisionError, NotImplementedError) as exc:
+                    raise _unsupported(f"surface {index} {col} {solve.kind}: {exc}") from exc
+                self._systems.clear()
+                self._view = None
+        auto = [s for s in lens.surfaces if s.index > 0 and not s.semi_fixed and
+                ("semi_diameter" not in s.solves or (s.solves["semi_diameter"].kind == "Maximum" and s.index not in maxima))]
+        if not auto:
+            return
+        best = self._automatic_sizes()
+        for surface in auto:
+            surface.semi_diameter = best.get(surface.index, 0.0)
+            if not surface.mech_fixed:
+                surface.mech_semi_diameter = surface.semi_diameter
+        self._systems.clear()
+        self._view = None
+
+    def _automatic_sizes(self):
         from rtc.trace import trace
 
         from saos.backend import rtc_lens
 
         lens = self.lens
-        self._sync()
-        for index, height in rtc_lens.marginal_height_solves(lens):
-            if any(r.op == "THIC" and r.surface == index for r in lens.mce):
-                raise _unsupported(f"surface {index} has both a marginal ray height solve and a multi-configuration THIC row")
-            self._systems.clear()
-            system = self._system(lens.primary_wave)
-            k = next(k for k, it in enumerate(system.items) if it.index == index)
-            value = rtc_lens.solve_thickness(rtc_lens.paraxial_marginal(system), k, height)
-            if value is None:
-                raise _unsupported(f"surface {index}: the paraxial marginal ray is parallel to the axis, so its height solve has no solution")
-            lens.surface(index).thickness = value
-            self.held[f"{index}.thickness"] = "MarginalRayHeight"
-        self._systems.clear()
-        auto = [s for s in lens.surfaces if s.index > 0 and not s.semi_fixed]
-        if not auto:
-            return
 
         def rays(wave, hx, hy, px, py):
             try:
@@ -641,13 +677,7 @@ class RtcBackend(Backend):
             except NotImplementedError as exc:
                 raise _unsupported(f"rtc: {exc}") from exc
 
-        best = rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, self.config, len(lens.active_wavelengths), rays)
-        for surface in auto:
-            surface.semi_diameter = best.get(surface.index, 0.0)
-            if not surface.mech_fixed:
-                surface.mech_semi_diameter = surface.semi_diameter
-        self._systems.clear()
-        self._view = None
+        return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, self.config, len(lens.active_wavelengths), rays)
 
     def carried_unread(self) -> list[str]:
         """读入的 .zmx 里偏离 OpticStudio 缺省、rtc 原样带回不应用的设置（rtc_lens.unread_settings）；处方建的镜头一项都不写，为空。
@@ -686,7 +716,7 @@ class RtcBackend(Backend):
                 out.append(f"surface {surface.index} type {surface.type}")
         if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces):
             out.append(AUTO_SEMI)
-        if any("MAZH" in s.raw for s in lens.surfaces):
+        if any(any(v.kind == "MarginalRayHeight" and v.zone == 0 for v in s.solves.values()) for s in lens.surfaces):
             out.append("paraxial marginal ray height solves")
         out += [f"material path {path}" for path in sorted(self.unverified_paths)]
         if not lens.plain_configurations:
@@ -775,8 +805,8 @@ class RtcBackend(Backend):
             lens = zmx.parse(Path(path))
         except OSError as exc:
             raise SaosError(ErrorCode.FILE_NOT_FOUND, f"cannot read {path}: {exc}") from exc
-        except (MaterialInvalid, MaterialUnsupported) as exc:
-            raise _unsupported(f"rtc cannot read the materials or environment of {path}: {exc}") from exc
+        except (ValueError, MaterialInvalid, MaterialUnsupported) as exc:
+            raise _unsupported(f"rtc cannot read {path}: {exc}") from exc
         self._adopt(lens)
         self.path, self._dirty, self._carried = Path(path), False, rtc_lens.carried_lines(text)
 
@@ -849,7 +879,7 @@ class RtcBackend(Backend):
                 "thickness": lens.thickness(i, self.config), "material": self._material_text(s), "semi_diameter": s.semi_diameter,
                 "mech_semi_diameter": s.mech_semi_diameter, "conic": self._conic(s), "is_stop": s.is_stop, "solves": self._solves(s),
                 "material_source": self._material_source(s), "n": self._indices(i), "aperture": self._aperture_spec(s),
-                "params": [{"par": n, "name": f"Par {n}", "value": v, "solve": "Variable" if n in s.variable_params else "Fixed"}
+                "params": [{"par": n, "name": f"Par {n}", "value": v, "solve": s.solves[f"par{n}"].kind if f"par{n}" in s.solves else "Variable" if n in s.variable_params else "Fixed"}
                            for n, v in sorted(s.params.items()) if v],
                 "tilt_decenter": {}, "coating": "", "global_vertex": [0.0, 0.0, vertex[i]] if i in vertex else None,
             })
@@ -877,7 +907,8 @@ class RtcBackend(Backend):
                 "material": material or ("MaterialModel" if isinstance(s.material, Model) else "Fixed"),
                 "semi_diameter": "Variable" if s.semi_variable else "Fixed" if s.semi_fixed else "Automatic",
                 "mech_semi_diameter": "Fixed" if s.mech_fixed else "Automatic",
-                "conic": "Variable" if "VCON" in s.raw else "Fixed"}
+                "conic": "Variable" if "VCON" in s.raw else "Fixed",
+                **{col: solve.kind for col, solve in s.solves.items() if col in lde_solves.COLUMNS}}
 
     def _material_source(self, s) -> dict[str, Any]:
         from rtc.material import Model
@@ -1674,15 +1705,48 @@ class RtcBackend(Backend):
             thermal.drop_asphere_rows(lens, index)
 
     def set_solve(self, index: int, param: str, solve: dict[str, Any]) -> dict[str, Any]:
-        """rtc 实例只有 fixed 与 variable 两种求解（同 saos opt vary）；材料只能 fixed。/ Fixed and variable solves only."""
+        """设置、替换或解除一个 LDE 求解，并回读类型。/ Replace one LDE solve and return its applied type."""
+        lens = self._designing("set_solve")
         kind = solve.get("type")
-        if kind not in ("fixed", "variable") or (param == "material" and kind != "fixed"):
-            raise _unsupported(f"rtc sets fixed and variable solves only (material: fixed), got {kind!r} on surface {index} {param}")
-        if param == "material":
-            self.vary(index, "material", False)
-            return {"type": self._solves(self.lens.surface(index))["material"]}
-        self.vary(index, param, kind == "variable")
-        return {"type": "Variable" if kind == "variable" else "Fixed"}
+        if not isinstance(index, int) or not 0 <= index < len(lens.surfaces) - 1 or (index == 0 and param != "thickness"):
+            raise SaosError(ErrorCode.BAD_ARGS, f"invalid solve surface {index}")
+        s = lens.surface(index)
+        if kind == "variable" and param == "material":
+            raise SaosError(ErrorCode.BAD_ARGS, "make a material variable using model or substitute mode")
+        if kind in ("fixed", "variable") and param not in s.solves:
+            return {"type": self.vary(index, param, kind == "variable")}
+        draft = copy.deepcopy(lens)
+        old_held, old_dirty, old_material_vars = dict(self.held), self._dirty, copy.deepcopy(self.material_vars)
+        self.lens = draft
+        try:
+            target = draft.surface(index)
+            self.held.pop(f"{index}.{param}", None)
+            target.solves.pop(param, None)
+            if param == "radius":
+                target.solve_radius = 0
+            if kind in ("fixed", "variable"):
+                actual = self.vary(index, param, kind == "variable")
+            else:
+                try:
+                    native = lde_solves.from_spec(param, solve)
+                except NotImplementedError as exc:
+                    raise _unsupported(str(exc)) from exc
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise SaosError(ErrorCode.BAD_ARGS, f"invalid {param} solve: {exc}") from exc
+                self.vary(index, param, False)
+                if param == "semi_diameter":
+                    target.semi_fixed = False
+                target.solves[param] = native
+                actual = native.kind
+            self._changed()
+        except BaseException:
+            self.lens, self.held, self._dirty, self.material_vars = lens, old_held, old_dirty, old_material_vars
+            self._systems.clear()
+            self._view = None
+            raise
+        if kind == "pickup":
+            return {"type": actual, "surface": native.reference, "scale": native.scale, "offset": native.offset}
+        return {"type": actual}
 
     def _glass_dir(self) -> Path:
         return Path(self._catalog().folder)
