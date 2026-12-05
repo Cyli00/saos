@@ -26,7 +26,7 @@ def test_catalog_tolerance_tangents_follow_the_displaced_image(wave):
     x, y = [.2, .3], [.7, -.4]
     actual = trace_at(system, x, y, variables, 0., .4).at(image)["y"]
     for j, (op, step) in enumerate((("TIND", 1e-5), ("TABB", .01))):
-        def height(offset):
+        def height(offset, op=op):
             trial = perturb(lens, Row(op, 1), offset)
             return trace(OpticalSystem(trial, wavelength), x, y, 0., .4).at(image)["y"]
 
@@ -51,7 +51,7 @@ def test_as_built_merit_matches_uniform_wavefront_sensitivities():
     disk = x*x + y*y < 1
     total = 0.
     for row, h in zip(lens.tolerances, (1e-5, .01)):
-        def opd(v):
+        def opd(v, row=row):
             s = OpticalSystem(perturb(lens, row, v), lens.active_wavelengths[1][0])
             return wavefront_rays(s, x[disk], y[disk], experimental=True)
 

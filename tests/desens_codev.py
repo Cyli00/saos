@@ -90,7 +90,7 @@ def _tor(cv):
     listing = _command(cv, "BUF LIS B1")
     sensitivity = []
     for row, surface in re.findall(r"(?m)^\s*(\d+):\s+\d+ DLN ([12])\b", listing):
-        def cell(col):
+        def cell(col, row=row):
             return cv.number(f"(BUF.NUM B1 I{row} J{col})")
 
         sensitivity.append({"surface": int(surface), "delta_n": cell(13), "nominal_rms_waves": cell(18),

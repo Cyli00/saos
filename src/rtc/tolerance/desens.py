@@ -10,6 +10,21 @@ from .criteria import Criterion
 from .engine import sensitivity
 
 
+class _CombinedCriterion(Criterion):
+    def residuals(self, lens):
+        import numpy as np
+
+        from ..tools import update_editor
+
+        residuals = []
+        for config in range(1, lens.num_configs + 1):
+            trial = copy.deepcopy(lens)
+            trial.current_config = config
+            update_editor(trial)
+            residuals.append(super().residuals(trial))
+        return np.concatenate(residuals) / np.sqrt(lens.num_configs)
+
+
 def sab_variance(nominal, excursions):
     """由去活塞波前及公差半宽对应的波前变化估计 SAB 的场分量，单位为波平方。"""
     import numpy as np
@@ -41,23 +56,35 @@ def tolerance_result(lens, file, configuration, last_conf=1):
     def integer(offset):
         return struct.unpack_from("<i", data, offset)[0]
 
-    criterion = {0: "spot", 1: "spot_x", 2: "spot_y", 3: "wavefront", 11: "boresight"}.get(integer(36))
+    if integer(36) == 4:
+        return 0., 0., 0.
+    criterion = {0: "spot", 1: "spot_x", 2: "spot_y", 3: "wavefront", 5: "geometric_mtf_average",
+                 11: "boresight"}.get(integer(36))
     compensation = {0: "optimize", 1: "paraxial", 2: "none"}.get(integer(60))
     fields = {0: "y", 1: "xy", 2: "user"}.get(integer(44))
     change = {0: "linear", 1: "rss"}.get(integer(1164))
     if not all((criterion, compensation, fields, change)) or integer(88) or integer(628):
         raise NotImplementedError("unsupported TOLR criterion, compensation, fields, change or aiming setting")
+    criterion_type = Criterion
     if lens.num_configs > 1:
+        from ..thermal import resolve
+        from ..tools import update_editor
+
         selected = last_conf if configuration == -2 else (integer(96) if configuration == 0 else configuration)
         if selected < 1:
-            raise NotImplementedError("TOLR combined across multiple configurations")
-        if selected > lens.num_configs:
+            if compensation != "none" or fields != "user":
+                raise NotImplementedError("combined TOLR requires user-defined fields and no compensator")
+            criterion_type = _CombinedCriterion
+            selected = 1
+        elif selected > lens.num_configs:
             raise ValueError("saved TOLR configuration is outside the lens")
         lens = copy.deepcopy(lens)
         lens.current_config = int(selected)
-    settings = Criterion(criterion, integer(48) + 1, fields)
+        lens.surfaces = resolve(lens, int(selected)).surfaces
+        update_editor(lens)
+    settings = criterion_type(criterion, integer(48) + 1, fields, struct.unpack_from("<d", data, 64)[0])
     result = sensitivity(lens, criterion=settings, compensation=compensation, change=change, cycles=integer(28) or 5)
-    return result.rss, result.nominal, result.estimated
+    return -result.rss if settings.higher_is_better else result.rss, result.nominal, result.estimated
 
 
 @register("TOLR", reconciled=True, summary="Tolerance sensitivity change, nominal or estimated criterion from a saved TOP")
