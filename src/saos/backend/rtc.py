@@ -777,6 +777,8 @@ class RtcBackend(Backend):
         if lens.ray_aiming and (lens.aiming_robust or lens.aiming_enhanced):
             out.append("robust or enhanced ray aiming: recovery on difficult rays requires reconciliation")
         iterative = lens.ray_aiming and not lens.direct_stop_aim
+        if iterative and lens.ray_aiming == 2 and lens.aperture_type == "FLOA":
+            out.append("iterative real ray aiming on a stop-defined aperture: ray intercept stopping residual")
         if not self.standalone:
             return out
         if math.isfinite(lens.surface(0).thickness) and (iterative or any(s.has_pose for s in lens.surfaces)):
@@ -811,6 +813,8 @@ class RtcBackend(Backend):
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         known = RECONCILED_OPERANDS
         lens = self.lens
+        if lens and math.isfinite(lens.surface(0).thickness):
+            known = known - {"GENC", "GENF"}
         if lens and (any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim
                 and (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust))):
             known = known - {"EXPP", "EXPD"}
@@ -2535,7 +2539,13 @@ class RtcBackend(Backend):
             self._set_material(s, _material_call(replace, spec, **{param: float(value)}))
         elif param in ("radius", "curvature"):
             number = parse_numeric(param, value)
-            s.curvature = (0.0 if math.isinf(number) or number == 0 else 1.0 / number) if param == "radius" else number
+            curvature = (0.0 if math.isinf(number) or number == 0 else 1.0 / number) if param == "radius" else number
+            if index == 1 and curvature and lens.direct_stop_aim:
+                new_mode = lens.field_type in ("OP2", "OP4") or lens.aperture_type == "WFNO"
+                copy_requires_plane = not self.standalone and (math.isfinite(lens.surface(0).thickness) or lens.ray_aiming == 1)
+                if new_mode or copy_requires_plane:
+                    raise _unsupported("this aiming combination requires the first stop to remain planar")
+            s.curvature = curvature
         elif param == "thickness":
             number = parse_numeric(param, value)
             if index == 0:

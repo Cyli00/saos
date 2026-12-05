@@ -172,7 +172,7 @@ LDE 半径列 = Y–Z 截面曲线的曲率半径，圆锥列 = 该曲线的圆�
 | `STOP`（缩进） | 该面是光阑 | |
 | `ENPD` / `OBNA` | 入瞳直径 / 物方 NA | |
 | `FTYP` | 视场类型（0 = 角度） | 轴上单视场时不写 `XFLD/YFLD` |
-| `RAIM 0 m …` | 光线瞄准：第 2 列 m = 0 关 / 1 近轴 / 2 实际 | 其余 8 列语义未确认 |
+| `RAIM 0 m …` | 光线瞄准：第 2 列 m = 0 关 / 1 近轴 / 2 实际 | 第 4、6、10 列为缓存、robust 和自动瞳偏移；EERA 首列为 enhanced |
 | `PUSH z y x scale cx cy` | 瞳孔偏移与压缩（手册 §2.1.1.7 Pupil Shift 一节：3 个平移 + 2 个压缩） | 实测，第 4 列按视场缩放 |
 | `HYPR` | 逐文件不同（Codex=1，另两件=0），语义未确认 | |
 | `MNUM n m` | 多重结构数 n / **文件当前结构 m** | 实测 piA m=1 / piB m=1 / codex m=5，与 golden `info.csv` 的 `current_config` 逐位一致；它不是行数 |
@@ -209,10 +209,10 @@ Huygens PSF / STRH、DLS 的 AD 雅可比。
 
 ZOS-API：
 - `GetOperandValue`：`SSAG`、`INDX` 固定评估第 1 个光学面，传面号无效；`CONF` 返回 0；`RAGA` 的 `field` 参数失效。
-- 批量追迹 `ReadNextResult` 的签名是 `out int, out int, out int, 11×out double`：光线序号、错误码、渐晕码，`x,y,z,l,m,n`，法线 3 列，OPL，最后一列恒为 1。错误码只确认了 2 = 折射失败或全反射。
+- 批量追迹 `ReadNextResult` 的签名是 `out int, out int, out int, 11×out double`：光线序号、错误码、渐晕码，`x,y,z,l,m,n`，法线 3 列、OPL、强度；均匀瞳无损时强度为 1，非均匀切趾可改变它。错误码只确认了 2 = 折射失败或全反射。
 - `FRU__delta_init(): Attempt to start when running!` 是残留 `OpticStudio.exe` 进程的提示，不影响结果。
 
-仍未定：`HYPR` 语义（`codex` = 1、另两件 = 0，文档未查到，可在同一镜头上 A/B 追迹判断）；`RAIM` 其余 8 列；`9e9`、`1e10` 哨兵的含义。
+仍未定：`HYPR` 语义（`codex` = 1、另两件 = 0，文档未查到，可在同一镜头上 A/B 追迹判断）；`RAIM` 其余选项；`9e9`、`1e10` 哨兵的含义。
 
 评价函数规模：`codex-r017` 有 1440 个 `STHI`、1485 个 `OPGT`、287 个 `OPDX`，单次残差就是几千项。
 """

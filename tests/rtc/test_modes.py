@@ -100,6 +100,8 @@ def test_pupil_power_and_geometric_sampling(name, tmp_path):
     path.write_text(data["zmx"], encoding="utf8")
     backend = RtcBackend(path, standalone=True)
     truth = data["photometry"]
+    if np.isfinite(backend.lens.surface(0).thickness):
+        assert backend.unreconciled({"GENC", "GENF"}) == ["GENC", "GENF"]
     rows = np.asarray(truth["batch"])
     np.testing.assert_allclose(backend.trace_batch(rows[:, :5], 5).intensity, rows[:, 5], atol=2e-15, rtol=0)
     for op, surf, args in (("RSCE", 3, [0, 1]), ("CENY", 5, [3, 0, 10]), ("GMTA", 1, [3, .15, 1, 1])):
@@ -247,6 +249,36 @@ def test_optical_path_across_object_conjugates(name, tmp_path):
                 wavelength = backend.lens.active_wavelengths[fan.wave - 1][0]
                 expected = truth[0 if fan.direction == "tangential" else 1][f"{wavelength:.6f}"]
                 np.testing.assert_allclose(fan.values, expected, rtol=0, atol=1e-6)
+
+
+def test_editing_an_admitted_aimed_field_keeps_the_last_valid_lens(tmp_path):
+    from saos.backend.rtc import RtcBackend
+    from saos.protocol import ErrorCode, SaosError
+
+    file = tmp_path / "aim.zmx"
+    file.write_text(read("direct-OP2-85-real")["zmx"], encoding="utf8")
+    backend = RtcBackend(file, standalone=True)
+    rows = [(2, .4, .7, -.2, .3)]
+    image = backend.lens.surfaces[-1].index
+    before = backend.trace_batch(rows, image)
+    with pytest.raises(SaosError) as error:
+        backend.set_param("1.curvature", .1)
+    assert error.value.code == ErrorCode.BACKEND_UNSUPPORTED
+    np.testing.assert_array_equal(backend.trace_batch(rows, image).x, before.x)
+
+
+@pytest.mark.xfail(strict=True, reason="Finite chief ray or stop iteration differs from OpticStudio's stopping point")
+@pytest.mark.parametrize("name", sorted(AIM_RESIDUAL | {"real_image_height-radial-85", "real_image_height-rectangular-85"}))
+def test_finite_rays_meet_the_program_coordinate_accuracy(name):
+    data = read(name)
+    lens = zmx.parse_text(data["zmx"])
+    image = lens.surfaces[-1].index
+    rows = np.asarray(data["rays"][str(image)])
+    for wave, (um, _) in enumerate(lens.active_wavelengths, 1):
+        rays = rows[(rows[:, 0] == wave) & (rows[:, 5] == 0)]
+        system = OpticalSystem(lens, um, allow_unverified=True)
+        hit = trace(system, rays[:, 3], rays[:, 4], rays[:, 1], rays[:, 2]).at(image)
+        np.testing.assert_allclose(np.column_stack([hit[k] for k in "xyz"]), rays[:, 7:10], atol=1e-9, rtol=0)
 
 
 @pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("ray-units-*.json")))
