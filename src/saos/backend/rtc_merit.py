@@ -336,7 +336,8 @@ class Evaluator:
                 try:
                     if isinstance(sphere, str):
                         raise ValueError(sphere)
-                    opd, good = opd_from_trace(system, block, chief_index=0, hx=key[1], hy=key[2], reference=sphere)
+                    opd, good = opd_from_trace(system, block, chief_index=0, hx=key[1], hy=key[2], reference=sphere,
+                                               include_vignetted=system.has_pose)
                 except NotImplementedError as exc:
                     raise unsupported(f"rtc: {exc}") from exc
                 except ValueError as exc:

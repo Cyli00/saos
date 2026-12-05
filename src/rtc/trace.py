@@ -218,9 +218,10 @@ def trace(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None, start
 
 def aiming(system: OpticalSystem) -> bool:
     """文件里的瞄准方式是否要迭代：实际瞄准（RAIM 2）总要；近轴瞄准（RAIM 1）只在 allow_unverified 时按手册做
-    （光阑半径由近轴边缘光线定，此后同样逐条瞄到光阑上），否则保持原来的不瞄准。"""
+    或非同轴浮动光阑时逐条瞄到光阑上。"""
     mode = system.lens.ray_aiming
-    return (mode == 2 or (mode == 1 and system.allow_unverified)) and system.stop is not None
+    local_stop = system.has_pose and system.lens.aperture_type == "FLOA"
+    return (mode == 2 or (mode == 1 and (local_stop or system.allow_unverified))) and system.stop is not None
 
 
 def launched(system: OpticalSystem, px, py, hx, hy, do_aim):

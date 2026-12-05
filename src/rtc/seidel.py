@@ -58,6 +58,8 @@ class Seidel:
 
 
 def _check(system: OpticalSystem) -> None:
+    if system.has_pose:
+        raise NotImplementedError("Seidel sums require a centred optical system")
     bad = [f"{it.index} ({'mirror' if it.reflect else it.shape.kind})" for it in system.items[:-1]
            if it.reflect or it.shape.kind not in SUPPORTED]
     if bad:

@@ -211,7 +211,9 @@ def test_live_view_says_where_the_numbers_come_from():
     assert view["interference"]["crossings"] == [] and view["interference"]["overlaps"] == []
     # 布局光线的第一个点落在第 1 面上
     first = view["layout"]["rays"][0]["points"][0]
-    assert first[2] == pytest.approx(backend.sag(1, first[0], first[1]))
+    rotation, offset = backend.global_matrix(1)
+    x, y, z = rotation.T @ (first - offset)
+    assert z == pytest.approx(backend.sag(1, x, y))
 
 
 def test_copy_mode_still_refuses_settings_it_cannot_check(tmp_path):

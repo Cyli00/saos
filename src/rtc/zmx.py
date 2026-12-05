@@ -32,6 +32,31 @@ def decode_zmx_bytes(data: bytes) -> str:
 # ---------------------------------------------------------------- 数据模型
 
 
+TILT_FIELDS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z")
+
+
+@dataclass(frozen=True)
+class TiltDecenter:
+    """局部面坐标变换，平移单位为镜头单位，倾角单位为度。"""
+
+    decenter_x: float = 0.0
+    decenter_y: float = 0.0
+    tilt_x: float = 0.0
+    tilt_y: float = 0.0
+    tilt_z: float = 0.0
+    order: int = 0
+
+    def __post_init__(self):
+        if self.order not in (0, 1) or not all(isfinite(v.real) and isfinite(v.imag) for v in self.values()):
+            raise ValueError("tilt/decenter needs finite offsets and angles, and order 0 or 1")
+
+    def values(self):
+        return (self.decenter_x, self.decenter_y, self.tilt_x, self.tilt_y, self.tilt_z)
+
+    def reverse(self):
+        return TiltDecenter(*(-v for v in self.values()), int(not self.order))
+
+
 @dataclass
 class Surface:
     index: int
@@ -76,6 +101,14 @@ class Surface:
     mirror: bool = False
     raw: dict[str, str] = field(default_factory=dict)
     model_dpgf: float = 0.0
+
+    before: TiltDecenter | None = None
+    after: TiltDecenter | None = None
+    reverse_after: bool = False
+
+    @property
+    def has_pose(self) -> bool:
+        return self.before is not None or self.after is not None or self.type == "COORDBRK" or self.reverse_after
 
     @property
     def tce(self) -> float:
@@ -188,6 +221,8 @@ class Lens:
     wavelengths: list[tuple[float, float]] = field(default_factory=list)  # (um, weight)，含默认槽位
     primary_wave: int = 1
     ray_aiming: int = 0          # 0 关 / 1 近轴 / 2 实际（RAIM 第 2 列）
+    aiming_cache: bool = True
+    aiming_cache: bool = True
     pupil_shift: tuple[float, ...] = ()
     surfaces: list[Surface] = field(default_factory=list)
     num_configs: int = 1
@@ -212,6 +247,15 @@ class Lens:
         for name, value in vars(self).items():
             setattr(clone, name, copy.deepcopy(value, memo))
         return clone
+
+    @property
+    def global_reference(self) -> int:
+        """GLRS 第一列是全局参考面号。"""
+        return int(self.raw.get("GLRS", "GLRS 1 0").split()[1])
+
+    @property
+    def consider_coordinate_breaks(self) -> bool:
+        return self.raw.get("PICB", "PICB 1").split()[1] == "0"
 
     @property
     def thermal_code(self) -> int:
@@ -392,6 +436,19 @@ def parse_text(text: str, path: str = "") -> Lens:
                 cur.comment = raw_line.strip()[len("COMM"):].strip()
             elif key == "PARM":
                 cur.params[int(parts[1])] = float(parts[2])
+            elif key == "SCBD":
+                if len(parts) != 9:
+                    raise ValueError(f"surface {cur.index}: invalid SCBD record")
+                side, order, mode = map(int, parts[1:4])
+                values = tuple(map(float, parts[4:]))
+                if side not in (1, 2) or order not in (0, 1) or not all(map(isfinite, values)):
+                    raise ValueError(f"surface {cur.index}: invalid SCBD order, side or value")
+                if mode == 2 and side == 2:
+                    cur.reverse_after = True
+                elif mode == 0:
+                    setattr(cur, "before" if side == 1 else "after", TiltDecenter(*values, order))
+                else:
+                    raise NotImplementedError(f"surface {cur.index}: SCBD side {side} mode {mode}")
             elif key == "XDAT":
                 # XDAT 是"参数 12 以后"的原样存储（见 rtc.geometry 模块说明）：
                 # 同时写进 params，面型代码只认 params，extra 留作原始记录。
@@ -494,6 +551,10 @@ def parse_text(text: str, path: str = "") -> Lens:
             lens.primary_wave = int(parts[1])
         elif key == "RAIM":
             lens.ray_aiming = int(parts[2])
+            lens.aiming_cache = len(parts) < 5 or parts[4] != "0"
+            lens.raw[key] = raw_line.strip()
+            lens.aiming_cache = len(parts) < 5 or parts[4] != "0"
+            lens.raw[key] = raw_line.strip()
         elif key == "PUSH":
             lens.pupil_shift = tuple(float(v) for v in parts[1:])
         elif key == "MNUM":
