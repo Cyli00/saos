@@ -52,6 +52,10 @@ def read_zbf(path, *, input_power: float) -> PopField:
 
     采样的复相位已相对于各轴的导引光束参考面。瑞利范围内取平面，范围外取束腰至本面的有符号距离。
     """
+    return _read_zbf(path, input_power)[0]
+
+
+def _read_zbf(path, input_power):
     if not math.isfinite(input_power) or input_power <= 0:
         raise ValueError("input power must be finite and positive")
     header = struct.Struct("<9i20d")
@@ -85,7 +89,7 @@ def read_zbf(path, *, input_power: float) -> PopField:
     radii = tuple(z * scale if abs(z) > distance else math.inf
                   for z, distance in ((zx, rayleigh_x), (zy, rayleigh_y)))
     return PopField(samples[0], dx, dy, -(nx // 2) * dx, -(ny // 2) * dy, wavelength * scale,
-                    input_power, samples[1] if polarized else None, radii)
+                    input_power, samples[1] if polarized else None, radii), values, scale
 
 
 def gaussian_receiver(field: PopField, waist_x, waist_y):
