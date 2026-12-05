@@ -379,6 +379,13 @@ def _clipped(ap, x, y):
 # ---------------------------------------------------------------- 单步
 
 
+@njit(inline="always")
+def _rotate(pose, x, y, z):
+    return (pose[0, 0] * x + pose[0, 1] * y + pose[0, 2] * z,
+            pose[1, 0] * x + pose[1, 1] * y + pose[1, 2] * z,
+            pose[2, 0] * x + pose[2, 1] * y + pose[2, 2] * z)
+
+
 @njit(**_JIT)
 def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar, lcol, lmult, i, out, out_t, slot):
     """从第 0 面走到第 last 面。T 是 (P, 7) 的切向，原地更新。
@@ -386,7 +393,7 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
     arrive 为真时在第 last 面只求交，不更新方向（瞄准用）。i ≥ 0 时把每一面的结果写进 out、out_t 的第 i 行。
     返回 (x, y, 错误码, 渐晕码)。
     """
-    mode, rows, apertures, vz, nafter, mirror, sign, index, n0, lam = system
+    mode, rows, apertures, vz, nafter, mirror, sign, index, n0, lam = system[:10]
     P = T.shape[0]
     has_links = lvar.size > 0
     if has_links:
@@ -401,7 +408,26 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
     for k in range(last + 1):
         row = rows[k]
         kind = mode[k]
-        zl = Z - vz[k]
+        if len(system) == 12:
+            poses, dposes = system[10:]
+            pose = poses[k]
+            for j in range(P):
+                dx, dy, dz = _rotate(pose, T[j, 0], T[j, 1], T[j, 2])
+                dl, dm, dn = _rotate(pose, T[j, 3], T[j, 4], T[j, 5])
+                if dposes.size:
+                    dp = dposes[k, j]
+                    ax, ay, az = _rotate(dp, X, Y, Z)
+                    al, am, an = _rotate(dp, L, M, N)
+                    dx, dy, dz = dx + ax + dp[0, 3], dy + ay + dp[1, 3], dz + az + dp[2, 3]
+                    dl, dm, dn = dl + al, dm + am, dn + an
+                T[j, 0], T[j, 1], T[j, 2] = dx, dy, dz
+                T[j, 3], T[j, 4], T[j, 5] = dl, dm, dn
+            X, Y, Z = _rotate(pose, X, Y, Z)
+            X, Y, Z = X + pose[0, 3], Y + pose[1, 3], Z + pose[2, 3]
+            L, M, N = _rotate(pose, L, M, N)
+            zl = Z
+        else:
+            zl = Z - vz[k]
         t = _intersect(kind, row, X, Y, zl, L, M, N)
         if not math.isfinite(t):
             if i < 0:
@@ -412,7 +438,7 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
         X += t * L
         Y += t * M
         zl += t * N
-        Z = zl + vz[k]
+        Z = zl if len(system) == 12 else zl + vz[k]
         if vig == 0 and apertures[k, 0] != 0.0 and _clipped(apertures[k], X, Y):
             vig = index[k]
         focal = row[FOCAL]
@@ -769,6 +795,9 @@ def _clipped_rows(ap, x, y, out):
 # ---------------------------------------------------------------- Python 接口
 
 
+_NO_POSE_DERIVATIVES = np.empty((0, 0, 3, 4))
+
+
 class Packed(NamedTuple):
     """一个 OpticalSystem 的面数据，按内核布局排好。"""
 
@@ -783,10 +812,15 @@ class Packed(NamedTuple):
     n0: float
     wavelength_mm: float
     stop: int
+    poses: np.ndarray | None = None
+    pose_derivatives: np.ndarray | None = None
 
     @property
     def system(self):
-        return (self.mode, self.P, self.AP, self.vz, self.nafter, self.mirror, self.sign, self.index, self.n0, self.wavelength_mm)
+        common = (self.mode, self.P, self.AP, self.vz, self.nafter, self.mirror, self.sign, self.index, self.n0, self.wavelength_mm)
+        if self.poses is None:
+            return common
+        return common + (self.poses, _NO_POSE_DERIVATIVES if self.pose_derivatives is None else self.pose_derivatives)
 
 
 class Tangents(NamedTuple):

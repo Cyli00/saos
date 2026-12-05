@@ -31,14 +31,14 @@
 
 按对通用接口的阻塞程度排（2026-11-13，计划第 11 步）：前两项决定序列系统（第 0 步定的 A2）能不能整段留在 rtc 上，其后是会把整份镜头或整类判定挡在 rtc 外面的，再往后是数值差异和性能。非序列不在范围内。
 
-- **坐标断点与面倾斜/偏心（折叠光路）**没开始，rtc 现在拒绝。要做的：`Item` 从只有 `vertex_z` 改成带全局姿态（旋转加平移），每面先转到本地坐标再求交；`COORDBRK` 的参数 1–6 是 X/Y 偏心、X/Y/Z 倾斜、顺序标志，厚度沿新的局部 z；面自身的 Tilt/Decenter 在 `.zmx` 里是 `SCBD` 行，列序要存盘确认；内核 `Packed` 加每面的旋转和平移，只有同轴面的系统走原路径、不能变慢；OpticStudio 对倾斜系统的近轴量和瞄准目标怎么算要先实测（EFFL、EPDI、倾斜光阑上的瞄准坐标）；saos 侧剖面图、交叠检查和 `view.json` 改用全局坐标；新增一个 `folded` 案例（45° 折叠平面镜加一个偏心折射面）。
+- **非同轴光路的严格对账**（OpticStudio 24.1，2026-12-05，18 个变体）：偏心倾斜光阑的近轴/实际瞄准都以本面坐标为目标；打开和关闭瞄准缓存时，真机迭代停止后少数交点仍相差至 3.06e−8 mm。须查清种子、缓存插值和停止准则。出瞳位置 `EXPP` 的双主光线构造在六组异面光线变体未达到 1e−9 相对误差，最大绝对差 1.93e−6 mm；`EXPD` 的非同轴放大率也待录制。十个 strict xfail 见 `tests/rtc/test_geometry_truth.py`。补测 Consider Coordinate Breaks 配物方 NA 的 EFFL 发射高度；非同轴 Huygens 的出瞳采样尚未实现。已有 OPD 对账覆盖主波长、有限/无限物距及折叠平面镜，其余波长和曲面折镜待对照。
 - **Huygens PSF**：`rtc.psf.psf_huygens` 已有，但出瞳取法与 OpticStudio 没对上账（变形面不一致），所以 `ctx.huygens` 在 rtc 上报 `BACKEND_UNSUPPORTED`，吃它结果的 `kit.psf_widths`、`kit.psf_axial` 也用不了，所以衍射类判定（PSF 宽度、Strehl、包围能量）在设计轮次里只能占许可证上 OpticStudio。2026-11-13 统计的 254 个脚本判定里，点列/PSF/包围能量类有 57 个，其中 psf_x/psf_y/psf_z、strehl_ratio、ee80 属于这一类。要按 OpticStudio Huygens 的出瞳与取样约定逐项对账后再放开。
 - **后端仍拒绝、底层已有候选实现的**：蜘蛛、椭圆孔与遮挡、矩形遮挡（`rtc_lens.from_prescription(experimental=True)`）；非球面、双锥、环面反射镜和反射后的近轴面；反射系统的波前、三阶像差、Huygens PSF；`BINARY_2`、`FRESNELS`（没有 OpticStudio 真值）。
 - **rtc 还没有的评价函数行与操作数**：STRH、RAED、RSCE、RELI（相对照度是三条光线加渐晕判定，不是 cos⁴）、DISG。
 - **还没对账的**：FFT MTF（rtc 各波长以自己的主光线为参考，OpticStudio 以主波长主光线为参考）、点列 RMS/GEO（rtc 是 31×31 方格，与 Standard Spot 的取样不同）、优化路径（步长和阻尼与 OpticStudio 的 DLS 不同，局部极小可能不同）。
 - **曲面统计**：DSAG/DSLP/DCRV 的非球面最佳拟合球、复合/STAR 矢高、离轴或非圆孔径及 DCRV 非球面曲率仍待对账；球面曲率极差及旋转对称面的零弧矢斜率极值位置受数值舍入影响。DPHS/QSLP 已对账 Binary 2 一级衍射面的居中相位统计，生产后端仍拒绝这一面型；其他级次和 Mode 1 未录制。
 - **体积和质量操作数**：VOLU/TMAS 的偏心及非圆孔、存在共同通光区域的环形遮挡、两面相交或积分未收敛的双锥面及渐变材料密度仍待真机对账。OpticStudio 24.1 的公开评价函数枚举没有 OMMI、OMMX、OMSD。
-- **曲率求解与出瞳**：主光线高度非零且面后折射率为负时，OpticStudio 的 ChiefRayAngle 每次编辑都会发散，rtc 报 BACKEND_UNSUPPORTED。PupilPosition 在平常光焦度上的实测与真机相符，强面自动降低差分视场的规则和强制迭代选项还需录制。零区带 OPD 用主光线与自身比较，厚度不定；真机接受目标后产生约 9.95e9 mm，rtc 报 BACKEND_UNSUPPORTED。坐标断点的主光线偏心/倾斜求解等几何支持。
+- **曲率求解与出瞳**：主光线高度非零且面后折射率为负时，OpticStudio 的 ChiefRayAngle 每次编辑都会发散，rtc 报 BACKEND_UNSUPPORTED。PupilPosition 在平常光焦度上的实测与真机相符，强面自动降低差分视场的规则和强制迭代选项还需录制。零区带 OPD 用主光线与自身比较，厚度不定；真机接受目标后产生约 9.95e9 mm，rtc 报 BACKEND_UNSUPPORTED。非同轴系统的光线求解、跨坐标系的几何求解及坐标断点的主光线偏心/倾斜求解仍待对账。
 - **CODE V AUT 对照**：同一 AUT 四轮终点，中心加权点列的误差函数与 CODE V 在 sequential 相差 0.0807%，iris 相差 0.7430%；核查 iris 的入瞳瞄准和非零 WTA 的加权约定。
 - **自动半口径**：与 OpticStudio 对上的旋转对称取样规则（只沿 ±视场方向取边缘光线）还没成为生产默认；默认的 16 点算法在 33 个变体里有 5 个偏差超过 1e-6 mm，旋转对称最大 0.19 mm、环面 0.70 mm。双锥面、环面的规则没对上。
 - **出瞳 EXPP、EXPD**：rtc 用近轴定义，OpticStudio 用小视场实光线。瞄准开时它的读数随最大视场变，规则没定出来（`iris_real` 的用例标 `xfail`）；面很强时它用的视场角会从 0.01° 降级，降级规则也没定。已查明的部分写在 `rtc.system.OpticalSystem.exit_pupil` 的说明里。

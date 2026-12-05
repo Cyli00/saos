@@ -131,8 +131,31 @@ SPEC_TYPES = {
 _KNOWN = frozenset({entry[1] for entry in SPEC_TYPES.values()} | {"SurfacePickup"})
 
 
-def known(solve):
-    return solve.kind in _KNOWN
+def recompute_issue(lens, index, solve):
+    """返回这一求解在当前坐标系不能重算的原因。"""
+    kind = solve.kind
+    if kind not in _KNOWN:
+        return f"unknown solve {kind}"
+    if kind in ("SurfacePickup", "Compensator", "Maximum"):
+        return None
+    ref = solve.reference
+    if kind == "Position":
+        if ref == index:
+            return None
+        first, last = (ref, index + 1) if ref < index else (index, ref)
+    elif kind in ("CocentricRadius", "CocentricSurface", "CenterOfCurvature"):
+        first, last = ref, index + int(kind == "CenterOfCurvature")
+    elif kind in ("EdgeThickness", "ElementPower"):
+        first, last = (index, index + 1) if kind == "EdgeThickness" else (index - 1, index)
+    else:
+        if any(s.has_pose for s in lens.surfaces):
+            return "ray-based solve on a tilted or decentered system is not reconciled"
+        return None
+    for i in range(max(0, first), min(last, len(lens.surfaces) - 1)):
+        a, b = lens.surfaces[i:i + 2]
+        if a.after is not None or a.reverse_after or b.before is not None or b.type == "COORDBRK":
+            return "solve requires the affected surfaces to share a coordinate system"
+    return None
 
 
 def from_spec(col, spec):

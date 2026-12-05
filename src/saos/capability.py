@@ -72,7 +72,9 @@ def _aiming(name: str) -> Callable[[dict[str, Any]], None]:
 
 def _surface_type(name: str) -> Callable[[dict[str, Any]], None]:
     def change(p):
-        if name == "paraxial":
+        if name.lower() == "coordinatebreak":
+            p["surfaces"].insert(1, {"type": "CoordinateBreak", "params": {"par2": 0.5, "par3": 2.0}, "semi_diameter": 6})
+        elif name == "paraxial":
             p["surfaces"] = [{"type": "paraxial", "focal_length": 50, "thickness": 50, "stop": True, "semi_diameter": 6}]
         else:
             p["surfaces"][0]["type"] = name
@@ -130,7 +132,7 @@ def _probes() -> dict[str, dict[str, Callable[[dict[str, Any]], None]]]:
         "fields": {name: _field(name) for name in prescription.FIELDS},
         "ray_aiming": {name: _aiming(name) for name in prescription.RAY_AIMING},
         "surface_type": {**{name: _surface_type(name) for name in types.values()},
-                         "coordinatebreak": _surface_type("CoordinateBreak"), "other": _surface_type("OddAsphere")},
+                         "other": _surface_type("OddAsphere")},
         "surface_aperture": {name: _surface_aperture(name) for name in prescription.SURFACE_APERTURES},
         "solve": {name: _solve(name) for name in prescription.SOLVES},
         "lens": {

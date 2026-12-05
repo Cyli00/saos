@@ -106,6 +106,20 @@ def _fixture(name: str) -> Callable[[], zmx.Lens]:
     return lambda: zmx.parse(LENSES / name)
 
 
+def tilted_lens() -> zmx.Lens:
+    """偏心光阑的局部坐标经过断点、折射面反转和显式面后变换。"""
+    first = _surface(1, thickness=4.0)
+    coordinate_break = _surface(2, "COORDBRK", thickness=2.0, params={1: 0.4, 2: -0.3, 3: 2.0, 4: -3.0, 5: 4.0})
+    front = _surface(3, radius=35.0, thickness=3.0, material=CROWN)
+    front.before = zmx.TiltDecenter(decenter_y=0.3, tilt_x=1.25, order=1)
+    front.reverse_after = True
+    back = _surface(4, radius=-45.0, thickness=6.0)
+    stop = _surface(5, thickness=18.0, stop=True, semi=2.0)
+    stop.before = zmx.TiltDecenter(decenter_x=-0.5, tilt_y=5.0)
+    stop.after = zmx.TiltDecenter(decenter_y=0.2, tilt_x=2.0, tilt_z=3.0, order=1)
+    return _lens([first, coordinate_break, front, back, stop, _surface(6)], aperture=("FLOA", 0.0), aiming=2)
+
+
 @dataclass(frozen=True)
 class Mode:
     name: str
@@ -143,6 +157,7 @@ MODES = [
     Mode("piA", _fixture("piA-r012.zmx")),
     Mode("piB", _fixture("piB-r007.zmx")),
     Mode("codex", _fixture("codex-r017.zmx")),
+    Mode("tilted_real", tilted_lens),
 ]
 BY_NAME = {m.name: m for m in MODES}
 

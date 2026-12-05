@@ -8,7 +8,25 @@ from __future__ import annotations
 
 import numpy as np
 
+from .registry import register
 from .system import OpticalSystem
+
+
+def _global_operand(name):
+    def compute(request):
+        rotation, offset = request.system().global_matrix(request.int1)
+        if name == "GLCR":
+            if not 1 <= request.int2 <= 9:
+                raise ValueError("GLCR matrix element must be between 1 and 9")
+            return rotation.flat[request.int2 - 1]
+        if name[-1] in "XYZ":
+            return offset["XYZ".index(name[-1])]
+        return rotation["ABC".index(name[-1]), 2]
+    return compute
+
+
+for _name in ("GLCA", "GLCB", "GLCC", "GLCR", "GLCX", "GLCY", "GLCZ"):
+    register(_name, summary="Surface pose relative to the global coordinate reference surface", reconciled=True)(_global_operand(_name))
 
 
 class Operands:
@@ -39,9 +57,9 @@ class Operands:
         return b.at(surf)["y"]
 
     def reac(self, surf: int, px=0.0, py=0.0):
-        """y 方向余弦（折射后）。"""
+        """局部 z 方向余弦（折射后）。"""
         b = self.block(px, py)
-        return b.at(surf)["m"]
+        return b.at(surf)["n"]
 
     def raid(self, surf: int, px=0.0, py=0.0):
         """入射角（度）：光线与该面法线的夹角。"""
@@ -53,6 +71,8 @@ class Operands:
         if k == 0:
             raise ValueError("第 1 面没有入射光线方向")
         l, m, n = b.l[:, k - 1], b.m[:, k - 1], b.n[:, k - 1]
+        if self.system.has_pose:
+            l, m, n = it.relative_pose[:3, :3].T @ np.stack((l, m, n))
         _, zx, zy = it.shape.sag(b.x[:, k], b.y[:, k])
         Nx, Ny, Nz = -np.asarray(zx, float), -np.asarray(zy, float), np.ones_like(zb)
         nn = np.sqrt(Nx * Nx + Ny * Ny + Nz * Nz)

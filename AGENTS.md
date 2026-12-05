@@ -5,7 +5,7 @@
 
 # 开发约定
 - 测试与验证：pytest、基准脚本，你可以执行；启动 OpticStudio 的命令，只在用户本轮明确要求时执行
-- 写测试：断言真实行为，不写只为通过而存在的测试；光学案例只用 `tests/fixtures/cases/` 的序列、非序列、混合模式、`iris`（孔径光阑）、`reflective`（同轴反射）五例（用法见该目录 README），不取 `work/` 里的任务；rtc 内核的面型与模式覆盖另用 `tests/rtc/omnibus.py` 的全覆盖案例，它没有 OpticStudio 真值
+- 写测试：断言真实行为，不写只为通过而存在的测试；光学案例只用 `tests/fixtures/cases/` 的序列、非序列、混合模式、`iris`（孔径光阑）、`reflective`（同轴反射）、`folded`（折叠光路）六例（用法见该目录 README），不取 `work/` 里的任务；rtc 内核的面型与模式覆盖另用 `tests/rtc/omnibus.py` 的全覆盖案例，它没有 OpticStudio 真值
 - 用户要求提交时，若本次改了工作流的阶段或命令，先同步 `docs/workflow.drawio` 与流程图窗口（`src/saos/ui/stage.py`、`src/saos/ui/static/app.js`），再提交
 - 有多个需要用户拍板的决定时，用 AskUserQuestion 逐题问，每题带推荐项
 - 用户的新决定落到它生效的地方：代码与测试、命令帮助、技能，或下面的“代码表达不了的约束”；理由写进提交信息。还没做的事记进 `TODO.md`，做完就删掉那一条。仓库里只留描述现状和待办的文档，不写设计文档、决策记录或计划文档

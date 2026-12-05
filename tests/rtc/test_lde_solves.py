@@ -156,3 +156,42 @@ def test_geometry_solves_recompute_after_an_upstream_edit(row, tmp_path):
     assert backend.get_param(row["key"]) == pytest.approx(row["before"], rel=1e-9, abs=1e-9)
     backend.set_param(*row["edit"])
     assert backend.get_param(row["key"]) == pytest.approx(row["after"], rel=1e-9, abs=1e-9)
+
+
+@pytest.mark.parametrize("variant", ["sequential_break_0", "sequential_reverse"])
+def test_posed_pickup_and_compensator_survive_reload(variant, tmp_path):
+    import numpy as np
+
+    from saos.protocol import ErrorCode, SaosError
+
+    fixture = Path(__file__).parents[1] / f"fixtures/rtc/geometry/{variant}.json"
+    recorded = json.loads(fixture.read_text(encoding="utf-8"))
+    path = tmp_path / "posed.zmx"
+    path.write_text(recorded["zmx"], encoding="utf-16", newline="")
+    backend = RtcBackend(path, standalone=True)
+    a, b, c = (backend.get_param(f"{i}.thickness") for i in (1, 2, 3))
+    backend.set_solve(2, "thickness", {"type": "pickup", "surface": 1, "scale": 0.5, "offset": b - a / 2})
+    backend.set_solve(3, "thickness", {"type": "compensator", "surface": 2, "sum": b + c})
+    backend.set_param("1.thickness", a + 2)
+    assert backend.get_param("2.thickness") == pytest.approx(b + 1)
+    assert backend.get_param("3.thickness") == pytest.approx(c - 1)
+    saved = tmp_path / "saved.zmx"
+    backend.save_as(saved)
+    backend.close()
+    backend = RtcBackend(saved, standalone=True)
+    for spec, message in [
+        ({"type": "marginal_ray_height", "height": 0}, "tilted or decentered"),
+        ({"type": "position", "surface": 1, "length": a + b + c}, "coordinate system"),
+    ]:
+        with pytest.raises(SaosError, match=message) as caught:
+            backend.set_solve(3, "thickness", spec)
+        assert caught.value.code == ErrorCode.BACKEND_UNSUPPORTED
+    backend.set_param("1.thickness", a)
+    assert backend.get_param("2.thickness") == pytest.approx(b)
+    assert backend.get_param("3.thickness") == pytest.approx(c)
+    for surface in recorded["surfaces"]:
+        rotation, offset = backend.global_matrix(surface["index"])
+        expected_rotation, expected_offset = surface["pose"]
+        np.testing.assert_allclose(rotation.ravel(), expected_rotation, atol=1e-9, rtol=0)
+        np.testing.assert_allclose(offset, expected_offset, atol=1e-9, rtol=0)
+    backend.close()

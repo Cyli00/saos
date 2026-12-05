@@ -250,7 +250,10 @@ class Evaluator:
         from saos.backend.rtc import RAY_OPERANDS
 
         traces = self._traces(segment)
-        contrast = self._contrast(rows, segment)
+        try:
+            contrast = self._contrast(rows, segment)
+        except NotImplementedError as exc:
+            raise unsupported(f"rtc: {exc}") from exc
         for k in range(segment.lo, segment.hi):
             r = rows[k]
             try:
@@ -338,7 +341,10 @@ class Evaluator:
                 try:
                     if isinstance(sphere, str):
                         raise ValueError(sphere)
-                    opd, good = opd_from_trace(system, replace(block, vig=np.zeros_like(block.vig)), chief_index=0, experimental=True, hx=key[1], hy=key[2], reference=sphere)
+                    if block.vig[0]:
+                        block = replace(block, vig=np.zeros_like(block.vig))
+                    opd, good = opd_from_trace(system, block, chief_index=0, hx=key[1], hy=key[2], reference=sphere,
+                                                experimental=not system.has_pose, include_vignetted=True)
                 except NotImplementedError as exc:
                     raise unsupported(f"rtc: {exc}") from exc
                 except ValueError as exc:
@@ -387,7 +393,8 @@ class Evaluator:
             at = (np.arange(len(group)), axis)
             q[at] -= np.where(p[at] >= 0, 1., -1.) * wavelength * freq / na[axis]
             block = trace(system, np.r_[0., p[:, 0], q[:, 0]], np.r_[0., p[:, 1], q[:, 1]], hx, hy)
-            opd, _ = opd_from_trace(system, replace(block, vig=np.zeros_like(block.vig)), hx=hx, hy=hy, reference=sphere, experimental=True)
+            opd, _ = opd_from_trace(system, replace(block, vig=np.zeros_like(block.vig)), hx=hx, hy=hy, reference=sphere,
+                                    experimental=not system.has_pose)
             original, shifted = np.split(opd[1:], 2)
             clear = block.vig[1:1 + len(group)] == 0
             delta = np.where(clear, (shifted - original) / wavelength, 0.)
@@ -678,7 +685,7 @@ def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
     if obscuration and not grid:
         rows.append(Row("BLNK", comment=f"Pupil obscuration = {obscuration:.4f}"))
     natural_symmetry = (all(x == 0 for x, _, _ in lens.fields) and
-                        all(s.type in ("STANDARD", "EVENASPH", "PARAXIAL") and not s.ap_dx and not s.ap_dy for s in lens.surfaces))
+                        all(s.type in ("STANDARD", "EVENASPH", "PARAXIAL") and not s.has_pose and not s.ap_dx and not s.ap_dy for s in lens.surfaces))
     if symmetric and not natural_symmetry:
         rows.append(Row("USYM"))
     sx = max((abs(x) for x, _, _ in lens.fields), default=0.0)
