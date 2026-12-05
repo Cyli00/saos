@@ -16,30 +16,33 @@ when met and their actual value otherwise.
 from __future__ import annotations
 
 import math
-import operator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
-from rtc import coating_operands, lens_data
+from rtc import coating_operands, lens_data, registry
+from saos.backend import rtc_math
 from saos.protocol import ErrorCode, SaosError
 
 # 不参与评价函数值的行
 INERT = frozenset({"BLNK", "DMFS", "USYM"})
 # 边界类：(实际值的取法, 方向)；方向 ">" 为下限、"<" 为上限
+VALUE_BOUNDS = {prefix+"VA" for prefix in (*[f"P{i}" for i in range(1, 9)], *[f"I{i}" for i in range(1, 7)], "TC", "XD")
+                if prefix+"VA" in registry.OPERANDS.table()}
 BOUNDARY = {
+    **{name[:2]+suffix: (name, direction) for name in VALUE_BOUNDS for suffix, direction in (("GT", ">"), ("LT", "<"))},
     "CTGT": ("CTVA", ">"), "CTLT": ("CTVA", "<"),
     "CVGT": ("CVVA", ">"), "CVLT": ("CVVA", "<"),
     "COGT": ("COVA", ">"), "COLT": ("COVA", "<"),
     "PMGT": ("PMVA", ">"), "PMLT": ("PMVA", "<"),
     "OPGT": ("OPVA", ">"), "OPLT": ("OPVA", "<"),
+    "ABGT": ("ABSO", ">"), "ABLT": ("ABSO", "<"),
     **{name: (name, direction) for name, direction in lens_data.BOUNDARIES.items()},
     **{name: (name, direction) for name, direction in coating_operands.BOUNDARIES.items()},
 }
 LENS_DATA = frozenset({"CTVA", "CVVA", "COVA", "PMVA"})
-ARITHMETIC = frozenset({"OPVA", "SUMM", "DIFF", "PROD", "DIVI", "ABSO", "SQRT", "CONS"})
-BINARY = {"SUMM": operator.add, "DIFF": operator.sub, "PROD": operator.mul, "DIVI": operator.truediv}
+ARITHMETIC = rtc_math.ARITHMETIC
 # 相对主光线（逐条有定义）与相对质心（按同组行求质心）的像差行
 CHIEF_ABERRATIONS = frozenset({"TRAR", "TRAX", "TRAY", "ANAR", "ANAX", "ANAY", "OPDC"})
 ANGULAR_GROUPS = frozenset({"ANAC", "ANCX", "ANCY"})
@@ -223,12 +226,10 @@ class Evaluator:
             elif r.type in ABERRATIONS and (r.int1 != 0 or r.int2 < 1):
                 raise unsupported(f"row {k} {r.type}: rtc computes these rows with Int1 = 0 and one wavelength (Int2 ≥ 1); rebuild the "
                                   "rows with saos opt merit wizard on the rtc instance", [k])
-            if r.type in BOUNDARY and BOUNDARY[r.type][0] == "OPVA" or r.type in ("OPVA", "ABSO", "SQRT"):
-                refs = [r.int1]
-            elif r.type in ("SUMM", "DIFF", "PROD", "DIVI"):
-                refs = [r.int1, r.int2]
+            if r.type in BOUNDARY and BOUNDARY[r.type][0] in ("OPVA", "ABSO"):
+                refs = (r.int1,)
             else:
-                refs = []
+                refs = rtc_math.references(r) if r.type in ARITHMETIC else ()
             if any(not 1 <= ref < k for ref in refs):
                 raise SaosError(ErrorCode.BAD_ARGS, f"row {k} {r.type} refers to rows {refs}; it may only refer to rows before it")
 
@@ -314,7 +315,7 @@ class Evaluator:
                 elif r.type in LENS_DATA:
                     values[k] = self._lens_data(r.type, r)
                 elif r.type in ARITHMETIC:
-                    values[k] = self._arithmetic(r, values)
+                    values[k] = float(rtc_math.evaluate(r, values))
                 else:
                     values[k] = float(self.backend.operand(r.type, r.int1, r.int2, r.data))
             except SaosError as exc:
@@ -482,13 +483,15 @@ class Evaluator:
         return float(backend.get_param(f"{surface}.par{r.int2}"))
 
     def _actual(self, how: str, r: Row, values) -> list[tuple[str, float]]:
+        if how in VALUE_BOUNDS:
+            return [(f"surface {r.int1}", self.backend.operand(how, r.int1, r.int2, r.data))]
         if how in LENS_DATA:
             return [(f"surface {r.int1}", self._lens_data(how, r))]
-        if how == "OPVA":
+        if how in ("OPVA", "ABSO"):
             v = values[r.int1 - 1]
             if v is None:
                 raise ValueError(f"row {r.int1} has no value")
-            return [(f"row {r.int1}", float(v))]
+            return [(f"row {r.int1}", abs(v) if how == "ABSO" else float(v))]
         if how == "ZTHI":
             return [("configurations", self.backend.operand("ZTHI", r.int1, r.int2, r.data))]
         try:
@@ -498,26 +501,6 @@ class Evaluator:
         except NotImplementedError as exc:
             raise unsupported(f"{how}: {exc}") from exc
         return [(f"surface {i}", value) for i, value in actual]
-
-    @staticmethod
-    def _arithmetic(r: Row, values) -> float:
-        if r.type == "CONS":
-            return r.target
-
-        def v(n: int) -> float:
-            value = values[n - 1]
-            if value is None:
-                raise ValueError(f"row {n} has no value")
-            return float(value)
-
-        if r.type == "OPVA":
-            return v(r.int1)
-        if r.type == "ABSO":
-            return abs(v(r.int1))
-        if r.type == "SQRT":
-            return math.sqrt(v(r.int1))
-        a, b = v(r.int1), v(r.int2)
-        return BINARY[r.type](a, b)
 
 
 def _groups(rows, lo, hi) -> dict[int, list[int]]:

@@ -1000,8 +1000,10 @@ def segment_gradients(p, segment, base, raw, components):
                 how, direction = merit.BOUNDARY[op]
                 grad = p.zero.copy()
                 for j, (label, value) in enumerate(base.actual.get(i, [])):
-                    if how == "OPVA":
+                    if how in ("OPVA", "ABSO"):
                         d = raw[r.int1 - 1]
+                        if how == "ABSO":
+                            d = np.sign(base.row_values[r.int1-1])*d
                     elif label.startswith("surface "):
                         d = p.component(how, int(label.split()[-1]), r)
                     else:
@@ -1012,17 +1014,9 @@ def segment_gradients(p, segment, base, raw, components):
             elif op in merit.LENS_DATA or op in ("ETVA", "TTVA", "DMVA", "SSAG"):
                 grad = p.component(op, r.int1, r)
             elif op in merit.ARITHMETIC:
-                a = r.int1 - 1
-                b = r.int2 - 1
-                x = seeded(base.row_values[a], raw[a])
-                if op == "OPVA":
-                    grad = raw[a]
-                elif op == "ABSO":
-                    grad = np.sign(base.row_values[a]) * raw[a]
-                elif op == "SQRT":
-                    grad = tangent(np.sqrt(x))
-                else:
-                    grad = tangent(merit.BINARY[op](x, seeded(base.row_values[b], raw[b])))
+                value = merit.rtc_math.evaluate(r, base.row_values,
+                                                lambda j: seeded(base.row_values[j], raw[j]))
+                grad = tangent(value)
             elif op == "TTHI":
                 lo, hi = sorted([r.int1, r.int2])
                 grad = sum((p.cell(k, "thickness") for k in range(lo, hi + 1)), p.zero)
