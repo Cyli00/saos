@@ -136,7 +136,6 @@ def record(zos, names=()):
                     _copy(beam, out / f"s{surf}.zbf")
                     summary["surfaces"].append({"surface": surf, "zbf": f"s{surf}.zbf",
                                                 "header": list(run.GetResults().HeaderData.Lines)})
-                _save(out / "truth.json", summary)
                 for row in summary["surfaces"]:
                     row.update(_operands(zos, row["surface"]))
                 _save(out / "truth.json", summary)
@@ -148,9 +147,10 @@ def record(zos, names=()):
                     beam.unlink(missing_ok=True)
 
 
-def record_controls(zos, names=("default", "aperture", "energy", "resample")):
+def record_controls(zos, names=("default", "aperture", "energy", "resample", "resample_phase", "resample_auto")):
     for name in names:
-        base = {"default": "sequential", "aperture": "space", "energy": "focusing", "resample": "space"}[name]
+        base = {"default": "sequential", "aperture": "space", "energy": "focusing", "resample": "space",
+                "resample_phase": "sequential", "resample_auto": "sequential"}[name]
         dest = DEST / "controls"
         dest.mkdir(exist_ok=True)
         with TemporaryDirectory() as folder:
@@ -163,13 +163,13 @@ def record_controls(zos, names=("default", "aperture", "energy", "resample")):
                 spec._S_CircularAperture.MaximumRadius = .43
                 if not aperture.ChangeApertureTypeSettings(spec):
                     raise RuntimeError("OpticStudio refused the circular aperture")
-            if name == "resample":
+            if name.startswith("resample"):
                 pop = zos.system.LDE.GetSurfaceAt(1).PhysicalOpticsData
-                pop.ResampleAfterRefraction, pop.AutoResample = True, False
+                pop.ResampleAfterRefraction, pop.AutoResample = True, name == "resample_auto"
                 sampling = zos.zosapi().Editors.LDE.XYSampling
                 pop.XSampling, pop.YSampling = sampling.S64, sampling.S32
-                pop.XWidth, pop.YWidth = 3., 5.
-                saved = Path(folder) / "resample.zmx"
+                pop.XWidth, pop.YWidth = (3., 5.) if name == "resample" else (5., 3.)
+                saved = Path(folder) / f"{name}.zmx"
                 zos.system.SaveAs(str(saved))
                 _copy(saved, dest / saved.name)
             run = zos.system.Analyses.New_Analysis(zos.zosapi().Analysis.AnalysisIDM.PhysicalOpticsPropagation)
