@@ -327,6 +327,14 @@
     "geometric MTF extrema": [
       "GMTN",
       "GMTX"
+    ],
+    "local surface sag, slope and phase": [
+      "SAGX",
+      "SAGY",
+      "SDRV",
+      "SPHS",
+      "SSLP",
+      "TSAG"
     ]
   },
   "parallel": {
@@ -343,6 +351,7 @@
   },
   "excluded": {
     "non-sequential objects, parameters and tracing": [
+      "FREZ",
       "NPAF",
       "NPGT",
       "NPLT",
@@ -376,7 +385,8 @@
       "NTYV",
       "NTZG",
       "NTZL",
-      "NTZV"
+      "NTZV",
+      "REVR"
     ],
     "ZPL macro": [
       "ZPLM"
@@ -384,12 +394,17 @@
     "external user-defined operand": [
       "UDOC",
       "UDOP"
+    ],
+    "unused enum slot per OpticStudio manual": [
+      "BIPF",
+      "HACG",
+      "QOAC",
+      "TRAN"
     ]
   },
   "missing": {
     "no reconciled sequential implementation": [
       "BFSD",
-      "BIPF",
       "CEHX",
       "CEHY",
       "CMFV",
@@ -400,7 +415,6 @@
       "FDMO",
       "FDRE",
       "FOUC",
-      "FREZ",
       "GAOI",
       "GPIM",
       "GPRT",
@@ -410,7 +424,6 @@
       "GPSY",
       "GRMN",
       "GRMX",
-      "HACG",
       "HYLD",
       "I1GT",
       "I1LT",
@@ -450,20 +463,11 @@
       "OOFF",
       "PRIM",
       "PSLP",
-      "QOAC",
-      "REVR",
-      "SAGX",
-      "SAGY",
       "SCRV",
       "SCUR",
-      "SDRV",
       "SPHD",
-      "SPHS",
-      "SSLP",
       "SVIG",
-      "TOLR",
-      "TRAN",
-      "TSAG"
+      "TOLR"
     ]
   }
 }
