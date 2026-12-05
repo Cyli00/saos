@@ -182,3 +182,16 @@ def test_uncached_plane_stop_replays_through_the_backend(name, tmp_path):
         np.testing.assert_array_equal(rays.error, expected[:, 5])
         np.testing.assert_array_equal(rays.vignette, expected[:, 6])
         np.testing.assert_allclose(np.column_stack([getattr(rays, k) for k in "xyzlmn"]), expected[:, 7:], atol=1e-9, rtol=0)
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("calibration-*.json")))
+def test_float_by_stop_uses_paraxial_calibration_even_with_large_spherical_aberration(name):
+    data = read(name)
+    system = OpticalSystem(zmx.parse_text(data["zmx"]))
+    ep, radius = system.pupil_reference()
+    np.testing.assert_allclose([ep, 2*radius], [data["operands"][op] for op in ("ENPP", "EPDI")], rtol=1e-9, atol=1e-9)
+    for surface, rows in data["rays"].items():
+        expected = np.asarray(rows)
+        hits = trace(system, expected[:, 3], expected[:, 4]).at(int(surface))
+        ok = expected[:, 5] == 0
+        np.testing.assert_allclose(np.column_stack([hits[k] for k in "xyzlmn"])[ok], expected[ok, 7:], atol=1e-9, rtol=0)

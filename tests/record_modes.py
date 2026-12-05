@@ -165,12 +165,28 @@ def record(zos, names, ctx, trace_rows):
         p["surfaces"][stop-1]["stop"] = True
         cases[f"pupil-cone-{int(tele)}-{angle}-{stop}"] = p
     cases.update(plane_stops())
+    for radius, semi in ((10, 5), (-10, 7)):
+        p = case_variants.base("sequential")
+        surfaces = p["surfaces"]
+        surfaces[0].update(radius=radius)
+        surfaces[0].pop("stop")
+        surfaces[1].update(radius=-radius)
+        surfaces[-1].pop("solves")
+        surfaces[-1]["thickness"] = 2
+        surfaces.append({"radius": "inf", "thickness": 50, "stop": True, "semi_diameter": semi})
+        p["aperture"] = {"type": "float_by_stop"}
+        cases[f"calibration-power-{radius}-{semi}"] = p
+    p = case_variants.base("iris")
+    p["surfaces"].insert(5, {"type": "CoordinateBreak", "thickness": 1.5, "params": {"par2": .3, "par3": 17}})
+    cases["calibration-iris-tilt-consider"] = p
     missing = set(names) - cases.keys()
     if missing:
         raise ValueError(f"unknown modes variants: {sorted(missing)}")
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name in names or cases:
         zos.build(prescription.normalize(cases[name]))
+        if name == "calibration-iris-tilt-consider":
+            zos.system.SystemData.Advanced.ParaxialRays = zos.zosapi().SystemData.ParaxialRaysSetting.ConsiderCoordinateBreaks
         with tempfile.TemporaryDirectory() as folder:
             native = Path(folder) / "lens.zmx"
             zos.export_native(native)
@@ -179,6 +195,11 @@ def record(zos, names, ctx, trace_rows):
         if name.startswith("pupil-"):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("EXPP", "EXPD")}}
+        elif name.startswith("calibration-"):
+            rows = [(lens.primary_wave, 0, 0, 0, py) for py in (0, .05, .25, .5, .75, 1)]
+            truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
+                     "rays": {s: trace_rows(ctx, rows, s) for s in (1, lens.stop_index, ctx.surface(-1))},
+                     "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("ENPP", "EPDI")}}
         elif name.startswith("direct-"):
             rows = [(w, *field, *pupil) for w, field, pupil in product(range(1, 4), DIRECT_FIELDS, DIRECT_PUPIL)]
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,

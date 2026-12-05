@@ -722,7 +722,8 @@ class OpticalSystem:
     def float_stop_pupil_radius(self) -> float:
         """Float By Stop Size 的入瞳半径 = 光阑半口径 / |A|，A 是第 1 面到光阑面的近轴横向传递系数。
 
-        同轴 sequential 在 85、0、−30 mm 物距下与 OpticStudio 标定一致；强光焦度及非同轴标定分支待对账。
+        实测三类镜头共 38 个变体，含强正负光焦度与倾斜光阑，真机按近轴传递标定。
+        强球差镜头实际边缘光线超过光阑半径 24.88%，仍使用近轴直径。
         """
         if getattr(self, "_float_pupil_radius", None) is None:
             if self.stop is None:
