@@ -15,6 +15,7 @@ from .beam import BeamPlane
 from .propagators import propagate_axis
 from .resample import surface_sampling
 from .surfaces import surface_transfer
+from .unpolarized import propagate_unpolarized
 
 
 def _space(beam, distance, attenuation=1.):
@@ -32,9 +33,23 @@ def _space(beam, distance, attenuation=1.):
     return BeamPlane(beam.surface, field, *pilots, beam.index)
 
 
+def _surface(system, k, beam):
+    return surface_sampling(surface_transfer(system, k, beam), system.items[k].surface)
+
+
+def advance(system, k, beam):
+    """将上一出射面传播到下一出射面，k 为 OpticalSystem.items 的索引。"""
+    previous = system.items[k-1]
+    attenuation = 1.
+    if beam.field.ey is not None and isinstance(previous.medium, CatalogGlass):
+        attenuation = math.sqrt(internal_transmission(previous.medium.glass, system.wavelength, previous.thickness))
+    return _surface(system, k, _space(beam, previous.thickness, attenuation))
+
+
 def propagate(system, settings, *, end=None):
     """从镜头或给定波长的 OpticalSystem 生成所选范围内每个面的出射复场。长度单位 mm。
 
+    启用偏振并使用镜头的非偏振设置时，每面返回 IncoherentPlane，可分别访问两个正交态与非相干输出。
     已对账的主路径是轴上透射镜头。宽束与两轴束腰不等的导引束在曲面后可能留有整体相位误差。
     在接近零振幅的像元，微小场误差也会显著影响相位角。
     """
@@ -57,20 +72,12 @@ def propagate(system, settings, *, end=None):
     if settings.source != "File" and settings.polarization and settings.jones is None:
         pol = system.lens.polarization
         if pol.unpolarized:
-            raise NotImplementedError("unpolarized POP requires two independent incident Jones states")
+            return propagate_unpolarized(system, settings, end=end)
         settings = replace(settings, jones=(cmath.rect(pol.jx, math.radians(pol.x_phase)),
                                             cmath.rect(pol.jy, math.radians(pol.y_phase))))
     start = settings.start - 1
     beam = launch(settings, system.wavelength*.001, system.n_before(start))
-    rows = []
-    for k in range(start, end):
-        if k > start:
-            previous = system.items[k-1]
-            attenuation = 1.
-            if beam.field.ey is not None and isinstance(previous.medium, CatalogGlass):
-                attenuation = math.sqrt(internal_transmission(previous.medium.glass, system.wavelength, previous.thickness))
-            beam = _space(beam, previous.thickness, attenuation)
-        beam = surface_transfer(system, k, beam)
-        beam = surface_sampling(beam, system.items[k].surface)
-        rows.append(beam)
+    rows = [_surface(system, start, beam)]
+    for k in range(start+1, end):
+        rows.append(advance(system, k, rows[-1]))
     return tuple(rows)

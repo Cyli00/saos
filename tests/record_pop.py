@@ -14,7 +14,7 @@ from rtc import zmx
 
 DEST = CASES.parent / "rtc" / "pop"
 NAMES = ("sequential", "focusing", "singlet", "space", "polarized", "sequential_jones", "singlet_jones",
-         "sources", "controls")
+         "sources", "controls", "unpolarized")
 DATA = (*range(14), *range(21, 36), 40, 41, 42, 50, 51, 52, *range(60, 64))
 
 
@@ -101,6 +101,11 @@ def record(zos, names=()):
     if unknown := set(names).difference(NAMES):
         raise ValueError(f"unknown POP cases: {sorted(unknown)}")
     for name in names or NAMES:
+        if name == "unpolarized":
+            from record_pop_unpolarized import record as record_unpolarized
+
+            record_unpolarized(zos)
+            continue
         if name == "controls":
             record_controls(zos)
             continue

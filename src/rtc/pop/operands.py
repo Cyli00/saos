@@ -7,11 +7,12 @@ from pathlib import Path
 
 import numpy as np
 
-from ..analysis.pop_fiber import gaussian_receiver, pop_fiber_overlap
+from ..analysis.pop_fiber import PopFiberCoupling, gaussian_receiver, pop_fiber_overlap
 from ..analysis.sampling import field_xy
 from ..registry import register
 from ..trace import trace
 from .propagators import propagate_axis
+from .unpolarized import IncoherentPlane
 
 
 def pop_pixel(plane, code, pixel):
@@ -124,6 +125,11 @@ def _encircled_radius(radius, weights, width, fraction):
 
 
 def _fiber(plane, receiver):
+    if isinstance(plane, IncoherentPlane):
+        one, two = (_fiber(state, receiver) for state in plane.states)
+        system = .5*(one.system_efficiency + two.system_efficiency)
+        coupling = .5*(one.coupling + two.coupling)
+        return PopFiberCoupling(system, coupling/system if system else 0., coupling, 0j, 0j)
     return pop_fiber_overlap(plane.field, gaussian_receiver(plane.field, *receiver))
 
 
