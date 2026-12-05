@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 PROVIDERS: tuple[str, ...] = (".operands", ".lens_data", ".surface_data", ".analysis.fans", ".analysis.spot", ".analysis.fieldcurve", ".analysis.colour",
                              ".analysis.cardinal", ".analysis.distortion", ".analysis.sine_condition", ".analysis.biocular",
-                             ".analysis.illumination", ".analysis.energy", ".analysis.power",
+                             ".analysis.illumination", ".analysis.energy", ".analysis.diffraction_energy", ".analysis.power",
                              ".analysis.zernike", ".analysis.rms", ".analysis.diffraction", ".analysis.huygens",
                              ".analysis.transmission", ".coating_operands", ".analysis.gaussian", ".analysis.skew_gaussian", ".analysis.fiber")
 
