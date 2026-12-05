@@ -261,6 +261,8 @@ class OpticalSystem:
         self._update_poses()
         for front, back in zip(self.items, self.items[1:]):
             if front.type in grin.KINDS:
+                if back.reflect:
+                    raise NotImplementedError(f"surface {front.index}: reflection back into a GRIN medium")
                 pose = back.relative_pose
                 if (back.shape.mode != geometry.kernel.CONIC or not np.allclose(pose[:3, :3], np.eye(3), rtol=0., atol=1e-15)
                         or np.any(pose[:2, 3] != 0.)):

@@ -122,3 +122,12 @@ def test_gradient_index_operands_on_both_faces(file, tmp_path):
         for wave, expected in enumerate(sample["values"], 1):
             measured = [backend.operand(f"I{point}VA", 1, wave, []) for point in range(1, 7)]
             np.testing.assert_allclose(measured, expected, rtol=0, atol=1e-9)
+
+
+def test_reflection_back_into_gradient_medium_is_reported():
+    from rtc.material import Mirror
+
+    lens = zmx.parse_text(json.loads((DATA / "rod-0.4.json").read_bytes())["zmx"])
+    lens.surface(2).material = Mirror()
+    with pytest.raises(NotImplementedError, match="reflection back into a GRIN medium"):
+        OpticalSystem(lens)
