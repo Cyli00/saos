@@ -17,7 +17,7 @@ ROOT = Path(__file__).parents[1] / "fixtures/rtc/pop/sources"
 @pytest.mark.parametrize("name", [
     "waist", "waist_peak", "waist_joint", "angle", "size_angle", "astigmatic", "astigmatic_joint",
     "tophat", "hermite", "truncated", "truncated_64", "truncated_other", "laguerre", "coherent",
-    "incoherent", "polarized",
+    "incoherent", "polarized", "truncated_swap", "astigmatic_joint_swap",
 ])
 def test_launch_against_opticstudio_complex_field_and_sampling(name):
     d = json.loads((ROOT / f"{name}.json").read_text(encoding="utf8"))
