@@ -217,9 +217,6 @@ def evaluate(name, source, options):
                 curves = {}
                 for label in ("Tangential", "Sagittal"):
                     modulation = axes[label]
-                    if label == "Sagittal":
-                        # 24.1 的弧矢曲线将最后一个频率节点置零，轴对称光瞳也如此。
-                        modulation[-1] = 0.
                     curves[label] = np.clip(diffraction._display_curve(native, modulation, frequencies), 0., 1.).tolist()
                 out["series"].append({"description": f"Field {number}", "x_label": "Spatial Frequency in cycles per mm",
                                       "x": frequencies.tolist(), "y": curves})

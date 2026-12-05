@@ -49,3 +49,30 @@ def test_phase_at_local_point(name, tmp_path):
     surface = native.get("surface",1)
     for x,y,value in native["sphs"]:
         assert b.operand("SPHS",surface,1,[x,y]) == pytest.approx(value,rel=1e-9,abs=1e-13)
+
+
+@pytest.mark.parametrize("path",sorted((DATA/"rtc/operands/modes").glob("*.json")))
+def test_phase_slope_and_reference_line_intercept(path,tmp_path):
+    data=json.loads(path.read_bytes())
+    lens=DATA/"cases"/(data["case"]+".zmx")
+    if "zmx" in data:
+        lens=tmp_path/(path.stem+".zmx")
+        lens.write_text(data["zmx"],encoding="utf-16")
+    b=RtcBackend(lens,standalone=True)
+    for n,i,j,d,v in data["rows"]:
+        if n not in ("BFSD","PSLP","SPHS","SPHD","TSAG"):
+            continue
+        if n=="BFSD" and (b.lens.surface(i).type!="STANDARD" or j==6) or n=="PSLP" and d[3]==3:
+            with pytest.raises(SaosError,match="BFSD|PSLP"):
+                b.operand(n,i,j,d)
+        else:
+            assert b.operand(n,i,j,d)==pytest.approx(v,rel=1e-9,abs=1e-14),(n,i,j,d)
+
+
+@pytest.mark.parametrize("case", ["sequential","iris"])
+def test_point_sag_selector_alias(case):
+    rows=json.loads((DATA/"rtc/operands/shape"/(case+".json")).read_bytes())["rows"]
+    b=RtcBackend(DATA/"cases"/(case+".zmx"),standalone=True)
+    for n,i,j,d,v in rows:
+        if n=="OGSS":
+            assert b.operand(n,i,j,d)==pytest.approx(v,rel=1e-9,abs=0.)

@@ -119,5 +119,6 @@ def unreconciled_reason(name: str) -> str | None:
         "FOUC": "requires the saved reference shadowgram; native evaluation returned 9e9 without it",
         "CMFV": "requires a construction lens merit function; native total merit was 9e9 without it",
         "TOLR": "requires the saved tolerance settings and criterion",
+        "MECA": "averaging the two traced contrast shears misses native values by up to 5e-11 waves",
         "HYLD": "native high-yield sensitivity weighting is unverified",
     }.get(name)

@@ -5,8 +5,10 @@ from functools import partial
 import numpy as np
 
 from ..registry import register
+from ..trace import trace
 from .diffraction import interpolate
 from .huygens import field_image
+from .transmission import _field
 
 
 def modulation_axes(image, pitch):
@@ -17,6 +19,8 @@ def modulation_axes(image, pitch):
     for axis, label in ((0, "Sagittal"), (1, "Tangential")):
         line = image.sum(axis=axis)
         result[label] = np.abs(np.fft.rfft(line, n=2*n))[:n]/line.sum()
+    # 24.1 的弧矢末频点强制为零，轴对称光瞳也如此。
+    result["Sagittal"][-1] = 0.
     return nodes, result
 
 
@@ -39,6 +43,30 @@ def _modulation(request, component):
 
 
 for _component in "STNXA":
-    register("MTH" + _component, reconciled=True,
+    register("MTH" + _component,
              summary="Huygens MTF; Samp, Wave, Field, Freq, Pol?, All Conf?, Ima Delta")(
         partial(_modulation, component=_component))
+
+
+def _centroid(request, axis):
+    field, polarization, pupil, image, all_configurations = request.data[:5]
+    if pupil not in range(1, 5) or image not in range(1, 6):
+        raise ValueError("invalid Huygens centroid sampling")
+    if polarization or all_configurations:
+        raise NotImplementedError("Huygens centroid supports the current configuration without polarization")
+    system = request.system(request.int2)
+    hx, hy = _field(system, field)
+    pixels = 16 << int(image)
+    intensity, pitch = field_image(request.source, request.int2, int(field), 16 << int(pupil), pixels, 0.)
+    chief = trace(system, [0.], [0.], hx, hy)
+    origin = (chief.x if axis == 0 else chief.y)[0, -1]
+    # 质心只使用主光线两边成对的像元，FFT 和 PSF 显示则保留整张偶数网格。
+    marginal = intensity[1:, 1:].sum(axis=axis)
+    coordinate = (np.arange(1, pixels) - pixels//2)*pitch*.001
+    return origin + np.dot(marginal, coordinate)/marginal.sum()
+
+
+for _axis, _name in enumerate(("CEHX", "CEHY")):
+    register(_name,
+             summary="Huygens PSF centroid; unused, Wave, Field, Pol?, Pupil Samp, Image Samp, All Conf?")(
+        partial(_centroid, axis=_axis))

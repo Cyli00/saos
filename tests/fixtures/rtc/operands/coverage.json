@@ -329,9 +329,13 @@
       "GMTX"
     ],
     "local surface sag, slope and phase": [
+      "BFSD",
+      "OGSS",
+      "PSLP",
       "SAGX",
       "SAGY",
       "SDRV",
+      "SPHD",
       "SPHS",
       "SSLP",
       "TSAG"
@@ -357,6 +361,10 @@
       "MTHS",
       "MTHT",
       "MTHX"
+    ],
+    "Huygens centroid": [
+      "CEHX",
+      "CEHY"
     ]
   },
   "parallel": {
@@ -427,19 +435,12 @@
   },
   "missing": {
     "no reconciled sequential implementation": [
-      "BFSD",
-      "CEHX",
-      "CEHY",
       "CVIG",
       "ERFP",
       "FDMO",
       "FDRE",
       "IMSF",
-      "MECA",
-      "OGSS",
       "PRIM",
-      "PSLP",
-      "SPHD",
       "SVIG"
     ],
     "Gradient 1 has nonzero indices at six sample points; this integration base cannot build Gradient 1": [
@@ -488,6 +489,9 @@
     ],
     "Native image sensitivity is nonzero; perturbation and ray weighting unverified": [
       "HYLD"
+    ],
+    "Averaging traced sagittal and tangential shear values misses the native wave difference by up to 5e-11 waves, 1.2e-8 relative": [
+      "MECA"
     ]
   }
 }

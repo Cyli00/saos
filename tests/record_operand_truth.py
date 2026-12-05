@@ -10,7 +10,8 @@ from saos import config
 
 DEST = Path(__file__).parent / "fixtures" / "rtc" / "operands"
 MODULES = {"math": "record_math_operands", "ray": "record_ray_operands", "ghost": "record_ghost_rows",
-           "extra": "record_extra_operands", "state": "record_merit_state"}
+           "extra": "record_extra_operands", "state": "record_merit_state",
+           "surface_modes": "record_merit_surface_modes", "huygens": "record_huygens_rows"}
 NAMES = ("enum", "layouts", *MODULES)
 
 

@@ -4,7 +4,10 @@ from functools import partial
 
 import numpy as np
 
-from .. import geometry, grid_surface, kernel, zoned
+from .. import geometry, grid_surface, kernel, surface_series, zoned
+from ..sizing import auto_semi_diameters
+from ..trace import trace
+from ..zmx import TiltDecenter
 from ..registry import register
 
 
@@ -19,9 +22,26 @@ def point_value(request, name):
     if name in ("SAGX", "SAGY"):
         return shape.sag(radius if name == "SAGX" else 0., radius if name == "SAGY" else 0.)[0]
     mode = request.int2
+    if name == "BFSD":
+        if surface.type != "STANDARD" or surface.conic or request.int2 not in (0,1,2) or not surface.curvature:
+            raise NotImplementedError("BFSD supports curvature, radius and vertex offset of an exact sphere")
+        if x < 0 or x > y and y != 0:
+            raise ValueError("invalid radial interval for a best-fit sphere")
+        return (surface.curvature, 1./surface.curvature, 0.)[request.int2]
+    if name == "OGSS":
+        if surface.type != "STANDARD" or arg not in range(5) or np.hypot(x,y) > radius:
+            raise NotImplementedError("OGSS outside the standard clear surface is unverified")
+        return shape.sag(x,y)[0]
     if name == "TSAG":
         if any(request.data[2:]):
-            raise NotImplementedError("TSAG reference displacement and tilt require a measured intercept")
+            if mode != 1:
+                raise NotImplementedError("tilted TSAG with a mechanical edge is unverified")
+            z, tx, ty, tz = request.data[2:]
+            direction = geometry.transform(TiltDecenter(0.,0.,tx,ty,tz))[:3,:3][2]
+            distance = kernel.intersect(shape.mode, shape.row(), x,y,z,*direction)[0]
+            if not np.isfinite(distance):
+                raise ValueError("TSAG reference line misses the surface")
+            return distance
         if mode == 0 and np.hypot(x,y) > radius:
             raise NotImplementedError("TSAG flat mechanical edge is unverified")
         if mode not in (0,1,2):
@@ -30,11 +50,28 @@ def point_value(request, name):
     if name != "SDRV" and mode not in (0,1,2):
         raise ValueError("invalid surface coordinate mode")
     if name != "SDRV" and mode == 2:
+        if name in ("SPHS", "PSLP") and not surface.semi_fixed:
+            def rays(wave,hx,hy,px,py):
+                return trace(request.system(wave),px,py,hx,hy)
+            radius = auto_semi_diameters(request.system(), request.lens, len(request.lens.active_wavelengths), rays)[surface.index]
         x, y = radius*x, radius*y
-    if name == "SPHS":
-        if arg or remove:
+    if name in ("SPHS","SPHD","PSLP"):
+        if name == "PSLP":
+            if surface.type in ("STANDARD","EVENASPH"):
+                return 0.
+            if surface.type != "BINARY_2" or remove not in (0,1,2) or orientation != 0:
+                raise NotImplementedError("PSLP supports unshifted radial Binary 2 phase slopes")
+            row = shape.row()
+            _,dx,dy = surface_series.gradient(row,x,y)
+            r = np.hypot(x,y)
+            return row[kernel.ORDER]*(dx*x+dy*y)/(2*np.pi*r) if r else 0.
+        if name == "SPHD" and arg not in range(5):
+            raise NotImplementedError("SPHD selector is unverified")
+        if name == "SPHS" and (arg or remove):
             raise NotImplementedError("SPHS phase removal and coefficient outputs are unverified")
         row = shape.row()
+        if surface.type == "BINARY_2":
+            return row[kernel.ORDER]*surface_series.gradient(row,x,y)[0]/(2*np.pi)
         if surface.type in ("BINARY_3", "BINARY_4"):
             return zoned.phase(row, x, y)[0]
         if surface.type == "GRID_PHA":
@@ -66,6 +103,6 @@ def point_value(request, name):
     return (plus-minus)/(2*h)
 
 
-for _name in ("SAGX","SAGY","TSAG","SSLP","SDRV","SPHS"):
+for _name in ("SAGX","SAGY","TSAG","SSLP","SDRV","SPHS","SPHD","PSLP","BFSD","OGSS"):
     register(_name,summary="Pointwise surface sag, slope or phase in local surface coordinates.",
              reconciled=True)(partial(point_value, name=_name))
