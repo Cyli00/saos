@@ -84,15 +84,13 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
         problems.append(f"units {p['units']} (rtc works in mm)")
     aperture = APERTURES.get(p["aperture"]["type"])
     if aperture is None:
-        problems.append(f"aperture {p['aperture']['type']} (rtc has entrance_pupil_diameter, image_f_number, object_na and float_by_stop)")
+        problems.append(f"unsupported aperture {p['aperture']['type']}")
     elif aperture == "FNO" and math.isfinite(float(p["object"]["thickness"])):
         problems.append("aperture image_f_number with a finite object distance (rtc models image_f_number with the object at infinity)")
     field = FIELD_TYPES.get(p["fields"]["type"])
     if field is None:
-        problems.append(f"fields.type {p['fields']['type']} (rtc has angle and object_height)")
+        problems.append(f"unsupported fields.type {p['fields']['type']}")
     options = p.get("ray_aiming_options") or {}
-    if set(options) - {"cache", "pupil_shift", "auto_pupil_shift"} or any((options.get("pupil_shift") or [0, 0])[:2]):
-        problems.append("ray_aiming_options (rtc supports cache and axial pupil shift)")
     for key in ("polarization", "coating_file"):
         if p.get(key) is not None:
             problems.append(f"{key} (not reproduced or written by rtc)")
@@ -134,10 +132,15 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     lens.telecentric_object = p["telecentric_object"]
     lens.ray_aiming = 0 if lens.telecentric_object else AIMING[p["ray_aiming"]]
     lens.aiming_cache = options.get("cache", True)
-    if "auto_pupil_shift" in options:
-        lens.raw["RAIM"] = f"RAIM 0 {lens.ray_aiming} 1 {int(lens.aiming_cache)} 0 0 0 0 0 {int(options['auto_pupil_shift'])}"
-        if not options["auto_pupil_shift"]:
-            lens.pupil_shift = (float(options.get("pupil_shift", [0, 0, 0])[2]), 0., 0., 0., 0., 0.)
+    lens.aiming_robust = options.get("robust", False)
+    lens.aiming_enhanced = options.get("enhanced", False) and not lens.aiming_robust
+    if options:
+        auto = options.get("auto_pupil_shift", True)
+        lens.raw["RAIM"] = f"RAIM 0 {lens.ray_aiming} 1 {int(lens.aiming_cache)} 0 {int(lens.aiming_robust)} 0 0 0 {int(auto)}"
+        if not auto or "pupil_compress" in options or "scale_pupil_shift_by_field" in options:
+            lens.pupil_shift_calibrated = not auto
+            x, y, z = options.get("pupil_shift", (0., 0., 0.))
+            lens.pupil_shift = (z, y, x, int(options.get("scale_pupil_shift_by_field", False)), *options.get("pupil_compress", (0., 0.)))
 
     obj = zmx.Surface(index=0, thickness=float(p["object"]["thickness"]), comment=p["object"]["comment"])
     lens.surfaces.append(obj)
@@ -322,7 +325,7 @@ def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
 # dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）rtc 不建模，从读入的文件原样带过去
 GENERATED_HEADER = frozenset({"VERS", "MODE", "NAME", "UNIT", "ENPD", "OBNA", "FLOA", "FNUM", "ENVD", "GCAT", "RAIM", "FTYP",
                               "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV", "XFLD",
-                              "YFLD", "GLRS", "PICB", "GFAC", "PUSH"})
+                              "YFLD", "GLRS", "PICB", "GFAC", "PUSH", "EERA"})
 # 面块里 rtc 不建模、但 OpticStudio 存盘总会写的显示类行：原样带过去
 SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID")
 # 面块里 rtc 建模并自己写出的行
@@ -349,8 +352,7 @@ def carried_lines(text: str) -> dict[str, list[str]]:
 
 # OpticStudio 缺省存盘写的膜层文件；换了名字就是 rtc 不应用的膜层
 DEFAULT_COATING_FILE = "COATING.DAT"
-# 读取器不认、但 OpticStudio 每次存盘都写的文件头行（EERA 见于仓库 836 份 .zmx 中的 738 份，NOTE 是备注），不影响任何计算
-SAVED_INERT_HEADER = frozenset({"EERA", "NOTE"})
+SAVED_INERT_HEADER = frozenset({"NOTE"})
 
 
 def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
@@ -422,7 +424,12 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
     if len(aiming) < 5:
         aiming = ["RAIM", "0", "0", "1", "1", "0", "0", "0", "0", "0", "1"]
     aiming[2], aiming[4] = str(lens.ray_aiming), str(int(lens.aiming_cache))
+    if len(aiming) > 6:
+        aiming[6] = str(int(lens.aiming_robust))
     lines.append(" ".join(aiming))
+    if lens.aiming_enhanced or "EERA" in lens.raw:
+        enhanced = lens.raw.get("EERA", "EERA 0 0 0 10").split()
+        lines.append(" ".join(["EERA", str(int(lens.aiming_enhanced)), *enhanced[2:]]))
     if lens.pupil_shift:
         lines.append("PUSH " + " ".join(_num(v) for v in lens.pupil_shift))
     nf, nw = len(lens.fields), len(lens.active_wavelengths)

@@ -426,7 +426,7 @@ class OpticalSystem:
                 self._stop_radius = self._marginal_stop_height()
                 return self._stop_radius
             ref = self
-            h = self.pupil_radius() if self.lens.aperture_type == "FNO" else self.lens.aperture_value / 2.0
+            h = self.pupil_radius() if self.lens.aperture_type in ("FNO", "WFNO") else self.lens.aperture_value / 2.0
             _, y = stop_hits(ref, np.array([0.0]), np.array([h]), np.array([0.0]), np.array([[0.0, 0.0, 1.0]]))
             self._stop_radius = abs(float(y[0]))
         return self._stop_radius
@@ -697,8 +697,11 @@ class OpticalSystem:
         area = np.clip(np.sum(pupil*pupil, axis=1), 0., 1.)
         if kind == "Gaussian":
             rate = 2*self.lens.apodization_factor
-            with np.errstate(divide="ignore"):
-                mapped = -np.logaddexp(np.log1p(-area), np.log(area)-rate) / rate
+            if rate < 1.:
+                mapped = -np.log1p(area * np.expm1(-rate)) / rate
+            else:
+                with np.errstate(divide="ignore"):
+                    mapped = -np.logaddexp(np.log1p(-area), np.log(area)-rate) / rate
         else:
             z, radius = self.pupil_reference()
             a = (radius / (self.object_thickness + z))**2

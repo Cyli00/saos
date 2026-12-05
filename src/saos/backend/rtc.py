@@ -300,18 +300,21 @@ class RtcBackend(Backend):
             # rtc 实例要写回 .zmx：不认识的面块行（拾取等求解、膜层）照算或丢掉都会让存盘的镜头与算的不同
             out += [f"{line} (a .zmx line rtc neither models nor carries over)" for line in rtc_lens.unknown_surface_lines(lens)]
         if lens.aperture_type not in APERTURE_NAMES:
-            out.append(f"system aperture {lens.aperture_type} (rtc has entrance pupil diameter, image space F/#, object space NA and "
-                       "float by stop size)")
+            out.append(f"unsupported system aperture {lens.aperture_type}")
+        elif lens.aperture_type in ("OBNA", "CONE", "WFNO") and not 0 < lens.aperture_value < {"CONE": 90, "OBNA": 1, "WFNO": math.inf}[lens.aperture_type]:
+            out.append(f"unsupported {lens.aperture_type} aperture value {lens.aperture_value}")
         if lens.field_type not in FIELD_NAMES or (lens.field_type == "OP1" and not finite):
-            out.append(f"field type {lens.field_type} (rtc has angles, and object heights with a finite object)")
+            out.append(f"unsupported field type {lens.field_type} for this object conjugate")
         if lens.aperture_type in ("OBNA", "CONE") and not finite:
-            out.append("object space NA with the object at infinity")
+            out.append("object space NA or object cone angle with the object at infinity")
+        if lens.afocal_unit and (lens.aperture_type in ("FNO", "WFNO") or lens.field_type in ("OP2", "OP3")):
+            out.append("image height and image F-number require a focal image space")
         if lens.telecentric_object and (not finite or lens.field_type in ("ANGLE", "OP4") or lens.ray_aiming
                 or lens.aperture_type not in ("OBNA", "CONE", "WFNO")):
             out.append("incompatible telecentric object-space settings")
         if lens.aperture_type in ("CONE", "WFNO") or lens.field_type in ("OP2", "OP3", "OP4") or lens.telecentric_object:
-            if any(s.has_pose for s in lens.surfaces) or lens.ray_aiming:
-                out.append("these field and aperture modes require a centred system with aiming off")
+            if any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim):
+                out.append("these field and aperture settings require a centred system with aiming off or a supported uncached plane stop")
         if lens.field_type == "OP3" and np.any(lens.vignetting):
             out.append("real image height with vignetting factors")
         if lens.field_type == "OP4" and any(abs(x) >= 90 or abs(y) >= 90 for x, y, _ in lens.fields):
@@ -371,7 +374,9 @@ class RtcBackend(Backend):
                     return [f"configuration {config}: {exc}"]
         for wave in range(1, len(self.lens.active_wavelengths) + 1):
             try:
-                self._system(wave)
+                system = self._system(wave)
+                if self.lens.aperture_type == "CONE" and system.object_thickness + system.entrance_pupil()[0] <= 0:
+                    return ["object cone angle requires a real entrance pupil as seen from the object"]
             except SaosError as exc:
                 return [f"wavelength {wave}: {exc.message}"]
             except (NotImplementedError, KeyError, ValueError) as exc:
@@ -642,7 +647,9 @@ class RtcBackend(Backend):
         self._systems.clear()
         self._view = None
         if self.lens and self.lens.ray_aiming and self.lens.raw.get("RAIM", "").split()[-1:] == ["1"]:
-            self.lens.pupil_shift = ()
+            self.lens.pupil_shift_calibrated = False
+            options = self.lens.pupil_shift[3:]
+            self.lens.pupil_shift = (0., 0., 0., *options) if any(options) else ()
         if getattr(self, "_batch", False):
             # apply_values 里逐项改值时不重算，全部改完再算一次
             if edit:
@@ -765,6 +772,10 @@ class RtcBackend(Backend):
             out.append("apodized pupil: diffraction and relative illumination require reconciliation")
         if lens.field_type == "OP3" and math.isfinite(lens.surface(0).thickness):
             out.append("finite real image height: chief ray stopping residual")
+        if lens.ray_aiming and any(lens.pupil_shift[1:]):
+            out.append("field-scaled or transverse pupil shift or pupil compression with ray aiming")
+        if lens.ray_aiming and (lens.aiming_robust or lens.aiming_enhanced):
+            out.append("robust or enhanced ray aiming: recovery on difficult rays requires reconciliation")
         iterative = lens.ray_aiming and not lens.direct_stop_aim
         if not self.standalone:
             return out
@@ -774,7 +785,7 @@ class RtcBackend(Backend):
             out.append("光阑半口径内存变量：AD 与优化终点待对账，导出只保留固定数值")
         if iterative and lens.ray_aiming == 1:
             out.append("paraxial ray aiming")
-        if iterative and not lens.pupil_shift and lens.raw.get("RAIM", "").split()[-1:] != ["0"]:
+        if iterative and not lens.pupil_shift_calibrated and lens.raw.get("RAIM", "").split()[-1:] != ["0"]:
             out.append("automatic pupil shift after lens edits requires recalibration")
         if iterative and lens.ray_aiming == 2 and any(s.mirror for s in lens.surfaces[1:]):
             out.append("mirrors with real ray aiming (rays match OpticStudio on the truth cases only)")
@@ -799,7 +810,9 @@ class RtcBackend(Backend):
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         known = RECONCILED_OPERANDS
-        if self.lens and (any(s.has_pose for s in self.lens.surfaces) or (self.lens.ray_aiming and not self.lens.direct_stop_aim and not self.lens.pupil_shift)):
+        lens = self.lens
+        if lens and (any(s.has_pose for s in lens.surfaces) or (lens.ray_aiming and not lens.direct_stop_aim
+                and (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust))):
             known = known - {"EXPP", "EXPD"}
         return sorted(set(used) - known)
 
@@ -2528,7 +2541,7 @@ class RtcBackend(Backend):
                 if not math.isfinite(number) and (lens.aperture_type in ("OBNA", "CONE") or lens.field_type == "OP1"):
                     raise _unsupported("object heights and object NA require a finite object distance")
                 if math.isfinite(number) and (lens.aperture_type == "FNO" or
-                        (not self.standalone and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)))):
+                        (not self.standalone and not lens.direct_stop_aim and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)))):
                     raise _unsupported("finite distance is not supported with these system settings")
             s.thickness = number
         elif param == "conic" and s.type.upper() == "PARAXIAL":

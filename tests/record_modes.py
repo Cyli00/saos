@@ -1,12 +1,12 @@
 """以 sequential 双胶合为基础，录制系统设置对首面、光阑和像面光线的影响。"""
 
-import json
 import tempfile
 from datetime import date
 from itertools import product
 from pathlib import Path
 
 import case_variants
+from record_rays import _save
 from rtc import zmx
 from saos import prescription
 
@@ -165,6 +165,16 @@ def record(zos, names, ctx, trace_rows):
         p["surfaces"][stop-1]["stop"] = True
         cases[f"pupil-cone-{int(tele)}-{angle}-{stop}"] = p
     cases.update(plane_stops())
+    for mode, distance, aim in product(("OP2", "OP4", "WFNO"), (85, "inf"), ("paraxial", "real")):
+        field = {"OP2": "paraxial_image_height", "OP4": "theodolite_angle", "WFNO": "angle"}[mode]
+        p = settings("working_f_number" if mode == "WFNO" else "entrance_pupil_diameter", field, aim)
+        p["object"]["thickness"] = distance
+        p["aperture"]["value"] = 35 if mode == "WFNO" else 8
+        p["fields"].update(x=[0, .9, 2], y=[0, 1, 4])
+        p["ray_aiming_options"] = {"cache": False}
+        p["surfaces"][-1].pop("stop")
+        p["surfaces"].insert(0, {"radius": "inf", "thickness": 1, "stop": True, "semi_diameter": 4})
+        cases[f"direct-{mode}-{distance}-{aim}"] = p
     for radius, semi in ((10, 5), (-10, 7)):
         p = case_variants.base("sequential")
         surfaces = p["surfaces"]
@@ -204,6 +214,8 @@ def record(zos, names, ctx, trace_rows):
             rows = [(w, *field, *pupil) for w, field, pupil in product(range(1, 4), DIRECT_FIELDS, DIRECT_PUPIL)]
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "rays": {s: trace_rows(ctx, rows, s) for s in (1, ctx.surface(-1))}}
+            if lens.field_type in ("OP2", "OP4") or lens.aperture_type == "WFNO":
+                truth["operands"] = {op: ctx.op(op, 0, lens.primary_wave) for op in ("EXPP", "EXPD", "ENPP", "EPDI")}
         else:
             rows = [(w, hx, hy, px, py) for w, (hx, hy), (px, py) in product(range(1, 4), FIELDS, PUPIL)]
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
@@ -221,7 +233,5 @@ def record(zos, names, ctx, trace_rows):
         if name in ("uniform", "gaussian", "cosine_cubed", "cosine-cone"):
             with tempfile.TemporaryDirectory() as folder:
                 truth["photometry"] = record_apodization(zos, ctx.surface(-1), Path(folder) / "analysis.txt")
-        with tempfile.NamedTemporaryFile("w", dir=OUTPUT, suffix=".tmp", encoding="utf-8", delete=False) as f:
-            json.dump(truth, f, separators=(",", ":"), allow_nan=False)
-        Path(f.name).replace(OUTPUT / f"{name}.json")
+        _save(OUTPUT / f"{name}.json", truth)
         print(f"[{name}] recorded", flush=True)

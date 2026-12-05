@@ -176,6 +176,8 @@ def test_uncached_plane_stop_replays_through_the_backend(name, tmp_path):
     path.write_text(data["zmx"], encoding="utf8")
     backend = RtcBackend(path, standalone=True)
     assert not any("aiming" in note or "finite object" in note for note in backend.unverified())
+    for op, reference in data.get("operands", {}).items():
+        assert backend.operand(op, 0, 2, []) == pytest.approx(reference, rel=1e-9, abs=1e-12)
     for surf, rows in data["rays"].items():
         expected = np.asarray(rows)
         rays = backend.trace_batch(expected[:, :5], int(surf))
@@ -195,3 +197,25 @@ def test_float_by_stop_uses_paraxial_calibration_even_with_large_spherical_aberr
         hits = trace(system, expected[:, 3], expected[:, 4]).at(int(surface))
         ok = expected[:, 5] == 0
         np.testing.assert_allclose(np.column_stack([hits[k] for k in "xyzlmn"])[ok], expected[ok, 7:], atol=1e-9, rtol=0)
+
+
+@pytest.mark.parametrize("options,raim,enhanced", [({"robust": True}, "1", "0"), ({"enhanced": True}, "0", "1"),
+                                                  ({"robust": True, "enhanced": True}, "1", "0")])
+def test_aiming_options_preserve_vendor_settings_and_report_unreconciled_rays(tmp_path, options, raim, enhanced):
+    from record_modes import settings
+    from saos import prescription
+    from saos.backend.rtc import RtcBackend
+
+    p = settings("entrance_pupil_diameter", "angle", "real")
+    p["ray_aiming_options"] = {**options, "pupil_shift": [.15, -.22, .8], "pupil_compress": [.05, .13]}
+    backend = RtcBackend(None, standalone=True)
+    backend.build(prescription.normalize(p))
+    file = tmp_path / "aim.zmx"
+    backend.save_as(file)
+    lines = {s.split()[0]: s.split()[1:] for s in zmx.decode_zmx_bytes(file.read_bytes()).splitlines() if s.strip()}
+    assert lines["RAIM"][5] == raim
+    assert lines.get("EERA", ["0"])[0] == enhanced
+    np.testing.assert_array_equal(np.array(lines["PUSH"], float), [.8, -.22, .15, 0, .05, .13])
+    loaded = RtcBackend(file, standalone=True)
+    assert any("robust or enhanced" in path for path in loaded.unverified())
+    assert any("compression" in path for path in loaded.unverified())

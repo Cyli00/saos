@@ -188,7 +188,7 @@ def aim(system: OpticalSystem, x0, y0, z0, d, px, py):
     packed = system.packed()
     tx, ty = system.aim_target(px, py)
     if aim_by_position(system):
-        scale = 2.0 * system.pupil_radius() if system.lens.aperture_type in ("FLOA", "FNO") else (system.lens.aperture_value or 2.0 * system.pupil_radius())
+        scale = 2.0 * system.pupil_radius() if system.lens.aperture_type in ("FLOA", "FNO", "WFNO") else (system.lens.aperture_value or 2.0 * system.pupil_radius())
         x0, y0 = kernel.aim_positions(packed, x0, y0, z0, d, tx, ty, scale)
         return x0, y0, z0, d
     # 延拓起点：轴上物点用轴向光线（斜率 0），不能用近轴估计：估计一旦偏到另一支，延拓就跟踪错的分支
@@ -236,8 +236,7 @@ def trace(system: OpticalSystem, px, py, hx=0.0, hy=0.0, aim: bool = None, start
 
 
 def aiming(system: OpticalSystem) -> bool:
-    """文件里的瞄准方式是否要迭代：实际瞄准（RAIM 2）总要；近轴瞄准（RAIM 1）只在 allow_unverified 时按手册做
-    或非同轴浮动光阑时逐条瞄到光阑上。"""
+    """文件的瞄准方式是否需要逐条迭代。已命中首面平面光阑时直接发射。"""
     if system.lens.direct_stop_aim:
         return False
     mode = system.lens.ray_aiming
