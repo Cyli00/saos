@@ -8,7 +8,7 @@ import numpy as np
 from .. import kernel
 from ..analysis.pop_fiber import PopField
 from ..coating import CoatingFile, lens_catalog
-from ..polarization import _transfer
+from ..polarization import transfer_field
 from .beam import BeamPlane, Pilot
 from .reference import reference_path, sample_area_ratio, surface_power_scale
 
@@ -58,7 +58,7 @@ def _jones(system, k, rays, incoming, field):
         return np.linalg.norm(a, axis=1)
     norm = length(electric)
     electric *= (length(xy)/np.where(norm == 0., 1., norm))[:, None]
-    result = _transfer(electric, incoming, np.column_stack((l, m, n)), normal, coeff.ts, coeff.tp, False)
+    result = transfer_field(electric, incoming, np.column_stack((l, m, n)), normal, coeff.ts, coeff.tp, False)
     norm = length(result[:, :2])
     result = result[:, :2] * (length(result)/np.where(norm == 0., 1., norm))[:, None]
     return tuple(component.reshape(field.ex.shape) for component in result.T)

@@ -47,7 +47,8 @@ def _basis(k, axis):
     return s, p
 
 
-def _transfer(e, incoming, outgoing, normal, cs, cp, reflect):
+def transfer_field(e, incoming, outgoing, normal, cs, cp, reflect):
+    """对每条光线施加界面的 s/p 复系数，返回局部三维复电场。方向与法线均为单位向量。"""
     s = _unit(np.cross(normal, incoming))
     near = 1 - np.abs(np.sum(normal * incoming, axis=-1)) <= 1e-8
     if np.any(near):
@@ -181,7 +182,7 @@ def propagate(system, block, start, *, catalog=None, polarization=None):
         for j, e in enumerate(states):
             local = (e @ rot) * factor[:, None]
             if item.type != "COORDBRK":
-                local = _transfer(local, incoming_local, outgoing_local, normal, cs, cp, item.reflect)
+                local = transfer_field(local, incoming_local, outgoing_local, normal, cs, cp, item.reflect)
             if matrix is not None:
                 local[:, :2] = local[:, :2] @ matrix.T
                 local -= np.sum(outgoing_local * local, axis=-1)[:, None] * outgoing_local
