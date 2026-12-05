@@ -358,8 +358,11 @@ class RtcBackend(Backend):
             if not self.standalone and any(r.solve_code == lens.thermal_code for r in lens.mce):
                 out.append("thermal pickups require the standalone rtc instance")
             for s in lens.surfaces[1:]:
-                if s.type.upper() not in ("STANDARD", "EVENASPH") and any(r.surface == s.index for r in lens.mce):
-                    out.append(f"surface {s.index} type {s.type} in multi-configuration rows (only Standard and Even Asphere are reconciled)")
+                if s.type.upper() not in ("STANDARD", "EVENASPH"):
+                    for row in lens.mce:
+                        if row.surface == s.index and not (s.type in grin.KINDS and row.op == "GLSS"):
+                            out.append(f"surface {s.index} type {s.type}: multi-configuration {row.op} is not reconciled")
+                            break
         for row in lens.mce:
             if row.solve_code not in (0, 1, 2, lens.thermal_code):
                 out.append(f"multi-configuration row {row.op} {row.surface} solve code {row.solve_code} (rtc knows fixed, variable, pickup and thermal)")
@@ -656,8 +659,9 @@ class RtcBackend(Backend):
                                "run saos.rtc_golden for it or use OpticStudio")
 
     def _grin_index(self, surface, wave):
-        profile = _material_call(grin.profile, surface, wave, self._catalog().folder, self.lens.gradium_file)
-        return float(grin.analytic_gradient(profile, 0., 0., 0.)[0])
+        profile = _material_call(grin.profile, surface, wave, self._catalog().folder, self.lens.gradium_file,
+                                 environment=self._lens_view().environment)
+        return float(grin.interface_index(profile, 0., 0., 0.))
 
     def _system(self, wave: int):
         from rtc.material import resolve

@@ -645,13 +645,13 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             dn_next[:] = 0.
             if profiles[k, 0] != 0.:
                 p = profiles[k]
-                n2 = grin.index_gradient(p, X, Y, zl)[0]*sign[k]
+                n2 = grin.interface_index(p, X, Y, zl)*sign[k]
                 if not math.isfinite(n2) or n2 == 0.:
                     return math.nan, math.nan, index[k], vig
                 for j in range(P):
                     seed = _profile_seed(p, j, ptr[k], ptr[k+1], lvar, lcol, lmult)
-                    dn_next[j] = grin.index_gradient(seed, X+1e-24j*T[j, 0], Y+1e-24j*T[j, 1],
-                                                     zl+1e-24j*T[j, 2])[0].imag*1e24
+                    dn_next[j] = grin.interface_index(seed, X+1e-24j*T[j, 0], Y+1e-24j*T[j, 1],
+                                                      zl+1e-24j*T[j, 2]).imag*1e24
         if isinstance(rows, tuple) and kind == ABCD:
             X, Y, L, M, N = ray_matrix.apply(row, X, Y, L, M, N, n_cur, n2, T, ptr[k], ptr[k+1], lvar, lcol, lmult)
         if isinstance(rows, tuple) and kind == RETRO and mirror[k]:
@@ -791,9 +791,24 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                         T[j, 3] -= (Ax+sk*nx)*f_index
                         T[j, 4] -= (Ay+sk*ny)*f_index
                         T[j, 5] -= (Az+sk*nz)*f_index
-            L = (Ax + sk * nx) / n_out
-            M = (Ay + sk * ny) / n_out
-            N = (Az + sk * nz) / n_out
+            if has_grin and profiles[k, 0] != 0. and not mirror[k] and not tir:
+                # 原生入口先折射到顶点折射率，再沿同一法向折射到交点折射率；合并两次会改变差分梯度。
+                inv = 1./w
+                ux, uy, uz = -zx*inv, -zy*inv, inv
+                if kind != BRACKET and row[KY] == 0.:
+                    ux, uy, uz = -row[CY]*X, -row[CY]*Y, 1.-row[CY]*zl
+                vertex = abs(nafter[k])
+                for ratio in (n1/vertex, vertex/n_out):
+                    q = L*ux+M*uy+N*uz
+                    discriminant = 1.-ratio*ratio*(1.-q*q)
+                    if discriminant < 0.:
+                        tir = True
+                    shift = math.copysign(math.sqrt(_max(0., discriminant)), q)-ratio*q
+                    L, M, N = ratio*L+shift*ux, ratio*M+shift*uy, ratio*N+shift*uz
+            else:
+                L = (Ax + sk * nx) / n_out
+                M = (Ay + sk * ny) / n_out
+                N = (Az + sk * nz) / n_out
             if diffractive and grid_wave:
                 # 带剪切的 Grid Phase：PLEN 按入射方向取样，波前按出射方向取样。
                 px, py = X+shear*L/N, Y+shear*M/N

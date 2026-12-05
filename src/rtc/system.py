@@ -212,8 +212,9 @@ class OpticalSystem:
                 continue
             shape = geometry.make(s, sag_normals=sag_normals)
             if s.type in grin.KINDS:
-                shape.profile = grin.profile(s, self.wavelength, self.glasses.folder, lens.gradium_file)
-                n_material = grin.index_gradient(shape.profile, 0., 0., 0.)[0]
+                shape.profile = grin.profile(s, self.wavelength, self.glasses.folder, lens.gradium_file,
+                                             environment=lens.environment)
+                n_material = grin.interface_index(shape.profile, 0., 0., 0.)
                 if not np.isfinite(n_material) or n_material <= 0:
                     raise ValueError(f"surface {s.index}: invalid GRIN index at the vertex")
                 medium = None

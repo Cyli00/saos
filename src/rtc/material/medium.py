@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .agf import Glass
-from .air import n_air
+from .air import n_air, standard_pressure_scale
 from .formulas import FORMULAS, wavelengths
 from .model import model_index
 from .table import Table
@@ -94,7 +94,7 @@ class ModelGlass(Medium):
     def _index(self, w, env, ref):
         n = model_index(w, self.spec.nd, self.spec.vd, self.spec.dpgf)
         if env.adjust:
-            n = n_air(w, env.temperature, 1.0) / n_air(w, ref.temperature, ref.pressure) * n
+            n = standard_pressure_scale(w, env, ref) * n
         return n
 
     def path(self, environment):
@@ -110,7 +110,7 @@ class TableGlass(Medium):
     def _index(self, w, env, ref):
         n = self.glass.index(w)
         if env.adjust:
-            n = n*n_air(w, env.temperature, 1.)/n_air(w, ref.temperature, ref.pressure)
+            n = n*standard_pressure_scale(w, env, ref)
         return n
 
     def path(self, environment):

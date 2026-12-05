@@ -172,11 +172,11 @@ class _GradientTangents(geometry.Gradient):
         return value+0j
 
     def paraxial_index(self, x, y, z):
-        from .grin import analytic_gradient
+        from .grin import interface_index
 
         coords = (x, y, z)
         value = super().paraxial_index(*(getattr(v, "v", v) for v in coords))
-        deriv = [analytic_gradient(row, *(self._seed(v, j) for v in coords))[0].imag*1e24
+        deriv = [interface_index(row, *(self._seed(v, j) for v in coords)).imag*1e24
                  for j, row in enumerate(self.paraxial_seeds)]
         return D.Dual(value, np.asarray(deriv))
 
@@ -212,9 +212,9 @@ def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickne
         n_after = it.n_after
         if isinstance(shape, geometry.Gradient):
             shape = _GradientTangents(surf, it, variables, k)
-            from .grin import analytic_gradient
+            from .grin import interface_index
 
-            dn = np.array([analytic_gradient(seed, 0j, 0j, 0j)[0].imag*1e24 for seed in shape.seeds])
+            dn = np.array([interface_index(seed, 0j, 0j, 0j).imag*1e24 for seed in shape.seeds])
             n_after = D.Dual(n_after, it.sign*dn)
         shape.sag_normals = it.shape.sag_normals
         items.append(replace(it, surface=surf, shape=shape, thickness=thick, focal=focal, n_after=n_after,
@@ -431,13 +431,13 @@ def _seeded_surface(item, var):
     shape = geometry.make(s, sag_normals=item.shape.sag_normals)
     n_after = item.n_after
     if isinstance(shape, geometry.Gradient):
-        from .grin import analytic_gradient
+        from .grin import interface_index
 
         shape.profile = item.shape.profile.astype(complex)
         for col, scale in item.shape.links(var.field, var.param):
             if col < 0:
                 shape.profile[-col] += 1e-30j*scale
-        n_after = item.sign*analytic_gradient(shape.profile, 0j, 0j, 0j)[0]
+        n_after = item.sign*interface_index(shape.profile, 0j, 0j, 0j)
     return replace(item, surface=s, shape=shape, n_after=n_after, focal=focal)
 
 

@@ -6,13 +6,15 @@ from pathlib import PureWindowsPath
 import numpy as np
 from numba import njit
 
+from .material.air import standard_pressure_scale
 from .material.types import MaterialUnsupported
 from .textio import decode_text
 
 KINDS = {f"GRINSUR{i}" if i < 10 else f"GRINSU{i}": i for i in (*range(1, 11), 12)}
 LAST_PAR = {1: 4, 2: 8, 3: 8, 4: 8, 5: 10, 6: 1, 7: 5, 8: 8, 9: 3, 10: 8, 12: 63}
 CURVATURE, RADIAL, ZMAX, SPECTRAL, WAVE2, REF2, SELLMEIER = 64, 65, 77, 78, 79, 80, 81
-WIDTH = SELLMEIER + 48
+AIR_SCALE = SELLMEIER + 48
+WIDTH = AIR_SCALE + 1
 _JIT = dict(cache=True, error_model="numpy", nogil=True)
 
 
@@ -166,10 +168,20 @@ def _records(folder, filename, name, length):
     raise MaterialUnsupported(f"{filename}: missing or incomplete profile {name!r}")
 
 
-def profile(surface, wave, folder, profile_file="PROFILE.GRD"):
+@njit(**_JIT)
+def interface_index(p, x, y, z):
+    """真机实光线只在入口乘空气修正；近轴折射在两界面都使用它。"""
+    return analytic_gradient(p, x, y, z)[0]*p[AIR_SCALE]
+
+
+def profile(surface, wave, folder, profile_file="PROFILE.GRD", *, environment=None):
     kind = KINDS[surface.type]
     p = np.zeros(WIDTH)
     p[0] = kind
+    p[AIR_SCALE] = 1.
+    if environment is not None and environment.adjust:
+        local = surface.local_environment or environment
+        p[AIR_SCALE] = standard_pressure_scale(wave, local, environment)
     for j, value in surface.params.items():
         if 1 <= j <= LAST_PAR[kind]:
             p[j] = value
@@ -202,7 +214,7 @@ def profile(surface, wave, folder, profile_file="PROFILE.GRD"):
     if kind == 8:
         from .gradium import fit_profile
 
-        p[RADIAL:RADIAL+12] = fit_profile(p[RADIAL:RADIAL+12], p[SELLMEIER:].reshape(6, 8), p[WAVE2], p[REF2])
+        p[RADIAL:RADIAL+12] = fit_profile(p[RADIAL:RADIAL+12], p[SELLMEIER:AIR_SCALE].reshape(6, 8), p[WAVE2], p[REF2])
         p[SPECTRAL] = 0.
     if kind == 6:
         rows = _records(folder, "GLC.DAT", name, 21)

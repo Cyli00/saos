@@ -101,6 +101,47 @@ def _gradium_axes(zos):
     return indices
 
 
+def _environment(zos, native, folder):
+    from record_truth import _cells
+
+    rays = [(w, *r) for w in (1, 2, 3) for r in ((0., .2, .23, .45), (.35, -.13, .37, -.28))]
+
+    def sample():
+        waves = (1, 2, 3)
+        result = {op: [zos.operand(op, 1, w, []) for w in waves] for op in ("INDX", "I1VA")}
+        result["EFFL"] = [zos.operand("EFFL", 0, w, []) for w in waves]
+        result["paraxial"] = [[zos.operand(op, 4, w, r) for op in ("PARX", "PARY", "PATX", "PATY")]
+                              for w, *r in rays]
+        result["trace"] = {str(i): _cells(zos.trace_batch(rays, i)) for i in (1, 2, 4)}
+        result["opth"] = {str(i): [zos.operand("OPTH", i, w, r) for w, *r in rays] for i in (1, 2, 4)}
+        return result
+
+    zos.load(native)
+    env = zos.system.SystemData.Environment
+    rows = []
+    for t, p, adjust in ((20., 1., False), (-34., .32, False), (-34., .32, True), (48., 1.3, True)):
+        env.AdjustIndexToEnvironment = adjust
+        env.Temperature, env.Pressure = t, p
+        zos.system.UpdateStatus()
+        rows.append({"environment": [t, p, adjust], **sample()})
+    mce = zos.system.MCE
+    kinds = zos.zosapi().Editors.MCE.MultiConfigOperandType
+    name = str(zos.system.LDE.GetSurfaceAt(1).Material)
+    for j, (kind, value) in enumerate((("TEMP", 62.), ("PRES", .32), ("GLSS", name),
+                                       ("TEMP", -18.), ("PRES", .89)), 1):
+        row = mce.GetOperandAt(j) if j <= mce.NumberOfOperands else mce.AddOperand()
+        row.ChangeType(getattr(kinds, kind))
+        if kind == "GLSS":
+            row.Param1 = 1
+            row.GetOperandCell(1).Value = value
+        else:
+            row.GetOperandCell(1).DoubleValue = value
+    local = folder / "local.zmx"
+    zos.export_native(local)
+    zos.load(local)
+    return {"rays": rays, "global": rows, "local": {"zmx": local.read_text(encoding="utf-16"), **sample()}}
+
+
 def record(zos, name, directory=FIXTURES, *, steps=None):
     """从公开 ZOS-API 保存的镜头重载采样，各步长使用同一母本和相同的归一化光线。"""
     directory = Path(directory)
@@ -134,6 +175,13 @@ def record(zos, name, directory=FIXTURES, *, steps=None):
             dest = folder / f"{stem}.json"
             dest.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8")
             dest.replace(directory / dest.name)
+            if stem in ("rod-0.4", "tilted_gk-0.17", "gradium-0.17"):
+                probes = directory / "probes"
+                probes.mkdir(exist_ok=True)
+                sample = folder / f"{stem}-environment.json"
+                sample.write_text(json.dumps(_environment(zos, native, folder), separators=(",", ":"),
+                                             allow_nan=False) + "\n", encoding="utf-8")
+                sample.replace(probes / sample.name)
             if name == "gradium":
                 zos.load(native)
                 probes = directory / "probes"

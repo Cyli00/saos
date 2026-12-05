@@ -16,3 +16,8 @@ def n_air(wavelength_um, temperature=20.0, pressure=1.0):
     if not np.all(np.isfinite(result) & (result > 0)):
         raise MaterialUnsupported("空气公式在所给波长及温压下无有限正结果")
     return result
+
+
+def standard_pressure_scale(wavelength_um, local, reference):
+    """以局部温度、1 atm 的空气将无 dn/dT 数据的折射率换算到系统空气。"""
+    return n_air(wavelength_um, local.temperature, 1.)/n_air(wavelength_um, reference.temperature, reference.pressure)

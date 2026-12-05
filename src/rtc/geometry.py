@@ -347,7 +347,7 @@ class Gradient(Standard):
         from .grin_paraxial import paraxial_profile
         if not hasattr(self, "_paraxial_profile"):
             self._paraxial_profile = paraxial_profile(self.profile)
-        return grin.analytic_gradient(self._paraxial_profile, x, y, z)[0]
+        return grin.interface_index(self._paraxial_profile, x, y, z)
 
     def paraxial_matrix(self, thickness, axis):
         from .grin_paraxial import transfer, paraxial_profile
