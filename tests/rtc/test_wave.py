@@ -111,6 +111,7 @@ def test_contiguous_zernike_merit_rows(name, tmp_path):
 @pytest.mark.parametrize("name", ["sequential", "iris", "reflective"])
 @pytest.mark.parametrize("dataset", ["diffraction", "sampling"])
 def test_fft_analysis_series_and_images(name, dataset, tmp_path):
+    from rtc_accuracy import assert_reconciled
     from saos.protocol import SaosError
 
     backend = RtcBackend(DIRECTORY.parents[1] / "cases" / (name+".zmx"), standalone=True)
@@ -135,6 +136,7 @@ def test_fft_analysis_series_and_images(name, dataset, tmp_path):
                 assert mine[key] == pytest.approx(vendor[key], rel=1e-10)
             stride = vendor["step"]//mine["step"]
             actual = np.array(mine["values"])[::stride, ::stride]
+            assert_reconciled("fraction", actual, vendor["values"])
             np.testing.assert_allclose(actual, vendor["values"], atol=4e-7 if not options["Wavelength"] else 2e-9, rtol=1e-6)
 
 
@@ -266,3 +268,27 @@ def test_posed_analysis_replay(name, tmp_path):
             assert grid["dy"] == pytest.approx(expected["dy"], rel=1e-9)
             np.testing.assert_allclose(np.asarray(grid["values"], float), np.asarray(expected["values"], float),
                                        rtol=1e-6, atol=1e-9 if analysis == "WavefrontMap" else 0)
+
+
+def test_strehl_on_aimed_posed_and_apodized_pupils(tmp_path):
+    from rtc_accuracy import assert_reconciled
+    from saos.protocol import ErrorCode, SaosError
+
+    fixtures = DIRECTORY.parent
+    data = json.loads((fixtures / "gaps" / "strehl.json").read_bytes())
+    for name, rows in data.items():
+        path = fixtures.parent / "cases" / f"{name}.zmx"
+        if not path.exists():
+            directory = {"iris_real": "wave", "gaussian": "modes", "sequential_reverse": "geometry"}[name]
+            raw = json.loads((fixtures / directory / f"{name}.json").read_bytes())["zmx"]
+            path = tmp_path / f"{name}.zmx"
+            path.write_text(raw, encoding="utf-16")
+        backend = RtcBackend(path, standalone=True)
+        assert backend.unreconciled(["STRH"]) == []
+        for sampling, wave, field, expected in rows:
+            if name == "gaussian" and sampling == 2 and wave == 0:
+                with pytest.raises(SaosError, match="spherical Huygens") as caught:
+                    backend.operand("STRH", sampling, wave, [field])
+                assert caught.value.code == ErrorCode.BACKEND_UNSUPPORTED
+            else:
+                assert_reconciled("fraction", backend.operand("STRH", sampling, wave, [field]), expected)

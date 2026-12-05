@@ -202,3 +202,57 @@ def spider_arms(zos):
 
 
 GROUPS["spider-arms"] = spider_arms
+
+
+def geometric_energy_radii(zos):
+    from tempfile import TemporaryDirectory
+
+    records = {}
+    with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        for name in ("sequential", "sequential_weights", "iris_vignetting", "reflective"):
+            raw = json.loads((DIRECTORY.parent / "rays" / f"{name}.json").read_bytes())
+            path = case_variants.CASES / f"{name}.zmx"
+            if "zmx" in raw:
+                path = Path(folder) / f"{name}.zmx"
+                path.write_text(raw["zmx"], encoding="utf-16")
+            zos.load(path.resolve())
+            last = len(zos.system_info()["fields"]["items"])
+            rows = []
+            for sample in (32, 128, 256):
+                for wave in ((0, 1) if name == "sequential_weights" else (1,)):
+                    for field in ((1, last) if name == "sequential_weights" else (last,)):
+                        options = {"Field": field, "Wavelength": wave, "ShowDiffractionLimit": True,
+                                   "SampleSize": f"S_{sample}x{sample}"}
+                        chart = zos.analysis("GeometricEncircledEnergy", options, Path(folder) / "energy.txt")
+                        series, = chart["series"]
+                        fractions = series["y"]["Fraction"]
+                        rows.append([sample, wave, field, series["x"][1] * 396, fractions[:8] + fractions[8::8]])
+            records[name] = rows
+    save("geometric-energy-radii.json", (json.dumps(records, separators=(",", ":")) + "\n").encode())
+
+
+GROUPS["geometric-energy-radii"] = geometric_energy_radii
+
+
+def strehl(zos):
+    from tempfile import TemporaryDirectory
+
+    records = {}
+    variants = (("folded", (1, 2)), ("iris_real", (1, 2, 3)), ("sequential_reverse", (1, 2)),
+                ("gaussian", (1, 2)), ("sequential", (4,)))
+    with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        for name, levels in variants:
+            path = case_variants.CASES / f"{name}.zmx"
+            if not path.exists():
+                sub = {"iris_real": "wave", "gaussian": "modes", "sequential_reverse": "geometry"}[name]
+                raw = json.loads((DIRECTORY.parent / sub / f"{name}.json").read_bytes())["zmx"]
+                path = Path(folder) / f"{name}.zmx"
+                path.write_text(raw, encoding="utf-16")
+            zos.load(path.resolve())
+            field = len(zos.system_info()["fields"]["items"])
+            records[name] = [[n, w, field, zos.operand("STRH", n, w, [field, 0, 0, 0, 0, 0])]
+                             for n in levels for w in ((2,) if n == 4 else (0, 2))]
+    save("strehl.json", (json.dumps(records, separators=(",", ":")) + "\n").encode())
+
+
+GROUPS["strehl"] = strehl

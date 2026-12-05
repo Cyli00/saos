@@ -99,3 +99,18 @@ def test_geometric_energy_operands(energy_data):
                 backend.operand(name, samp, wave, args)
         else:
             assert backend.operand(name, samp, wave, args) == pytest.approx(value, rel=1e-6, abs=1e-12)
+
+
+def test_diffraction_scaled_energy_at_native_physical_radii():
+    from rtc_accuracy import assert_reconciled
+
+    fixtures = FIXTURES / "rtc"
+    data = json.loads((fixtures / "gaps" / "geometric-energy-radii.json").read_bytes())
+    for name, rows in data.items():
+        reference = json.loads((fixtures / "rays" / f"{name}.json").read_bytes())
+        lens = zmx.parse_text(reference["zmx"]) if "zmx" in reference else zmx.parse(FIXTURES / "cases" / f"{name}.zmx")
+        for sampling, wave, field, radius, expected in rows:
+            axis, curves = geometric_encircled_energy(lens, field=field, wave=wave, sample_size=sampling,
+                                                     max_radius_um=radius)
+            assert_reconciled("um", axis[1] * 396, radius)
+            assert_reconciled("fraction", np.r_[curves[field][:8], curves[field][8::8]], expected)

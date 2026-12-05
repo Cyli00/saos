@@ -165,7 +165,7 @@ def field_image(source, wave, field, pupil, pixels, delta, normalize=False, cent
                  polychromatic=not wave, normalize=normalize, centroid=centroid)
 
 
-@register("STRH", summary="Huygens Strehl ratio; Samp, Wave, Field, unused, Pol?, All Conf?")
+@register("STRH", reconciled=True, summary="Huygens Strehl ratio; Samp, Wave, Field, unused, Pol?, All Conf?")
 def strehl(request):
     field, _, polarization, all_configurations = request.data[:4]
     if request.int1 not in range(1, 5) or field not in range(1, len(request.lens.fields)+1):

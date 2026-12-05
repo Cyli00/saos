@@ -52,7 +52,7 @@ def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="
                                reference="centroid", max_radius_um=0., max_angle=0., diffraction_limit=True,
                                experimental=False):
     """返回距离（有焦用 µm，无焦用系统角度单位）和各视场能量比例，支持 encircled、ensquared、x、y 以及 chief、centroid、vertex。
-    单色或非等权多色的衍射修正可显式选择 experimental=True；极低能量处与窗口的最大相对差为 6.51e−6。
+    有焦圆形衍射修正在质心参考、显式物理半径下支持单色或非等权多色；这两类的自动量程及其他参考点需 experimental=True。
     """
     if lens.afocal_unit and (diffraction_limit or reference != "centroid" or shape != "encircled"):
         raise NotImplementedError("afocal energy requires encircled centroid sampling without diffraction scaling")
@@ -66,8 +66,10 @@ def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="
         raise ValueError("maximum radius must be finite and non-negative")
     if diffraction_limit and shape != "encircled":
         raise NotImplementedError("diffraction scaling for ensquared and line energy has not been reconciled")
-    if diffraction_limit and (wave or len({wt for _, wt in lens.active_wavelengths}) > 1) and not experimental:
-        raise NotImplementedError("monochromatic or unequal-weight diffraction-scaled energy requires experimental=True")
+    if (diffraction_limit and not experimental and (not limit or reference != "centroid")
+            and (wave or len({wt for _, wt in lens.active_wavelengths}) > 1)):
+        raise NotImplementedError("monochromatic or unequal-weight diffraction-scaled energy requires a centroid "
+                                  "reference and a specified radius, or experimental=True")
     fields, systems = selection(lens, field, wave)
     samples = {}
     extent = 0.
