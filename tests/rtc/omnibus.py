@@ -82,7 +82,7 @@ def _reflective(stop: int = 1) -> list[zmx.Surface]:
 
 
 def _diffractive() -> list[zmx.Surface]:
-    """二元面和 Fresnel 面，生产拒绝，只有 rtc 自己的路径。"""
+    """二元面和 Fresnel 面串联的几何与光程回归。"""
     return [
         _surface(1, "BINARY_2", radius=80.0, thickness=3.0, material=CROWN, stop=True, semi=5.0,
                  params={0: 1.0, 1: 2e-5, 2: 1e-7, 13: 2.0, 14: 10.0, 15: -60.0, 16: 4.0}),
@@ -100,6 +100,51 @@ def _diffractive_before_stop() -> list[zmx.Surface]:
         _surface(3, thickness=30.0, stop=True, semi=2.0),
         _surface(4),
     ]
+
+
+SERIES = {
+    "radial": [
+        ("ODDASPHE", {3: 2e-6}, 3), ("XASPHERE", {13: 3, 14: 5., 17: 1e-4}, 17),
+        ("XOSPHERE", {13: 5, 14: 5., 19: -2e-4}, 19), ("QED_TYPE", {14: 4, 15: 5., 18: .0005}, 18),
+        ("SUPERCON", {13: 2, 14: .0002, 15: 1e-5}, 15), ("CONJUGAT", {3: -200., 6: -230.}, 3),
+        ("IRREGULA", {1: .02, 5: .0003, 8: 8.}, 5), ("TILTSURF", {1: .002}, 1)],
+    "zernike": [
+        ("FZERNSAG", {13: 9, 14: 6., 23: .0004}, 23), ("SZERNSAG", {13: 11, 14: 6., 25: -.0002}, 25),
+        ("AZERNSAG", {0: 1, 13: .2, 14: 9, 15: 6., 24: .0001}, 24),
+        ("BICONICZ", {0: 1, 1: -150., 3: 6, 4: 6., 50: .0002}, 50),
+        ("TOROIDAL", {1: 120., 13: 4, 14: 6., 18: -.0003}, 18)],
+    "freeform": [
+        ("XPOLYNOM", {13: 8, 14: 6., 22: .0003}, 22), ("OFFAXISCF", {13: .5, 14: 4, 15: 6., 19: .0003}, 19),
+        ("QFREEFORM", {3: 4, 4: 6., 14: -.0002}, 14), ("CHEBYSHV", {1: 3, 2: 3, 3: 8., 4: 8., 17: .00002}, 17),
+        ("PARAX_XY", {1: .002, 2: .003}, 2)],
+    "alternate_even": [("ALTERNAT", {1: 3e-4, 2: -1e-6}, 1)],
+    "alternate_odd": [("ALTERNAO", {2: 3e-4, 3: -2e-5}, 2)],
+    "ruled": [
+        ("RGRATING", {13: 4, 14: 5., 15: 3., 16: -.12}, 16),
+        ("ELLIGRAT", {1: .01, 2: -1, 3: .013, 4: .017, 5: 64., 6: .6, 7: -.05}, 3),
+        ("ELLIGRA2", {1: .012, 2: 1, 3: .013, 4: .017, 5: 64., 6: 6.5}, 4),
+        ("VARLSGRT", {1: 1, 2: 140., 3: .88, 4: .891, 5: .55}, 3),
+        ("TOROGRAT", {1: 72., 2: .025, 3: -1}, 2)],
+    "phase": [
+        ("DGRATING", {1: .005, 2: 1}, 1), ("BINARY_1", {0: 1, 13: 6, 14: 6., 20: .6}, 20),
+        ("BINARY_2", {0: 1, 13: 2, 14: 6., 16: .8}, 16), ("FZERNPHA", {0: 1, 13: 4, 14: 6., 18: -.1}, 18),
+        ("SZERNPHA", {0: 1, 13: 4, 14: 6., 18: .08}, 18), ("AZERNPHA", {0: 1, 1: 1, 2: .2, 13: 4, 14: 6., 18: .05}, 18),
+        ("HOLOGRM1", {3: -500., 4: .02, 6: -520., 7: .532, 8: 1}, 4),
+        ("HOLOGRM2", {3: -500., 4: -.03, 6: 520., 7: .532, 8: -1}, 4)],
+}
+
+
+def _series(group):
+    surfaces = []
+    for i, (kind, params, variable) in enumerate(SERIES[group], 1):
+        radius = 0. if kind in ("CONJUGAT", "TILTSURF", "PARAX_XY") else (-1.)**(i+1)*200.
+        surf = _surface(i, kind, radius=radius, thickness=2., material=CROWN if i % 2 else None,
+                        stop=i == 1, semi=6., params=params)
+        surf.variable_params.add(variable)
+        surfaces.append(surf)
+    surfaces[-1].thickness = 40.
+    surfaces.append(_surface(len(surfaces)+1))
+    return _lens(surfaces, aperture=("EPD", 4.), fields=[(0., 0., 1.), (1., 2., 1.)])
 
 
 def _fixture(name: str) -> Callable[[], zmx.Lens]:
@@ -158,6 +203,7 @@ MODES = [
     Mode("piB", _fixture("piB-r007.zmx")),
     Mode("codex", _fixture("codex-r017.zmx")),
     Mode("tilted_real", tilted_lens),
+    *(Mode(f"series_{group}", lambda group=group: _series(group)) for group in SERIES),
 ]
 BY_NAME = {m.name: m for m in MODES}
 
