@@ -23,6 +23,32 @@ VERIFIED = ("ALTERNAT", "ALTERNAO", "ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNO
 COLUMNS = ("x", "y", "z", "l", "m", "n")
 
 
+def test_sparse_coefficient_variable_and_radius_pickup_survive_save(tmp_path):
+    record = json.loads((FIXTURES / "XASPHERE.json").read_text(encoding="utf-8"))
+    path = tmp_path / "surface.zmx"
+    path.write_text(record["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    backend.set_solve(2, "radius", {"type": "pickup", "surface": 1, "scale": -1.0})
+    backend.set_param("1.par254", 0.0)
+    backend.save_as(tmp_path / "saved.zmx")
+    loaded = RtcBackend(tmp_path / "saved.zmx", standalone=True)
+    assert "1.par254" in loaded.variables()
+    assert loaded.get_param("1.par254") == 0.0
+    loaded.set_param("1.radius", 62.0)
+    assert loaded.get_param("2.radius") == pytest.approx(-62.0)
+
+
+@pytest.mark.parametrize("name", ("CONJUGAT", "ELLIGRAT", "VARLSGRT"))
+def test_finite_height_paraxial_operands(name, tmp_path):
+    record = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    path = tmp_path / "surface.zmx"
+    path.write_text(record["zmx"], encoding="utf-16")
+    backend = RtcBackend(path, standalone=True)
+    for surface, py, height, slope in record["paraxial"]:
+        observed = [backend.operand(op, surface, 2, [0., 0., 0., py]) for op in ("PARY", "PATY")]
+        np.testing.assert_allclose(observed, [height, slope], rtol=1e-9, atol=1e-12)
+
+
 @pytest.mark.parametrize("name", VERIFIED)
 def test_opticstudio_sag_normals_batch_rays_and_focal_length(name, tmp_path):
     record = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))

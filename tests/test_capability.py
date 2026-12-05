@@ -59,8 +59,11 @@ def test_the_table_says_what_the_backend_does(table):
     assert status["surface_type"]["other"] == "refused"
     assert status["lens"]["decenter_tilt"] == "reconciled" and status["lens"]["mirror"] == "reconciled"
     assert status["lens"]["automatic_semi_diameter"] == "unreconciled"
-    assert status["measurements"]["huygens"] == "refused"
-    assert status["analyses"] == {"FftMtf": "unreconciled", "other": "refused"}
+    assert status["measurements"]["huygens"] == "unreconciled"
+    assert status["analyses"]["other"] == "refused"
+    assert all(status["analyses"][name] == "unreconciled" for name in (
+        "FftMtf", "WavefrontMap", "ZernikeStandardCoefficients", "ZernikeFringeCoefficients",
+        "ZernikeAnnularCoefficients", "ZernikeCoefficientsVsField"))
     # 表里拒绝的每一项，带它的镜头后台进程都不在 rtc 上建
     probes = capability._probes()
     for group, items in probes.items():
@@ -85,10 +88,10 @@ def test_operand_statuses_follow_the_rule_computed_by_uses(table):
     backend.operand("TOTR", 0, 0, [])
     assert "TOTR" in operands["unreconciled"] and backend.provenance()["operands_unverified"] == ["TOTR"]
     with pytest.raises(SaosError) as err:
-        backend.operand("MTFT", 0, 1, [])
-    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTFT" not in operands["reconciled"] + operands["unreconciled"]
+        backend.operand("MTHA", 0, 1, [])
+    assert err.value.code == ErrorCode.BACKEND_UNSUPPORTED and "MTHA" not in operands["reconciled"] + operands["unreconciled"]
     merit = table["rtc"]["merit_operands"]
-    assert {"TRAC", "OPDX", "MNEG"} <= set(merit["unreconciled"]) and "BLNK" not in merit["unreconciled"]
+    assert {"TRAC", "OPDX"} <= set(merit["unreconciled"]) and "MNEG" in merit["reconciled"] and "BLNK" not in merit["unreconciled"]
 
 
 def test_afocal_is_refused_not_dropped():
@@ -140,12 +143,12 @@ def test_a_merit_row_rtc_lacks_is_named(tmp_path):
     backend.merit_add([{"type": "EFFL", "int1": 0, "int2": 1, "target": 50, "weight": 1}])
     path = tmp_path / "probe.zmx"
     backend.save_as(path)
-    # 把存盘的评价函数行换成 rtc 不算的操作数，相当于一份在 OpticStudio 里写了 MTFT 的镜头
+    # 把存盘的评价函数行换成 rtc 不算的操作数，相当于一份在 OpticStudio 里写了 MTHA 的镜头
     text = path.read_bytes().decode("utf-16")
     assert text.count("EFFL") == 1
-    path.write_bytes(text.replace("EFFL", "MTFT").encode("utf-16"))
+    path.write_bytes(text.replace("EFFL", "MTHA").encode("utf-16"))
     verdict = capability.lens(path)
-    assert verdict["backend"] == "rtc" and verdict["merit_refused"] == ["MTFT"]
+    assert verdict["backend"] == "rtc" and verdict["merit_refused"] == ["MTHA"]
 
 
 def test_the_command_answers_without_a_daemon(capsys, tmp_path):
@@ -181,10 +184,10 @@ def test_settings_carried_unread_are_named_only_when_the_lens_changes_them(tmp_p
     assert verdict["carried_unread"] == ["coating_file", "header line APDX", "polarization"]
 
 
-SEIDEL = ["ASTI", "COMA", "DIST", "FCUR", "SPHA"]
+ROTATIONAL_OPERANDS = ["ASTI", "COMA", "DIST", "FCUR", "OSCD", "POWF", "POWP", "SPHA"]
 
 
-@pytest.mark.parametrize("path, refused", [(Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", SEIDEL)
+@pytest.mark.parametrize("path, refused", [(Path(__file__).parent / "rtc" / "fixtures" / "lenses" / f"{name}.zmx", ROTATIONAL_OPERANDS)
                                            for name in ("piA-r012", "piB-r007", "codex-r017")] + [(CASES / "sequential.zmx", [])])
 def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
     # 能力表按探针镜头判；双锥面、环面、理想透镜上 Seidel 各项会被拒，--lens 要当场说出来，measure 实际也拒
@@ -192,6 +195,6 @@ def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
 
     verdict = capability.lens(path)
     assert verdict["backend"] == "rtc" and verdict["operands_refused"] == refused
-    for op in SEIDEL:
+    for op in ROTATIONAL_OPERANDS:
         item = measure.run(path, [{"operand": {"type": op}}])["items"][0]
         assert (item["trust"] == "refused") == (op in refused), op

@@ -160,7 +160,7 @@ def test_each_check_item_is_graded_by_what_it_used(saos_home):
     (job.root / "checks" / "focal.py").write_text(MEMO_SCRIPT, encoding="utf-8")
     data = {"schema": 2, "constants": [_bounded("ray", {"operand": REAY}), _bounded("focal", {"operand": TOTR}),
                                        _bounded("memo_a", {"script": "checks/focal.py"}), _bounded("memo_b", {"script": "checks/focal.py"}),
-                                       _bounded("mtf", {"operand": {"type": "MTFT"}})],
+                                       _bounded("mtf", {"operand": {"type": "MTHA"}})],
             "objectives": [{"id": "height", "description": "height", "check": {"operand": REAY}, "origin": "user",
                             "must": {"max": 1e6}, "scale": 1.0, "source": "user"}],
             "summary": "trust levels"}
@@ -208,11 +208,11 @@ def _clean_file(tmp_path):
 def test_measure_grades_each_item_in_its_own_process_without_the_daemon(tmp_path):
     from saos import measure
 
-    out = measure.run(_clean_file(tmp_path), [{"operand": REAY}, {"operand": TOTR}, {"operand": {"type": "MTFT"}}])
+    out = measure.run(_clean_file(tmp_path), [{"operand": REAY}, {"operand": TOTR}, {"operand": {"type": "MTHA"}}])
     ray, length, mtf = out["items"]
     assert out["computed_by"]["unverified"] == [] and ray["trust"] == "reconciled"
     assert length["trust"] == "unreconciled" and length["operands_unverified"] == ["TOTR"]
-    assert mtf["trust"] == "refused" and mtf["value"] is None and "MTFT" in mtf["error"]
+    assert mtf["trust"] == "refused" and mtf["value"] is None and "MTHA" in mtf["error"]
     with pytest.raises(SaosError) as err:
         measure.run(_clean_file(tmp_path), [{"script": "checks/x.py"}])
     assert err.value.code == ErrorCode.BAD_ARGS
@@ -243,7 +243,7 @@ def test_measure_and_the_daemon_give_the_same_numbers_for_the_same_lens(saos_hom
     spot = {"metric": {"id": "spot", "params": {"fields": [[0, 0], [0, 1]]}, "pick": "rms_radius"}}
     data = {"schema": 2, "constants": [_bounded("ray", {"operand": REAY}), _bounded("focal", {"operand": TOTR}),
                                        _bounded("script", {"script": "checks/focal.py"}), _bounded("spot", spot),
-                                       _bounded("efl", {"metric": {"id": "efl"}}), _bounded("mtf", {"operand": {"type": "MTFT"}})],
+                                       _bounded("efl", {"metric": {"id": "efl"}}), _bounded("mtf", {"operand": {"type": "MTHA"}})],
             "objectives": [{"id": "height", "description": "height", "check": {"operand": REAY}, "origin": "user",
                             "must": {"max": 1e6}, "scale": 1.0, "source": "user"}],
             "summary": "two paths"}

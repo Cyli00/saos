@@ -1,0 +1,50 @@
+{
+  "case": "sequential",
+  "source": "CODE V 2026 RAYRSI, 2026-12-05. Starting lens from tests/bench_codev.py, three active wavelengths verified after import. At each of 3 fields and 3 wavelengths, trace 24 rays at DEL=0.385 plus the chief, then calculate each coordinate's mean squared departure from the reference chief with weights 1/r².",
+  "coordinates": "field, wavelength (486.1, 587.6, 656.3 nm), x/y (um²)",
+  "transverse_um2": [
+    [
+      [
+        0.407512078670385,
+        0.40751207867038514
+      ],
+      [
+        0.01665332641707764,
+        0.016653326417077643
+      ],
+      [
+        0.8112367310406193,
+        0.811236731040619
+      ]
+    ],
+    [
+      [
+        12.835877579529026,
+        70.03700366566405
+      ],
+      [
+        18.730239267261076,
+        82.99314929710395
+      ],
+      [
+        10.979123957183917,
+        65.50517284389785
+      ]
+    ],
+    [
+      [
+        123.41688645651746,
+        600.2147677210008
+      ],
+      [
+        140.27359585944635,
+        636.1319560357011
+      ],
+      [
+        117.06832231913369,
+        585.0010242570979
+      ]
+    ]
+  ],
+  "aut_default_um2": 273.28880606
+}

@@ -96,6 +96,10 @@ def _sample(zos, rays, grid_xy, cells, name, surface):
     planes = (1, 2, 3, 4) if name in ("ALTERNAT", "ALTERNAO") else (surface, 4)
     trace = {str(i): cells(zos.trace_batch(rays, i)) for i in planes}
     data = {"effl": zos.operand("EFFL", 0, 2, []), "grid": grid, "trace": trace}
+    if name in ("CONJUGAT", "ELLIGRAT", "VARLSGRT"):
+        pupils = [0., .0001, .0002, .0004, .001, 1.] if name == "CONJUGAT" else [0., .0001, .0002, .0004, 1., -1.]
+        data["paraxial"] = [[i, py, *(zos.operand(op, i, 2, [0., 0., 0., py]) for op in ("PARY", "PATY"))]
+                            for i in (1, 2, 3, 4) for py in pupils]
     if name == "CHEBYSHV_edge":
         data["outside_sag"] = [[x, y, zos.operand("SSAG", surface, 1, [x, y])]
                                for x, y in ((4.7500001, 0), (0, -3.0000001), (4.9, 0))]
