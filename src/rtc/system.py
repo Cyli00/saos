@@ -570,7 +570,7 @@ class OpticalSystem:
         """出瞳：光阑被其后各面成像。返回 (相对像面的位置, 相对光阑半口径的放大率)。
 
         非同轴镜头用轴旁主光线求位置，见 rtc.geometry；放大率仍是近轴值。
-        同轴镜头采用近轴定义。OpticStudio 的 EXPP、EXPD 不是纯近轴量（2026-11-05 实测）：
+        同轴 Binary 2 通过真实的轴旁主光线和 ±0.001 归一化瞳坐标求位置与直径；其余同轴镜头通常采用近轴定义。OpticStudio 的 EXPP、EXPD 不是纯近轴量（2026-11-05 实测）：
         - EXPP，瞄准关：一条 0.01° 的实主光线，发向主波长的近轴入瞳中心，取它在像方与光轴的交点；11 组真值里 10 组差 ≤ 1.7e-13 mm。
           面很强时角度降到 0.001°、0.0001°，随曲率和光线高度变，确切规则未定。
         - EXPD，瞄准关：从光阑面高度 1e-3·R 平行出发的实光线在出瞳面上的高度比，再乘 2R。
@@ -580,6 +580,20 @@ class OpticalSystem:
         """
         if self.stop is None:
             return 0.0, 1.0
+        if not self.has_pose and any(it.surface.type == "BINARY_2" for it in self.items):
+            from .trace import trace
+
+            position = self._real_exit_position()
+            if not np.isfinite(position):
+                return position, float("inf")
+            # 24.1 的 EXPP/EXPD 用实光线：N=0 时首项只影响近轴光焦度。
+            step = 0.001
+            block = trace(self, [0., 0.], [-step, step])
+            if np.any(block.error) or np.any(block.n[:, -1] == 0):
+                raise ValueError("Binary 2 exit pupil sampling rays missed the image")
+            hits = block.y[:, -1] + block.m[:, -1]/block.n[:, -1] * (position-block.z[:, -1])
+            diameter = abs(hits[1]-hits[0])/step
+            return position, diameter/(2*self.stop_pupil_radius())
         r1 = self._paraxial(1.0, 0.0, k0=self.stop)
         r2 = self._paraxial(0.0, 1.0, k0=self.stop)
         # 最后一面之后还有一段到像面（像面就是最后一项），用像面处的光线

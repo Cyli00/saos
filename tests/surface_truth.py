@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -53,6 +54,7 @@ VARIANTS = {
     "BINARY_1_abs": ("Binary1", {2: 4e-6, 9: 1, 13: 12, 14: 5, 15: 0.1, 16: 0.28,
                                  17: -3.2, 18: 0.7, 19: -2.4, 20: 0.81, 26: 0.62}),
     "BINARY_2": ("Binary2", {2: 4e-6, 13: 4, 14: 5, 15: -5.7, 16: 1.3, 18: -0.85}),
+    "BINARY_2_dormant": ("Binary2", {2: 4e-6, 13: 1, 14: 5, 15: -80.0}),
     "FZERNPHA": ("ZernikeFringePhase", {13: 9, 14: 5, 15: 0.3, 16: -0.012, 18: 0.41, 23: 0.005}),
     "SZERNPHA": ("ZernikeStandardPhase", {13: 9, 14: 5, 15: 0.3, 16: -0.012, 18: 0.41, 23: 0.005}),
     "AZERNPHA": ("ZernikeAnnularPhase", {2: 0.3, 13: 9, 14: 5, 15: 0.3, 16: -0.012, 18: 0.41, 23: 0.005}),
@@ -123,7 +125,52 @@ def _sample(zos, rays, grid_xy, cells, name, surface):
     return data
 
 
+def _record_dormant_binary(zos, name, directory, cells):
+    kind, params = VARIANTS[name]
+    p = case_variants.base("sequential")
+    del p["surfaces"][2]["solves"]
+    p["surfaces"][1].update(type=kind, params={f"par{k}": v for k, v in params.items()})
+    zos.build(prescription.normalize(p))
+    rays = [[wave, hx, hy, px, py] for wave in (1, 2, 3) for hx, hy in ((0, 0), (0.3, -0.6))
+            for px, py in ((0, 0), (-0.6, 0.8), (0.33, 0.46), (0.95, 0), (0, -0.95))]
+
+    def measure():
+        return {
+            "firstorder": {op: zos.operand(op, 0, 2, []) for op in ("EFFL", "ENPP", "EXPP", "EXPD")},
+            "trace": {str(i): cells(zos.trace_batch(rays, i)) for i in (2, 4)},
+        }
+
+    with tempfile.TemporaryDirectory(dir=directory) as folder:
+        folder = Path(folder)
+        seed = folder / "one_term.zmx"
+        zos.export_native(seed)
+        measured = {}
+        text = seed.read_text(encoding="utf-16")
+        block = re.search(r"(?ms)^SURF 2\s*$.*?(?=^SURF 3\s*$)", text)
+        if block is None:
+            raise ValueError("Binary 2 native seed has no surface 2 block")
+        changed, n = re.subn(r"(?m)^(\s*XDAT 1\s+)\S+", r"\g<1>0", block[0])
+        if n != 1:
+            raise ValueError("Binary 2 native seed has no unique term-count record")
+        edited = text[:block.start()] + changed + text[block.end():]
+        manual = folder / "zero_terms_with_A1.zmx"
+        manual.write_text(edited, encoding="utf-16")
+        zos.load(manual)
+        measured["edited"] = measure()
+        saved = folder / "opticstudio_saved.zmx"
+        zos.export_native(saved)
+        zos.load(saved)
+        measured["saved"] = measure()
+        data = {"source": "OpticStudio 24.1 ZOS-API", "variant": name, "surface": 2, "rays": rays,
+                "edited_zmx": edited, "saved_zmx": saved.read_text(encoding="utf-16"), **measured}
+        result = folder / "result.json"
+        result.write_text(json.dumps(data, allow_nan=False, separators=(",", ":")) + "\n", encoding="utf-8")
+        result.replace(directory / f"{name}.json")
+
+
 def record(zos, name, directory, cells):
+    if name == "BINARY_2_dormant":
+        return _record_dormant_binary(zos, name, directory, cells)
     surface_type, parameters = VARIANTS[name]
     p = case_variants.base("sequential")
     del p["surfaces"][2]["solves"]
