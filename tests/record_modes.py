@@ -191,6 +191,25 @@ def record(zos, names, ctx, trace_rows):
         p = settings("entrance_pupil_diameter", field, "off")
         p["object"]["thickness"] = distance
         cases[f"opd-{field}-{distance}"] = p
+    p = settings("entrance_pupil_diameter", "angle", "off")
+    p["afocal"] = {"units": "radians"}
+    cases["opd-afocal-sequential"] = p
+    p = case_variants.base("sequential")
+    p["afocal"] = {"units": "radians"}
+    p["aperture"]["value"] = 6
+    p["fields"] = {"type": "angle", "x": [0, .3, .45], "y": [0, 0, .75], "normalization": "rectangular"}
+    p["surfaces"][-1].pop("solves")
+    p["surfaces"][-1]["thickness"] = 121.88342755725476
+    p["surfaces"].extend([{"radius": 32.5, "thickness": .5, "material": "N-SF5"},
+                          {"radius": 11., "thickness": 1., "material": "N-BK7"}, {"radius": -15.375, "thickness": 12}])
+    cases["opd-afocal-telescope"] = p
+    for name, unit in product(("sequential", "telescope"), ("radians", "degrees", "off")):
+        p = dict(cases[f"opd-afocal-{name}"])
+        if unit == "off":
+            p.pop("afocal")
+        else:
+            p["afocal"] = {"units": unit}
+        cases[f"ray-units-{name}-{unit}"] = p
     for radius, distance in product((-25, 25), (-.03, 0, .03)):
         p = settings("entrance_pupil_diameter", "object_height", "off")
         p["surfaces"][0]["radius"], p["object"]["thickness"] = radius, distance
@@ -234,17 +253,28 @@ def record(zos, names, ctx, trace_rows):
         lens = zmx.parse_text(lens_text)
         if name.startswith("cosinf-"):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text}
+        elif name.startswith("ray-units-"):
+            fields = ((.26, .72), (-.54, .37))
+            pupils = ((.4, -.3), (-.6, .72), (0., 0.))
+            rows = [(w, *f, *p) for w, f, p in product(range(1, 4), fields, pupils)]
+            names_ray = ("TRAX", "TRAY", "TRAR", "ANAX", "ANAY", "ANAR")
+            names_rms = ("RSCE", "RSCH", "RSRE", "RSRH")
+            truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
+                     "columns": names_ray, "operands": [[w, *q, *[ctx.op(op, 0, w, *q) for op in names_ray]] for w, *q in rows],
+                     "rms4_columns": names_rms, "rms4": [[w, *f, *[ctx.op(op, 3, w, *f) for op in names_rms]]
+                                                          for w, f in product(range(4), fields)]}
         elif name.startswith("opd-"):
             fields = ((0, 0), (0, 1), (.5, 0), (.35, -.62))
             pupils = ((0, 0), (0, 1), (1, 0), (.5, -.25), (-.6, .72), (0, -.85), (-.55, -.45))
             rows = [(w, *f, *p) for w, f, p in product(range(1, 4), fields, pupils)]
             with tempfile.TemporaryDirectory() as folder:
                 fans = {w: zos.analysis("OpticalPathFan", {"Wavelength": w, "Field": 3, "NumberOfRays": 5},
-                                        Path(folder) / f"fan-{w}.txt")["series"] for w in range(1, 4)}
+                                        Path(folder) / f"fan-{w}.txt")["series"] for w in range(0 if lens.afocal_unit else 1, 4)}
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "opdc": [[*r, ctx.op("OPDC", 0, *r)] for r in rows],
                      "valid": [row[5] == 0 for row in trace_rows(ctx, rows, ctx.surface(-1))],
-                     "fan": {w: [next(iter(v["y"].values())) for v in curves] for w, curves in fans.items()}}
+                     "fan": {w: ([v["y"] for v in curves] if w == 0 else [next(iter(v["y"].values())) for v in curves])
+                             for w, curves in fans.items()}}
         elif name.startswith("pupil-"):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("EXPP", "EXPD")}}

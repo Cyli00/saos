@@ -767,7 +767,7 @@ class RtcBackend(Backend):
         if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
         if lens.afocal_unit:
-            out.append("afocal FFT MTF amplitudes, polychromatic OPD and merit operands require reconciliation")
+            out.append("afocal FFT MTF amplitudes and diffraction-scaled analyses require reconciliation")
         if lens.apodization != "Uniform":
             out.append("apodized pupil: diffraction and relative illumination require reconciliation")
         if lens.field_type == "OP3" and math.isfinite(lens.surface(0).thickness):
@@ -2328,7 +2328,7 @@ class RtcBackend(Backend):
         grid = np.array([2 * k / (pupil_grid - 1) - 1 for k in range(pupil_grid)])
         px, py = np.meshgrid(grid, grid)
         inside = px * px + py * py <= 1.0
-        px, py = px[inside], py[inside]
+        pupil = np.column_stack((px[inside], py[inside]))
         waves = lens.active_wavelengths
         fields, rms, geo = [], [], []
         for f, (hx, hy) in enumerate(norm):
@@ -2337,7 +2337,8 @@ class RtcBackend(Backend):
             cx, cy = (float(chief.x[0, -1]), float(chief.y[0, -1])) if ok_chief else (0.0, 0.0)
             per_wave, r2, wt, far = [], 0.0, 0.0, 0.0
             for w, (_, weight) in enumerate(waves, 1):
-                block = trace(self._system(w), px, py, hx, hy)
+                system = self._system(w)
+                block = trace(system, *system.equal_flux_pupil(pupil).T, hx, hy)
                 ok = (block.error == 0) & (block.vig == 0)
                 dx, dy = block.x[ok, -1] - cx, block.y[ok, -1] - cy
                 per_wave.append([[round(float(a), 7), round(float(b), 7)] for a, b in zip(dx, dy)])

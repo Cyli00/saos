@@ -11,7 +11,7 @@ import numpy as np
 from ..zmx import RADIANS_PER_UNIT
 from ..registry import register
 from ..trace import trace
-from .sampling import field_xy, reaches, require_focal, selection
+from .sampling import field_xy, reaches, selection
 
 
 @dataclass(frozen=True)
@@ -150,7 +150,6 @@ def full_field_spot(lens, exaggerate=1., *, field=0, **settings):
 
 
 def _rms(request, *, gaussian, centroid):
-    require_focal(request.lens)
     n = request.int1
     if not 1 <= n <= (20 if gaussian else 512):
         raise ValueError("pupil sampling out of range")
@@ -168,7 +167,7 @@ def _rms(request, *, gaussian, centroid):
     center = None
     for w in ([reference_wave] if request.int2 else range(1, len(request.lens.active_wavelengths)+1)):
         system = request.system(w)
-        pts, chief, ok = _hits(system, pupil, hx, hy, system.items[-1].index, apertures=not gaussian)
+        pts, chief, ok = _hits(system, pupil, hx, hy, system.items[-1].index, apertures=not gaussian, angular_unit=request.lens.afocal_unit)
         coords.append(pts)
         mass.append(weights[ok] * system.pupil_weight(*pupil[ok].T) * system.lens.active_wavelengths[w-1][1])
         if w == reference_wave:
@@ -185,7 +184,7 @@ def _rms(request, *, gaussian, centroid):
 
 
 for _name in ("RSCE", "RSCH", "RSRE", "RSRH"):
-    register(_name, summary="均方根光斑半径（mm）；Int1 环数或每象限取样，Int2 波长，Data1/2 归一化视场", reconciled=True)(
+    register(_name, summary="均方根光斑半径（有焦 mm，无焦用系统角度单位）；Int1 环数或每象限取样，Int2 波长，Data1/2 归一化视场", reconciled=True)(
         partial(_rms, gaussian=_name[2] == "C", centroid=_name[-1] == "E"))
 
 

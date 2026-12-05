@@ -222,23 +222,48 @@ def test_aiming_options_preserve_vendor_settings_and_report_unreconciled_rays(tm
 
 
 @pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("opd-*.json")))
-def test_optical_path_across_object_conjugates(name):
-    from rtc import psf
+def test_optical_path_across_object_conjugates(name, tmp_path):
     from rtc.analysis.fans import ray_fans
+    from saos.backend.rtc import RtcBackend
 
     data = read(name)
-    lens = zmx.parse_text(data["zmx"])
+    path = tmp_path / "carrier.zmx"
+    path.write_text(data["zmx"], encoding="utf8")
+    backend = RtcBackend(path, standalone=True)
+    backend.merit_clear()
     rows = np.asarray(data["opdc"])
-    for w, (um, _) in enumerate(lens.active_wavelengths, 1):
-        system = OpticalSystem(lens, um)
-        for hx, hy in np.unique(rows[:, 1:3], axis=0):
-            selected = (rows[:, 0] == w) & (rows[:, 1] == hx) & (rows[:, 2] == hy)
-            sample = rows[selected]
-            block = trace(system, sample[:, 3], sample[:, 4], hx, hy)
-            primary = system.primary_system()
-            reference = psf.reference_sphere(primary, trace(primary, [0.], [0.], hx, hy))
-            opd, ok = psf.opd_from_trace(system, block, hx=hx, hy=hy, include_vignetted=True, reference=reference)
-            np.testing.assert_array_equal(ok, np.asarray(data["valid"])[selected])
-            np.testing.assert_allclose(opd[ok] / (.001*um), sample[ok, 5], rtol=0, atol=1e-6)
-        fans = ray_fans(lens, "opd", field=3, wave=w, rays=5)
-        np.testing.assert_allclose([f.values for f in fans], data["fan"][str(w)], rtol=0, atol=1e-6)
+    backend.merit_add([{"type": "OPDC", "int2": int(w), "data": [hx, hy, px, py], "weight": 1}
+                       for w, hx, hy, px, py, _ in rows])
+    values = [r["value"] for r in backend.merit_rows()]
+    valid = np.asarray(data["valid"])
+    np.testing.assert_array_equal([v is not None for v in values], valid)
+    np.testing.assert_allclose(np.asarray(values, float)[valid], rows[valid, 5], rtol=0, atol=1e-6)
+    for wave, truth in data["fan"].items():
+        fans = ray_fans(backend.lens, "opd", field=3, wave=int(wave), rays=5)
+        if int(wave):
+            np.testing.assert_allclose([f.values for f in fans], truth, rtol=0, atol=1e-6)
+        else:
+            for fan in fans:
+                wavelength = backend.lens.active_wavelengths[fan.wave - 1][0]
+                expected = truth[0 if fan.direction == "tangential" else 1][f"{wavelength:.6f}"]
+                np.testing.assert_allclose(fan.values, expected, rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("ray-units-*.json")))
+def test_afocal_ray_and_rms_merit_units(name, tmp_path):
+    from saos.backend.rtc import RtcBackend
+
+    data = read(name)
+    native = tmp_path / "units.zmx"
+    native.write_text(data["zmx"], encoding="utf8")
+    backend = RtcBackend(native, standalone=True)
+    backend.merit_clear()
+    rows, expected = [], []
+    for w, hx, hy, px, py, *values in data["operands"]:
+        rows.extend({"type": op, "params": [0, w, hx, hy, px, py], "weight": 1} for op in data["columns"])
+        expected.extend(values)
+    backend.merit_add(rows)
+    np.testing.assert_allclose([r["value"] for r in backend.merit_rows()], expected, rtol=0, atol=1e-9)
+    for w, hx, hy, *values in data["rms4"]:
+        result = [backend.operand(op, 3, w, [hx, hy]) for op in data["rms4_columns"]]
+        np.testing.assert_allclose(result, values, rtol=1e-6, atol=1e-14)
