@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from . import zmx
     from .system import OpticalSystem
 
-PROVIDERS: tuple[str, ...] = (".operands",)
+PROVIDERS: tuple[str, ...] = (".operands", ".lens_data", ".surface_data")
 
 
 class Source(Protocol):
@@ -28,6 +28,9 @@ class Source(Protocol):
 
     def system(self, wave: int) -> OpticalSystem:
         """当前结构下第 wave 个波长（从 1 起）的系统。"""
+
+    def thickness_span(self, first: int, last: int) -> float:
+        """各结构上首末面（含两端）之间的总厚度极差。"""
 
 
 @dataclass(frozen=True)

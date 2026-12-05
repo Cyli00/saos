@@ -29,7 +29,7 @@ Every `exec` result carries `trust` and `computed_by`, one level for everything 
 While the daemon computes on OpticStudio (delivery, or after `saos daemon use zos`), `ctx.fast()` steers loops on an rtc copy of the lens, checked against OpticStudio when it is built. Interface and example: `uv run saos exec --help fast`.
 
 - What it cannot reproduce, it refuses (`BACKEND_UNSUPPORTED`). Move that step to the worker pool; never substitute an approximate number.
-- Solves stay at their saved values. `freeze_solves=True` is fine for a focus solve when the objective refocuses.
+- Native solves and pickups follow edits. Use `freeze_solves=True` for an unsupported focus solve only when the objective independently refocuses.
 - `fast.push(ctx)` writes the result back; OpticStudio re-solves, and the copy never saw the merit function. So a closing `opt local` on the merit function comes before `saos check` or `saos round` judges it.
 - A number from the copy is labelled `rtc` wherever you write it and never stands in for a measurement.
 

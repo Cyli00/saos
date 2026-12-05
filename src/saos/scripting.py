@@ -118,7 +118,7 @@ class ScriptContext(KitMethods, MetricMethods, ExpertMethods):
         marginal_ray_height(height=0, zone=0)（厚度）、f_number(value)（半径）。返回回读的求解。
         Set the solve of one surface cell (<surface>.radius, thickness, conic, semi_diameter or par<N>) and return it
         read back: fixed, variable, pickup(surface, scale=1, offset=0), marginal_ray_height(height=0, zone=0) on
-        thicknesses, f_number(value) on radii. rtc takes fixed and variable only."""
+        thicknesses, f_number(value) on radii. rtc recomputes pickups and primary-wavelength ray solves after edits."""
         from saos import kit
         from saos.lensdata import PAR_RE, parse_key
 
