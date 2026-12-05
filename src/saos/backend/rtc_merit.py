@@ -46,10 +46,11 @@ ARITHMETIC = frozenset({"OPVA", "SUMM", "DIFF", "PROD", "DIVI", "ABSO", "SQRT", 
 BINARY = {"SUMM": operator.add, "DIFF": operator.sub, "PROD": operator.mul, "DIVI": operator.truediv}
 # 相对主光线（逐条有定义）与相对质心（按同组行求质心）的像差行
 CHIEF_ABERRATIONS = frozenset({"TRAR", "TRAX", "TRAY", "OPDC"})
-GROUP_ABERRATIONS = frozenset({"TRAC", "TRCX", "TRCY", "OPDX", "OPDM"})
+ANGULAR_GROUPS = frozenset({"ANAC", "ANCX", "ANCY"})
+GROUP_ABERRATIONS = ANGULAR_GROUPS | frozenset({"TRAC", "TRCX", "TRCY", "OPDX", "OPDM"})
 # 质心参考的光斑行：OpticStudio 对同一视场的各波长用同一个复色质心（2026-11-14 真机，sequential 上 Spot Radius/X/Y
 # 三种向导：按波长各求质心差到 3.7e-4 mm，改为全部波长的行按行权重求一个质心后差 1e-14 mm）
-SPOT_GROUPS = frozenset({"TRAC", "TRCX", "TRCY"})
+SPOT_GROUPS = ANGULAR_GROUPS | frozenset({"TRAC", "TRCX", "TRCY"})
 ABERRATIONS = CHIEF_ABERRATIONS | GROUP_ABERRATIONS
 WAVEFRONT = frozenset({"OPDC", "OPDX", "OPDM"})
 # 向导：(数据类型, 参考) → 操作数。波前一行照 OpticStudio 24.1 向导实际写出的操作数（2026-11-10 真机逐项枚举）：
@@ -187,7 +188,7 @@ class Evaluator:
 
         wanted, wavefront = {}, set()
         for row in rows[lo:hi]:
-            if row.type in ABERRATIONS or row.type in RAY_OPERANDS:
+            if row.type in ABERRATIONS or row.type in RAY_OPERANDS or row.type == "TRAD":
                 key = self._key(row)
                 points = wanted.setdefault(key, {(0.0, 0.0): 0})
                 point = (float(row.params[4]), float(row.params[5]))
@@ -252,11 +253,22 @@ class Evaluator:
         from saos.backend.rtc import RAY_OPERANDS
 
         traces = self._traces(segment)
+        trad_y = 0.0
         for k in range(segment.lo, segment.hi):
             r = rows[k]
             try:
                 if r.type in INERT:
                     values[k] = 0.0
+                elif r.type == "TRAD":
+                    entry = traces[self._key(r)]
+                    i = entry["index"][tuple(r.data[2:4])]
+                    if entry["block"].error[i] or not np.isfinite(entry["cy"]):
+                        trad_y = math.nan
+                        raise ValueError("TRAD ray or reference lost")
+                    values[k] = float(entry["x"][i] - entry["cx"])
+                    trad_y = float(entry["y"][i] - entry["cy"])
+                elif r.type == "TRAE":
+                    values[k] = trad_y
                 elif r.type in ABERRATIONS:
                     values[k] = self._aberration(rows, k, traces, segment.groups)
                 elif r.type in RAY_OPERANDS:
@@ -355,6 +367,9 @@ class Evaluator:
         if r.type in WAVEFRONT:
             if not entry["opd_ok"][i]:
                 raise ValueError(entry.get("opd_error") or f"ray (Hx {key[1]}, Hy {key[2]}, Px {r.data[2]}, Py {r.data[3]}) does not reach the image")
+        elif r.type in ANGULAR_GROUPS:
+            if entry["block"].error[i]:
+                raise ValueError("angular aberration ray lost")
         elif not entry["ok"][i] or not entry["chief_ok"]:
             raise ValueError(f"ray (Hx {key[1]}, Hy {key[2]}, Px {r.data[2]}, Py {r.data[3]}) or its chief ray does not reach the image")
         if r.type == "OPDC":
@@ -364,6 +379,10 @@ class Evaluator:
             return float({"TRAR": math.hypot(dx, dy), "TRAX": dx, "TRAY": dy}[r.type])
         group = groups[k]
         ref = _group_reference(rows, group, entry, r.type, lambda m: traces[self._key(rows[m])])
+        if r.type in ANGULAR_GROUPS:
+            dl = entry["block"].l[i, -1] - ref[0]
+            dm = entry["block"].m[i, -1] - ref[1]
+            return float({"ANAC": math.hypot(dl, dm), "ANCX": dl, "ANCY": dm}[r.type])
         if r.type in ("TRAC", "TRCX", "TRCY"):
             dx, dy = entry["x"][i] - ref[0], entry["y"][i] - ref[1]
             return float({"TRAC": math.hypot(dx, dy), "TRCX": dx, "TRCY": dy}[r.type])
@@ -488,11 +507,17 @@ def _group_reference(rows, group: list[int], entry, kind: str, entry_of=None):
         # 组跨波长：每行取它自己那个波长的追迹
         entries = [entry_of(k) if entry_of is not None else entry for k in group]
         pick = [(e, e["index"][(float(rows[k].data[2]), float(rows[k].data[3]))]) for e, k in zip(entries, group)]
-        ok = np.array([bool(e["ok"][i]) for e, i in pick])
+        angular = kind in ANGULAR_GROUPS
+        ok = np.array([e["block"].error[i] == 0 if angular else bool(e["ok"][i]) for e, i in pick])
         if not ok.any():
             raise ValueError("no ray of this group reaches the image")
-        x = np.array([float(e["x"][i]) for e, i in pick])
-        y = np.array([float(e["y"][i]) for e, i in pick])
+        if angular:
+            x = np.array([e["block"].l[i, -1] for e, i in pick])
+            y = np.array([e["block"].m[i, -1] for e, i in pick])
+            mirrored = rows[group[0]].data[0] == 0.
+        else:
+            x = np.array([e["x"][i] for e, i in pick])
+            y = np.array([e["y"][i] for e, i in pick])
         ref = (0.0 if mirrored else float(np.average(x[ok], weights=w[ok])), float(np.average(y[ok], weights=w[ok])))
     else:
         idx = [entry["index"][(float(rows[k].data[2]), float(rows[k].data[3]))] for k in group]
