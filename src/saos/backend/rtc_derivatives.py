@@ -91,7 +91,10 @@ class Prescription:
                     continue
                 name = "curvature" if col == "radius" else col
                 if solve.kind == "Maximum":
-                    if lens.num_configs > 1:
+                    if lens.num_configs > 1 and (
+                        (surface.is_stop and lens.aperture_type == "FLOA")
+                        or self.system.items[self.indices[surface.index]].shape.links("semi_diameter")
+                    ):
                         raise NotImplementedError
                     continue
                 index = surface.index
@@ -359,6 +362,9 @@ class Prescription:
         }
 
     def radius(self, it, mode):
+        solve = it.surface.solves.get("semi_diameter")
+        if solve and solve.kind == "Maximum" and self.system.lens.num_configs > 1:
+            raise NotImplementedError
         if it.surface.semi_fixed or (
             "semi_diameter" in it.surface.solves and it.surface.solves["semi_diameter"].kind != "Maximum"
         ):
