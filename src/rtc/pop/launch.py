@@ -1,6 +1,7 @@
 """由 POP 输入束参数生成首面之前的标量或 Jones 场。"""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 from scipy.special import eval_genlaguerre, eval_hermite
@@ -126,6 +127,28 @@ def launch(settings: PopSettings, wavelength: float, index: float = 1.) -> BeamP
         raise ValueError("wavelength and incident index must be finite and positive")
     medium_wave = wavelength / index
     kind = settings.source
+    if kind == "File":
+        from .zbf import read_beam
+        if not settings.beam_file:
+            raise ValueError("POP file source requires a ZBF path")
+        beam, _ = read_beam(settings.beam_file, input_power=1., surface=settings.start)
+        f = beam.field
+        if not (math.isclose(f.wavelength_mm, medium_wave, rel_tol=1e-12)
+                and math.isclose(beam.index, index, rel_tol=1e-12)):
+            raise NotImplementedError("POP file launch at a different wavelength or medium")
+        intensity = abs(f.ex)**2
+        if f.ey is not None:
+            intensity += abs(f.ey)**2
+        power = intensity.sum()*f.dx*f.dy
+        if power <= 0:
+            raise ValueError("cannot launch an empty ZBF field")
+        scale = 1.
+        if settings.input_power is not None:
+            scale = math.sqrt(settings.input_power/power)
+        elif settings.peak_irradiance is not None:
+            scale = math.sqrt(settings.peak_irradiance/intensity.max())
+        return replace(beam, field=replace(f, ex=f.ex*scale, ey=None if f.ey is None else f.ey*scale,
+                                          input_power=power*scale**2))
     parameters = settings.parameters or (settings.waist if kind == "GaussianWaist" else ())
     nx, ny = settings.sampling
     if kind in ("Laguerre", "Multimode"):

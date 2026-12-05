@@ -76,3 +76,13 @@ def test_uses_prescribed_incident_polarization():
     expected = read_beam(POP / "sequential_jones/s4.zbf", input_power=1.)[0].field
     for component, reference in zip((actual.ex, actual.ey), (expected.ex, expected.ey)):
         assert np.linalg.norm(component-reference) < 1e-6*np.linalg.norm(reference)
+
+
+def test_pop_launches_the_power_and_jones_field_from_zbf():
+    settings = PopSettings(source="File", beam_file=POP / "polarized/s4.zbf", wave=2, end=1)
+    actual = propagate(POP / "space/space.zmx", settings)[0].field
+    native = read_beam(POP / "sources/file_control.zbf", input_power=1.)[0].field
+    assert actual.input_power == pytest.approx(np.sum(abs(native.ex)**2+abs(native.ey)**2)*native.dx*native.dy,
+                                               rel=1e-12)
+    for component, reference in zip((actual.ex, actual.ey), (native.ex, native.ey)):
+        assert np.linalg.norm(component-reference) < 1e-12*np.linalg.norm(reference)

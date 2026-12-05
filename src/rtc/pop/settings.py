@@ -3,6 +3,7 @@
 import math
 import operator
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -11,6 +12,7 @@ class PopSettings:
 
     polarization 打开时，jones 省略则使用镜头的已指定偏振态。
     parameters 沿用各输入束的 OpticStudio 参数顺序，GaussianWaist 省略参数时取 waist。
+    File 输入由 beam_file 指定，未给归一化量时沿用文件功率及偏振分量。
     peak_irradiance 按采样峰值归一化，input_power 按总功率归一化；两者均省略时峰值为 1。
     Multimode 通过 multimode_lines 接收 ZMM 指令。Laguerre 采用随软件发布的 Laguerre beam 模式。
     """
@@ -30,6 +32,7 @@ class PopSettings:
     input_power: float | None = None
     peak_irradiance: float | None = None
     jones: tuple[complex, complex] | None = None
+    beam_file: str | Path | None = None
     multimode_lines: tuple[str, ...] = ()
 
     def __post_init__(self):

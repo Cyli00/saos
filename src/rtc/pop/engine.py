@@ -50,7 +50,7 @@ def propagate(system, settings, *, end=None):
     if (system.lens.units != "MM" or system.has_pose or any(field_xy(system, settings.field))
             or any(it.type not in {"STANDARD", "PARAXIAL"} or it.reflect for it in system.items[:end])):
         raise NotImplementedError("POP surface transfer requires centered, on-axis, transmissive standard or paraxial surfaces in mm")
-    if settings.polarization and settings.jones is None:
+    if settings.source != "File" and settings.polarization and settings.jones is None:
         pol = system.lens.polarization
         if pol.unpolarized:
             raise NotImplementedError("unpolarized POP requires two independent incident Jones states")
