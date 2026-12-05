@@ -55,3 +55,20 @@ def test_slit_illumination_uses_measured_aperture_edges(tmp_path):
         path.write_text(slit["zmx"], encoding="utf-8")
         f_number = RtcBackend(path, standalone=True).operand("EFNO", 10, 2, [1., 0.])
         assert f_number == pytest.approx(slit["efno"], rel=1e-6)
+
+
+def test_single_obscured_cell_measures_projected_solid_angle():
+    source = json.loads((TRUTH / "iris_no_apertures.json").read_bytes())
+    records = json.loads((TRUTH.parent / "gaps" / "illumination-cells.json").read_bytes())
+    for field, x, y, clear_fno, masked_fno in records:
+        lens = zmx.parse_text(source["zmx"])
+        aperture = lens.surface(1)
+        aperture.aperture_code = 5
+        aperture.ap_min = aperture.ap_max = .06
+        areas = []
+        for dx, dy in ((20., 20.), (x, y)):
+            aperture.ap_dx, aperture.ap_dy = dx, dy
+            illumination = relative_illumination(lens, density=10, intervals=1, wave=2)
+            areas.append(illumination.projected_solid_angle[0 if field == 1 else 1])
+        blocked_area = np.pi / 4 * (clear_fno**-2 - masked_fno**-2)
+        assert areas[0] - areas[1] == pytest.approx(blocked_area, abs=1e-12, rel=1e-9)
