@@ -1,6 +1,7 @@
 """在真机 OpticStudio 上录离线回放用的真值。它是工具不是测试，pytest 不收集；改了处方、变体或录入项之后再跑。
 
     uv run python tests/record_truth.py cases [变体 ...]    → tests/fixtures/cases/truth.json，回放：tests/rtc/test_case_truth.py
+    uv run python tests/record_truth.py gaps [组名 ...]      → tests/fixtures/rtc/gaps/
     uv run python tests/record_truth.py geometry [变体 ...] → tests/fixtures/rtc/geometry/
     uv run python tests/record_truth.py surfaces2 [变体 ...] → tests/fixtures/rtc/surfaces2/
     uv run python tests/record_truth.py surfaces [变体 ...] → tests/fixtures/rtc/surfaces/
@@ -309,7 +310,7 @@ def _chosen(variants, names: list[str]):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("what", choices=["cases", "thermal", "geometry", "doublet", "optim", "rays", "wave", "surfaces", "polar", "utils",
-                                         "beams", "beams2", "modes", "surfaces2", "optim2"])
+                                         "beams", "beams2", "modes", "surfaces2", "optim2", "gaps"])
     parser.add_argument("variants", nargs="*", help="variant names (default: all)")
     parser.add_argument("--codev", action="store_true", help="also record the CODE V cross-check (wave, utils, beams2 or optim2)")
     args = parser.parse_args(argv)
@@ -334,6 +335,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.what == "surfaces" and (unknown := set(args.variants) - surface_truth.VARIANTS.keys()):
         parser.error(f"unknown surfaces: {sorted(unknown)}")
     recorders = []
+    if args.what == "gaps":
+        import gaps_truth
+
+        for name in dict.fromkeys(args.variants or gaps_truth.GROUPS):
+            if name not in gaps_truth.GROUPS:
+                parser.error(f"unknown gaps group {name}; choose from {list(gaps_truth.GROUPS)}")
+            recorders.append(gaps_truth.GROUPS[name])
     if args.what == "optim":
         import optim_constraint_truth
         import optim_solve_angles

@@ -48,7 +48,7 @@ INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
 ADMITTED_FILE = Path(__file__).with_name("rtc_admitted.json")
 # rtc 能算的操作数；参数约定同 OpticStudio 的评价函数（Int1、Int2、Hx、Hy、Px、Py…）
-RAY_OPERANDS = frozenset({"REAX", "REAY", "REAZ", "REAR", "REAA", "REAB", "REAC", "RANG", "RAID",
+RAY_OPERANDS = frozenset({"REAX", "REAY", "REAZ", "REAR", "REAA", "REAB", "REAC", "RANG", "RAID", "RAED",
                           "RAGX", "RAGY", "RAGZ", "RAGA", "RAGB", "RAGC"})
 # 三阶像差（波数，Int1 = 面，SPHA/COMA/ASTI/FCUR 的 0 为各面之和、DIST 的 0 为畸变百分比，Int2 = 波长）
 # 与近轴光线：rtc.seidel，同轴 Standard / Even Asphere 折射面
@@ -1563,9 +1563,11 @@ class RtcBackend(Backend):
         values = {"REAX": x, "REAY": y, "REAZ": z, "REAR": math.hypot(x, y), "REAA": l, "REAB": m, "REAC": n,
                   # 手册：RANG 是相对该面局部 z 轴的光线角（弧度）
                   "RANG": math.atan2(math.hypot(l, m), n)}
-        if op != "RAID":
+        if op not in ("RAID", "RAED"):
             return values[op]
-        if k > 0:
+        if op == "RAED":
+            d = np.array([l, m, n])
+        elif k > 0:
             d = np.array([block.l[ray, k - 1], block.m[ray, k - 1], block.n[ray, k - 1]])
         elif system.lens.ray_aiming == 0 or system.stop is None:
             try:
@@ -1574,13 +1576,11 @@ class RtcBackend(Backend):
                 raise _unsupported(f"rtc: {exc}") from exc
         else:
             raise _unsupported("RAID at surface 1 with ray aiming needs the aimed launch direction, which rtc does not expose")
-        if system.has_pose:
+        if op == "RAID" and system.has_pose:
             d = system.items[k].relative_pose[:3, :3].T @ d
         _, zx, zy = system.items[k].shape.sag(np.array([x]), np.array([y]))
         normal = np.array([-float(np.asarray(zx).ravel()[0]), -float(np.asarray(zy).ravel()[0]), 1.0])
-        cos = abs(float(np.dot(d, normal))) / (float(np.linalg.norm(d)) * float(np.linalg.norm(normal)))
-        # 手册：RAID 是入射光线与面法线的夹角（度），总为正
-        return math.degrees(math.acos(min(1.0, cos)))
+        return math.degrees(math.atan2(float(np.linalg.norm(np.cross(d, normal))), abs(float(d @ normal))))
 
     def sag(self, index: int, x: float, y: float) -> float | None:
         system = self._system(self._need_lens().primary_wave)
