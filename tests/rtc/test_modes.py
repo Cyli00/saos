@@ -165,3 +165,20 @@ def test_automatic_semi_diameters_for_decentred_pupils_and_fields(name):
                                 lambda w, hx, hy, px, py: trace(systems[w-1], px, py, hx, hy))
     for surface in lens.surfaces[1:]:
         assert sizes[surface.index] == pytest.approx(surface.semi_diameter, rel=0, abs=1e-9)
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("direct-*.json")))
+def test_uncached_plane_stop_replays_through_the_backend(name, tmp_path):
+    from saos.backend.rtc import RtcBackend
+
+    data = read(name)
+    path = tmp_path / "direct.zmx"
+    path.write_text(data["zmx"], encoding="utf8")
+    backend = RtcBackend(path, standalone=True)
+    assert not any("aiming" in note or "finite object" in note for note in backend.unverified())
+    for surf, rows in data["rays"].items():
+        expected = np.asarray(rows)
+        rays = backend.trace_batch(expected[:, :5], int(surf))
+        np.testing.assert_array_equal(rays.error, expected[:, 5])
+        np.testing.assert_array_equal(rays.vignette, expected[:, 6])
+        np.testing.assert_allclose(np.column_stack([getattr(rays, k) for k in "xyzlmn"]), expected[:, 7:], atol=1e-9, rtol=0)

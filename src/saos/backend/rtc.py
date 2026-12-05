@@ -318,7 +318,7 @@ class RtcBackend(Backend):
             out.append("backward theodolite fields")
         if lens.aperture_type == "FNO" and finite:
             out.append("image space F/# with a finite object distance")
-        if not self.standalone and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)):
+        if not self.standalone and not lens.direct_stop_aim and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)):
             if finite or lens.aperture_type == "OBNA":
                 out.append("finite object with ray aiming or coordinate transforms on an rtc copy")
             elif lens.ray_aiming == 1 and not (lens.aperture_type == "FLOA" and any(s.has_pose for s in lens.surfaces)):
@@ -641,6 +641,8 @@ class RtcBackend(Backend):
     def _changed(self, edit: bool = True, *, new_chief: int | None = None) -> None:
         self._systems.clear()
         self._view = None
+        if self.lens and self.lens.ray_aiming and self.lens.raw.get("RAIM", "").split()[-1:] == ["1"]:
+            self.lens.pupil_shift = ()
         if getattr(self, "_batch", False):
             # apply_values 里逐项改值时不重算，全部改完再算一次
             if edit:
@@ -763,24 +765,25 @@ class RtcBackend(Backend):
             out.append("apodized pupil: diffraction and relative illumination require reconciliation")
         if lens.field_type == "OP3" and math.isfinite(lens.surface(0).thickness):
             out.append("finite real image height: chief ray stopping residual")
+        iterative = lens.ray_aiming and not lens.direct_stop_aim
         if not self.standalone:
             return out
-        if math.isfinite(lens.surface(0).thickness) and (lens.ray_aiming or any(s.has_pose for s in lens.surfaces)):
+        if math.isfinite(lens.surface(0).thickness) and (iterative or any(s.has_pose for s in lens.surfaces)):
             out.append("finite object with ray aiming or coordinate transforms")
         if any(s.semi_variable for s in lens.surfaces):
             out.append("光阑半口径内存变量：AD 与优化终点待对账，导出只保留固定数值")
-        if lens.ray_aiming == 1:
+        if iterative and lens.ray_aiming == 1:
             out.append("paraxial ray aiming")
-        if lens.ray_aiming and lens.raw.get("RAIM", "").split()[-1:] != ["0"]:
+        if iterative and not lens.pupil_shift and lens.raw.get("RAIM", "").split()[-1:] != ["0"]:
             out.append("automatic pupil shift after lens edits requires recalibration")
-        if lens.ray_aiming == 2 and any(s.mirror for s in lens.surfaces[1:]):
+        if iterative and lens.ray_aiming == 2 and any(s.mirror for s in lens.surfaces[1:]):
             out.append("mirrors with real ray aiming (rays match OpticStudio on the truth cases only)")
         for surface in lens.surfaces[1:]:
             shape = geometry.make(surface)
             if not getattr(shape, "verified", False):
                 out.append(f"surface {surface.index} type {surface.type}")
         if any(s.index > 0 and not s.semi_fixed for s in lens.surfaces) and (
-                lens.ray_aiming or self._semi_sets_aperture() or any(s.has_pose for s in lens.surfaces)):
+                iterative or self._semi_sets_aperture() or any(s.has_pose for s in lens.surfaces)):
             out.append(AUTO_SEMI)
         if any(any(v.kind == "MarginalRayHeight" and v.zone == 0 for v in s.solves.values()) for s in lens.surfaces):
             out.append("paraxial marginal ray height solves")
@@ -796,7 +799,7 @@ class RtcBackend(Backend):
     def unreconciled(self, used) -> list[str]:
         """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         known = RECONCILED_OPERANDS
-        if self.lens and (any(s.has_pose for s in self.lens.surfaces) or (self.lens.ray_aiming and not self.lens.pupil_shift)):
+        if self.lens and (any(s.has_pose for s in self.lens.surfaces) or (self.lens.ray_aiming and not self.lens.direct_stop_aim and not self.lens.pupil_shift)):
             known = known - {"EXPP", "EXPD"}
         return sorted(set(used) - known)
 

@@ -253,6 +253,16 @@ class Lens:
         return clone
 
     @property
+    def direct_stop_aim(self) -> bool:
+        """关闭缓存、首个光学面为居中平面光阑时，近轴发射已命中瞄准点。"""
+        if not self.ray_aiming or self.aiming_cache or self.num_configs != 1 or any(self.pupil_shift):
+            return False
+        if len(self.surfaces) < 2 or any(s.has_pose for s in self.surfaces):
+            return False
+        first = self.surfaces[1]
+        return first.is_stop and first.type == "STANDARD" and first.curvature == 0 and not first.solves
+
+    @property
     def global_reference(self) -> int:
         """GLRS 第一列是全局参考面号。"""
         return int(self.raw.get("GLRS", "GLRS 1 0").split()[1])

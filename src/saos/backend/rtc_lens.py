@@ -136,7 +136,8 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
     lens.aiming_cache = options.get("cache", True)
     if "auto_pupil_shift" in options:
         lens.raw["RAIM"] = f"RAIM 0 {lens.ray_aiming} 1 {int(lens.aiming_cache)} 0 0 0 0 0 {int(options['auto_pupil_shift'])}"
-        lens.pupil_shift = (float(options.get("pupil_shift", [0, 0, 0])[2]), 0., 0., 0., 0., 0.)
+        if not options["auto_pupil_shift"]:
+            lens.pupil_shift = (float(options.get("pupil_shift", [0, 0, 0])[2]), 0., 0., 0., 0., 0.)
 
     obj = zmx.Surface(index=0, thickness=float(p["object"]["thickness"]), comment=p["object"]["comment"])
     lens.surfaces.append(obj)

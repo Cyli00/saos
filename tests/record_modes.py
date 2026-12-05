@@ -78,6 +78,32 @@ def settings(aperture, field, aiming):
     return p
 
 
+DIRECT_FIELDS = [(0, 0), (0, 1), (1, 0), (.26, .72), (-.6, .37), (.17, -.93)]
+DIRECT_PUPIL = [(0, 0), (0, 1), (0, -1), (1, 0), (-1, 0), (.001, .003), (.18, .47), (-.63, .35), (.58, -.74), (-.55, -.81)]
+
+
+def plane_stops():
+    for case in ("sequential", "iris", "reflective"):
+        for distance in (("inf", 85) if case == "sequential" else ("inf",)):
+            apertures = ("epd", "floa", "obna") if distance == 85 else ("epd", "floa")
+            for aperture, field, aim in product(apertures, ("angle", "object_height") if distance == 85 else ("angle",),
+                                                ("paraxial", "real") if distance == 85 else ("paraxial",)):
+                p = case_variants.base(case)
+                p["object"]["thickness"] = distance
+                for surface in p["surfaces"]:
+                    for key in ("stop", "aperture", "solves"):
+                        surface.pop(key, None)
+                height = {"sequential": 5, "iris": 10, "reflective": .2}[case]
+                radius = {"sequential": 4, "iris": 2.5, "reflective": 35}[case]
+                p["fields"] = {"type": field, "x": [0, .4*height, 0], "y": [0, 0, height], "normalization": "rectangular"}
+                p["aperture"] = {"type": {"epd": "entrance_pupil_diameter", "floa": "float_by_stop", "obna": "object_na"}[aperture]}
+                if aperture != "floa":
+                    p["aperture"]["value"] = 2*radius if aperture == "epd" else .05
+                p["ray_aiming"], p["ray_aiming_options"] = aim, {"cache": False}
+                p["surfaces"].insert(0, {"radius": "inf", "thickness": 2, "stop": True, "semi_diameter": radius})
+                yield f"direct-{case}-{aperture}-{distance}-{field}-{aim}", p
+
+
 def record(zos, names, ctx, trace_rows):
     cases = {name: settings(ap, ft, aim) for name, ap, ft, aim in variants()}
     p = settings("entrance_pupil_diameter", "angle", "off")
@@ -138,6 +164,7 @@ def record(zos, names, ctx, trace_rows):
         p["surfaces"][-1].pop("stop")
         p["surfaces"][stop-1]["stop"] = True
         cases[f"pupil-cone-{int(tele)}-{angle}-{stop}"] = p
+    cases.update(plane_stops())
     missing = set(names) - cases.keys()
     if missing:
         raise ValueError(f"unknown modes variants: {sorted(missing)}")
@@ -152,6 +179,10 @@ def record(zos, names, ctx, trace_rows):
         if name.startswith("pupil-"):
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
                      "operands": {op: ctx.op(op, 0, lens.primary_wave) for op in ("EXPP", "EXPD")}}
+        elif name.startswith("direct-"):
+            rows = [(w, *field, *pupil) for w, field, pupil in product(range(1, 4), DIRECT_FIELDS, DIRECT_PUPIL)]
+            truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
+                     "rays": {s: trace_rows(ctx, rows, s) for s in (1, ctx.surface(-1))}}
         else:
             rows = [(w, hx, hy, px, py) for w, (hx, hy), (px, py) in product(range(1, 4), FIELDS, PUPIL)]
             truth = {"source": f"OpticStudio 24.1 ZOS-API, {date.today()}", "zmx": lens_text,
