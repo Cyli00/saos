@@ -58,6 +58,8 @@ def _groups(zos, field, primary):
 
 
 def record(zos, names):
+    from record_ray_energy import record_energy
+
     if set(names) - set(NAMES):
         raise ValueError(f"unknown rays cases: {set(names) - set(NAMES)}")
     DEST.mkdir(parents=True, exist_ok=True)
@@ -130,7 +132,11 @@ def record(zos, names):
                                 data["operands"].append([op, sample, w, h, zos.operand(op, sample, w, h)])
             _save(DEST / f"{name}.json", data)
             _save(DEST / f"{name}_geometry.json", _geometry(zos, lens, fields, name, text_path))
+            record_energy(zos, lens, name, text_path)
+            if name not in ("mixed", "non_sequential"):
+                _save(DEST / f"{name}_focus.json", _focus_series(zos, lens, text_path))
             if name in ("sequential", "iris", "reflective"):
+                _save(DEST / f"{name}_auxiliary.json", _auxiliary(zos, lens))
                 _save(DEST / f"{name}_cardinal.json", _cardinal(zos, lens, name, folder))
                 if name == "sequential":
                     raw = case_variants.base(name)
@@ -145,7 +151,59 @@ def record(zos, names):
                 _save(DEST / f"{label}_cardinal.json", _cardinal(zos, zmx.parse(saved), label, folder))
             if name == "sequential":
                 _save(DEST / "illumination_slits.json", _illumination_slits(zos, folder))
+                _save(DEST / "sequential_biocular.json", _biocular(zos, folder))
             print(f"{name}: {len(data['analyses'])} analyses, {len(data['operands'])} operands", flush=True)
+
+
+def _auxiliary(zos, lens):
+    rows = []
+    for w in range(1, len(lens.active_wavelengths) + 1):
+        for surface in range(1, len(lens.surfaces)):
+            rows.append(["YNIP", surface, w, [], zos.operand("YNIP", surface, w, [])])
+        for ref in (0, 2):
+            for xy in ([2., 3.], [6., 4.], [0., 0.]):
+                rows.append(["SMIA", ref, w, xy, zos.operand("SMIA", ref, w, xy)])
+    return {"operands": rows}
+
+
+def _biocular(zos, folder):
+    raw = case_variants.base("sequential")
+    raw["configurations"] = [{"operand": "THIC", "params": [2], "values": [3., 5.]}]
+    zos.build(prescription.normalize(raw))
+    destination = folder / "biocular.zmx"
+    zos.export_native(destination)
+    rows = []
+    for w in (1, 2, 3):
+        for left, right in ((1, 2), (2, 1)):
+            for direction, xy in ((0, [0., 0.]), (0, [1., 2.]), (0, [-2., 1.]), (1, [.04, .02])):
+                for name in ("BIOC", "BIOD"):
+                    args = [w, direction, *xy]
+                    rows.append([name, left, right, args, zos.operand(name, left, right, args)])
+    return {"zmx": zmx.decode_zmx_bytes(destination.read_bytes()), "operands": rows}
+
+
+def _focus_series(zos, lens, text_path):
+    last = len(lens.surfaces) - 1
+    rows = []
+    for w in range(1, len(lens.active_wavelengths) + 1):
+        rows.append(["BSER", 0, w, [], zos.operand("BSER", 0, w, [])])
+    for name in ("EFLX", "EFLY"):
+        for first, end in ((1, last), (1, 2), (2, last - 1)):
+            rows.append([name, first, end, [], zos.operand(name, first, end, [])])
+    surface = zos.system.LDE.GetSurfaceAt(last - 1)
+    original = surface.Thickness
+    original_solve = surface.ThicknessCell.GetSolveData()
+    samples = []
+    try:
+        surface.ThicknessCell.MakeSolveFixed()
+        for offset in (-.1, -.05, 0., .05, .1):
+            surface.Thickness = original + offset
+            result = _analysis(zos, "StandardSpot", {}, text_path)
+            samples.append({"offset": offset, "spot": result["spot"], "text": result["text"]})
+    finally:
+        surface.Thickness = original
+        surface.ThicknessCell.SetSolveData(original_solve)
+    return {"operands": rows, "samples": samples}
 
 
 def _geometry(zos, lens, fields, case, text_path):
@@ -246,6 +304,9 @@ def _cardinal(zos, lens, case, folder):
     image = max(s.index for s in lens.surfaces)
     rows = []
     for w in range(1, len(lens.active_wavelengths) + 1):
+        if case in ("sequential", "iris", "reflective"):
+            for surface in range(1, image):
+                rows.append(["EFLA", surface, w, [], zos.operand("EFLA", surface, w, [])])
         for start, end in ((1, image), (1, 2), (2, image - 1)):
             for direction in (0, 1):
                 for item in range(12):
