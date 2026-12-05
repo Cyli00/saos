@@ -8,7 +8,7 @@ from ..registry import register
 from ..trace import trace
 from .diffraction import interpolate
 from .huygens import field_image
-from .transmission import _field
+from .sampling import field_xy
 
 
 def modulation_axes(image, pitch):
@@ -55,7 +55,9 @@ def _centroid(request, axis):
     if polarization or all_configurations:
         raise NotImplementedError("Huygens centroid supports the current configuration without polarization")
     system = request.system(request.int2)
-    hx, hy = _field(system, field)
+    if field != int(field):
+        raise ValueError(f"field {field} out of range")
+    hx, hy = field_xy(system, int(field))
     pixels = 16 << int(image)
     intensity, pitch = field_image(request.source, request.int2, int(field), 16 << int(pupil), pixels, 0.)
     chief = trace(system, [0.], [0.], hx, hy)

@@ -7,7 +7,7 @@ import numpy as np
 from ..firstorder import wfno
 from ..operands import Operands
 from ..registry import register
-from ..psf import _incoming_path
+from ..psf import incoming_path
 from ..trace import trace
 
 
@@ -42,7 +42,7 @@ def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
     if chief.error[0]:
         raise ValueError("chief ray cannot reach image surface")
     center = np.array([chief.x[0, -1], chief.y[0, -1], chief.z[0, -1]])
-    reference = chief.opl[0, -1] + chief.phase[0, -1] + _incoming_path(system, chief, hx, hy)[0]
+    reference = chief.opl[0, -1] + chief.phase[0, -1] + incoming_path(system, chief, hx, hy)[0]
     if reference_center is not None:
         center = np.asarray(reference_center, float)
     radius = pupil//2 - 1
@@ -60,7 +60,7 @@ def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
         direction = cosines * (system.items[-1].sign * abs(system.items[-1].n_after))
         if not len(direction):
             continue
-        path = rays.opl[ok, -1] + rays.phase[ok, -1] + _incoming_path(system, rays, hx, hy)[ok] - reference
+        path = rays.opl[ok, -1] + rays.phase[ok, -1] + incoming_path(system, rays, hx, hy)[ok] - reference
         path += np.sum((center-position)*direction, axis=1)
         amplitudes = np.sqrt(system.pupil_weight(u[ok], v[ok]))
         weights = amplitudes*np.exp(-2j*np.pi*path/lam)

@@ -5,7 +5,7 @@ from functools import partial
 import numpy as np
 
 from .. import kernel
-from ..psf import _incoming_path
+from ..psf import incoming_path
 from ..registry import register
 from ..trace import launched, trace
 from .sampling import field_xy, numbers, reaches
@@ -60,7 +60,7 @@ def _hit(request, name):
     if not reaches(rays, item.index, False)[0]:
         return 0.
     if name == "OPTH":
-        incoming = _incoming_path(system, rays, hx, hy)
+        incoming = incoming_path(system, rays, hx, hy)
         return (incoming[0] - (0. if system.finite_object else incoming[1])
                 + rays.opl[0, k] + rays.phase[0, k])
     if name in ("RETX", "RETY"):
@@ -109,7 +109,7 @@ def _plen(request):
     path = rays.opl[0] + rays.phase[0]
     if first:
         return path[_surface(system, last)] - path[_surface(system, first)]
-    incoming = _incoming_path(system, rays, hx, hy)
+    incoming = incoming_path(system, rays, hx, hy)
     return path[_surface(system, last)] + incoming[0] - (0. if system.finite_object else incoming[1])
 
 
