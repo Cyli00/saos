@@ -17,6 +17,11 @@ class Pilot:
             raise ValueError("invalid pilot waist, position or Rayleigh range")
 
     @property
+    def phase_radius(self):
+        """导引束的物理波前半径，腰面为平面。"""
+        return self.position + self.rayleigh**2/self.position if self.position else math.inf
+
+    @property
     def reference_radius(self):
         return self.position if abs(self.position) > self.rayleigh else math.inf
 

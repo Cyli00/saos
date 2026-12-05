@@ -44,3 +44,12 @@ def test_zbf_units_and_jones_components(tmp_path, case, units, text_format):
             assert getattr(actual.field, key) is None
         else:
             np.testing.assert_allclose(getattr(actual.field, key), expected, rtol=1e-14, atol=0.)
+
+
+def test_pilot_phase_radius_and_sampling_reference():
+    waist, _ = read_beam(ROOT / "space/s1.zbf", input_power=1.)
+    assert waist.pilot_x.phase_radius == np.inf
+    near, _ = read_beam(ROOT / "space/s2.zbf", input_power=1.)
+    p = near.pilot_x
+    assert 1/p.phase_radius == pytest.approx((1/complex(p.position, p.rayleigh)).real)
+    assert p.reference_radius == np.inf

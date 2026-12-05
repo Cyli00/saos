@@ -90,6 +90,8 @@ def _read_zbf(path, input_power):
             raise ValueError("invalid ZBF pilot beam position")
         count = nx * ny * (1 + polarized)
         if ascii_file:
+            if os.fstat(stream.fileno()).st_size < 4*count:
+                raise ValueError("text ZBF is too short for its dimensions")
             samples = np.fromiter((float(word) for word in tokens), dtype=np.float64, count=2*count).view(np.complex128)
             if next(tokens, None) is not None:
                 raise ValueError("extended text ZBF payload")
