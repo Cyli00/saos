@@ -93,6 +93,36 @@ def _angular_moment(field, components, x, y, center, power, code, extra):
     return _signed_root(raw)
 
 
+def _encircled_radius(radius, weights, width, fraction):
+    high = 1.02*float(radius.max())
+    if fraction <= 0. or fraction >= 1.:
+        return 0. if fraction <= 0. else high
+    order = np.argsort(radius, axis=None)
+    distances = radius.ravel()[order]
+    mass = weights.ravel()[order]
+    power = np.r_[0., np.cumsum(mass)]
+    first = np.r_[0., np.cumsum(distances*mass)]
+    low = previous = low_power = 0.
+    high_power = 1.
+    # 真机固定两端能量为 0、1，假位法最多 1000 步；半径零处的半像元能量只在中间求值时计入。
+    for _ in range(1000):
+        current = low+(high-low)*(fraction-low_power)/(high_power-low_power)
+        if current == 0.:
+            return math.nan
+        if abs(current-previous) < 1e-4*current:
+            break
+        a, b = np.searchsorted(distances, (current-width/2, current+width/2))
+        enclosed = power[a]+((current+width/2)*(power[b]-power[a])-(first[b]-first[a]))/width
+        if enclosed == fraction:
+            break
+        if enclosed > fraction:
+            high, high_power = current, enclosed
+        else:
+            low, low_power = current, enclosed
+        previous = current
+    return current
+
+
 def _fiber(plane, receiver):
     return pop_fiber_overlap(plane.field, gaussian_receiver(plane.field, *receiver))
 
@@ -163,13 +193,9 @@ def pop_data(plane, code, extra=0., *, receiver_waists=None, beam_center=(0., 0.
     if code in (40, 41, 42, 50, 51, 52):
         center = ((cx, cy), (0., 0.), (-beam_center[0], -beam_center[1]))[code % 10]
         radius = np.hypot(x-center[0], y-center[1])
-        if code >= 50:
-            if extra <= 0:
-                return 0.
-            if extra >= 1:
-                return 1.02*np.max(radius)
-            raise NotImplementedError("inverse POP encircled-energy sampling has not been reconciled")
         width = math.hypot(field.dx, field.dy)
+        if code >= 50:
+            return _encircled_radius(radius, weights, width, extra)
         return np.sum(weights*np.clip(.5+(extra-radius)/width, 0., 1.))
     return 0.
 
@@ -193,7 +219,7 @@ def _requested_plane(request, field):
 
     settings = _settings_for(request, field)
     system = request.system(settings.wave)
-    plane = propagate(system, settings, end=request.int1 or getattr(settings, "end", None))[-1]
+    plane = propagate(system, settings, end=request.int1 or settings.end)[-1]
     return plane, settings, system
 
 

@@ -21,10 +21,6 @@ def test_pop_operands_from_opticstudio_fields(case):
             actual = pop_pixel(plane, code, pixel)
             assert actual == pytest.approx(expected, rel=1e-12, abs=1e-13), (row["surface"], code, pixel)
         for code, extra, expected in row["POPD"]:
-            if code in (50, 51, 52) and 0 < extra < 1:
-                with pytest.raises(NotImplementedError, match="inverse POP"):
-                    pop_data(plane, code, extra)
-                continue
             actual = pop_data(plane, code, extra, receiver_waists=record["receiver_waists"])
             if code == 29 and abs(expected) < 1e-8:
                 # 有符号平方根使数值噪声放大；在原二阶矩单位内比较。
@@ -81,3 +77,13 @@ def test_default_pop_settings_and_unreadable_sidecar(tmp_path):
     with pytest.raises(SaosError) as error:
         backend.operand("POPI", 0, 2, [1, 0, 528])
     assert error.value.code == ErrorCode.BACKEND_UNSUPPORTED
+
+def test_inverse_energy_native_stopping_rule():
+    truth = json.loads((TRUTH / "controls" / "energy.json").read_bytes())
+    plane, _ = read_beam(TRUTH / "focusing" / "s1.zbf", input_power=1.)
+    for fraction, radius in truth["fraction_radius"]:
+        actual = pop_data(plane, truth["code"], fraction)
+        if radius is None:
+            assert np.isnan(actual)
+        else:
+            assert actual == pytest.approx(radius, rel=1e-9, abs=1e-13), fraction
