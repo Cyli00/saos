@@ -105,3 +105,20 @@ def test_custom_gradium_catalog_survives_native_rewrite(tmp_path):
             saved = zmx.parse(dest)
             assert saved.gradium_file == filename
             assert saved.coating_file == lens.coating_file
+
+
+@pytest.mark.parametrize("file", sorted(DATA.glob("*.json")), ids=lambda f: f.stem)
+def test_gradient_index_operands_on_both_faces(file, tmp_path):
+    record = json.loads(file.read_bytes())
+    lens = zmx.parse_text(record["zmx"])
+    path = tmp_path / "index.zmx"
+    for sample in (record["indices"], *record.get("index_probes", [])):
+        lens.surface(1).thickness = sample["thickness"]
+        for k, semi in enumerate(sample["semi"], 1):
+            lens.surface(k).semi_diameter = semi
+            lens.surface(k).semi_fixed = True
+        rtc_lens.write(lens, path)
+        backend = RtcBackend(path, standalone=True, glass_dir=DATA / "catalog")
+        for wave, expected in enumerate(sample["values"], 1):
+            measured = [backend.operand(f"I{point}VA", 1, wave, []) for point in range(1, 7)]
+            np.testing.assert_allclose(measured, expected, rtol=0, atol=1e-9)

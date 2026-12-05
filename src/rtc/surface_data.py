@@ -160,3 +160,27 @@ for _name, _summary in {
     "QSLP": "二元二型面的方向相位斜率统计（波/镜头单位）",
 }.items():
     register(_name, summary=_summary, reconciled=_name != "DCRV")(partial(_surface_data, name=_name))
+
+
+def _gradient_index(request, point):
+    from .grin import KINDS, analytic_gradient
+
+    items = request.system(request.int2).items
+    if not 1 <= request.int1 < len(items):
+        raise ValueError("gradient index sampling requires a surface with an exit")
+    front, back = items[request.int1-1:request.int1+1]
+    if front.type not in KINDS:
+        raise NotImplementedError(f"gradient index samples for {front.type}")
+    radius = max(front.semi, back.semi)
+    x, y = ((0., 0.), (0., radius), (radius, 0.))[point % 3]
+    face = front if point < 3 else back
+    z = float(face.shape.sag(x, y)[0]) + (0. if point < 3 else front.thickness)
+    value = analytic_gradient(front.shape.profile, x, y, z)[0]
+    if not np.isfinite(value):
+        raise ValueError("gradient index is undefined at the requested point")
+    return value
+
+
+for _point, _where in enumerate(("front vertex", "front +y", "front +x", "rear vertex", "rear +y", "rear +x")):
+    register(f"I{_point+1}VA", summary=f"Gradient index at the {_where}. Surf, Wave.", reconciled=True)(
+        partial(_gradient_index, point=_point))
