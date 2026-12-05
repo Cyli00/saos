@@ -429,7 +429,7 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
             lines.append(f"  PARM {n} {_num(s.params[n])}")
             if n in s.variable_params:
                 lines.append(f"  VPAR {n}")
-        lines.append(f"  DISZ {_num(s.thickness)}")
+        lines.append(f"  DISZ {_num(lens.thickness(s.index, lens.current_config))}")
         if "VDSZ" in s.raw:
             # 厚度变量：OpticStudio 存盘写成单独的 VDSZ 行（rtc fixtures/rounds 里所见）
             lines.append("  VDSZ 0 0")
@@ -498,4 +498,14 @@ def _config_line(row) -> str:
 
 def write(lens, path, title: str | None = None, carried: dict[str, list[str]] | None = None) -> None:
     """按 OpticStudio 的存盘编码（UTF-16LE + BOM）写出。"""
-    path.write_bytes(BOM + dump(lens, title, carried).encode("utf-16-le"))
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+
+    data = BOM + dump(lens, title, carried).encode("utf-16-le")
+    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        saved = Path(file.name)
+    try:
+        saved.write_bytes(data)
+        saved.replace(path)
+    finally:
+        saved.unlink(missing_ok=True)

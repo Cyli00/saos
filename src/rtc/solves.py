@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass, replace
 
@@ -282,15 +283,17 @@ def apply(surface, column, value):
 
 
 def _opd_thickness(system, index, solve):
-    import copy
-
+    import numpy as np
     from scipy.optimize import root_scalar
 
-    from .psf import opd_rays
+    from .psf import opd_from_trace
     from .system import OpticalSystem
+    from .trace import trace
 
-    if not 0 < abs(solve.zone) <= 1:
-        raise ValueError("OPD solve requires a nonzero pupil zone between -1 and 1")
+    if solve.zone == 0:
+        raise NotImplementedError("zero-zone OPD compares the chief ray to itself and cannot determine a thickness")
+    if abs(solve.zone) > 1:
+        raise ValueError("OPD solve requires a pupil zone between -1 and 1")
     lens = copy.deepcopy(system.lens)
     surface = lens.surface(index)
 
@@ -298,10 +301,12 @@ def _opd_thickness(system, index, solve):
         surface.thickness = thickness
         trial = OpticalSystem(lens, wavelength_um=system.wavelength, config=system.config,
                               glasses=system.glasses, media=system._media, allow_unverified=system.allow_unverified)
-        opd, ok = opd_rays(trial, 0, solve.zone)
-        if not ok[0]:
+        block = trace(trial, [0, 0], [0, solve.zone])
+        # OpticStudio 的厚度解使用完整光路，中央遮挡不会去掉参考主光线。
+        opd, ok = opd_from_trace(trial, replace(block, vig=np.zeros_like(block.vig)), experimental=True)
+        if not ok[1]:
             raise ValueError("OPD solve cannot trace its reference and pupil rays")
-        return float(opd[0]) / (system.wavelength * 1e-3) - solve.value
+        return float(opd[1]) / (system.wavelength * 1e-3) - solve.value
 
     t = surface.thickness
     if abs(residual(t)) < 1e-10:
@@ -319,6 +324,8 @@ def _pupil_position(system, k):
         raise NotImplementedError("pupil position solve requires angular or object-height fields")
     scale = system._field_scale()[1]
     if not scale:
-        raise NotImplementedError("pupil position solve without a field scale")
+        system = copy.copy(system)
+        system.lens = replace(system.lens, fields=[(0., 1., 1.)])
+        scale = 1.
     ray = trace(system, 0, 0, 0, 0.01 / scale)
     return ray.z[0, k] - ray.y[0, k] * ray.n[0, k] / ray.m[0, k]

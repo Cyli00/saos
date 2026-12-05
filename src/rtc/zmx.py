@@ -135,7 +135,7 @@ class MCEOperand:
     def solve_code(self) -> int:
         """求解码：0 固定、1 变量、2 结构拾取；热跟随的码随结构数变（见 :attr:`Lens.thermal_code`）。"""
         code = int(self.solve[0]) if self.solve and isfinite(self.solve[0]) else 0
-        return 2 if code > 2 and code == 1 + self.source_config else code
+        return 2 if code > 2 and len(self.solve) > 3 and code == 1 + self.solve[3] else code
 
     @property
     def param(self) -> int:
@@ -233,11 +233,11 @@ class Lens:
         return self._cells.get((op, surface, param, config))
 
     def pickup_cell(self, cell: MCEOperand) -> MCEOperand:
-        """按原生配置号和行号找到拾取源，支持引用另一面的同类数据。"""
+        """按原生配置号和行号找到拾取源；数值可跨列，玻璃引用玻璃。"""
         from .thermal import ThermalUnsupported
 
         rows = self.row_keys()
-        if len(cell.solve) < 7 or not isfinite(cell.solve[4]) or not float(cell.solve[4]).is_integer():
+        if len(cell.solve) < 7 or not all(float(v).is_integer() for v in cell.solve[3:5]) or not all(isfinite(v) for v in cell.solve[5:7]):
             raise ThermalUnsupported(f"invalid {cell.op} pickup record")
         row = int(cell.solve[4])
         if not 1 <= row <= len(rows) or not 1 <= cell.source_config <= self.num_configs:

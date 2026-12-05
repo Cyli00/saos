@@ -63,10 +63,15 @@ def test_pickup_source_row_and_maximum_across_configurations(tmp_path):
         backend.set_param("config.1.1", source)
         backend.select_configuration(config)
         assert [backend.get_param(k) for k in row["keys"]] == pytest.approx(want, abs=1e-9)
+    backend.select_configuration(2)
     backend.save_as(tmp_path / "back.zmx")
     backend = RtcBackend(tmp_path / "back.zmx", standalone=True)
-    backend.select_configuration(2)
+    assert backend.current_configuration() == 2
     assert backend.get_param("1.thickness") == pytest.approx(11.85)
+    backend.select_configuration(1)
+    backend.set_param("2.thickness", 7)
+    backend.select_configuration(2)
+    assert backend.get_param("1.thickness") == pytest.approx(5.85)
 
 
 def test_replacing_a_solve_and_refusing_a_cycle_are_atomic(tmp_path):
