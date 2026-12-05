@@ -82,6 +82,25 @@ def _indices(zos):
             "values": [[zos.operand(f"I{j}VA", 1, wave, []) for j in range(1, 7)] for wave in (1, 2, 3)]}
 
 
+def _gradium_axes(zos):
+    row = zos.system.LDE.GetSurfaceAt(1)
+    columns = zos.zosapi().Editors.LDE.SurfaceColumn
+    for parameter in (4, 5, 6, 7):
+        row.GetSurfaceCell(getattr(columns, f"Par{parameter}")).DoubleValue = 0.
+    zos.system.SystemData.Wavelengths.AddWavelength(.58756, 1.)
+    indices = {}
+    for name in ("G14SFP", "G14SFN"):
+        row.Material = name
+        if str(row.Material) != name:
+            raise ValueError(f"OpticStudio rejected Gradium glass {name}")
+        samples = []
+        for fraction in (0., .23, .57, .89, 1.):
+            row.GetSurfaceCell(columns.Par2).DoubleValue = fraction*5.8
+            samples.append([fraction, *(zos.operand("I1VA", 1, w, []) for w in (1, 2, 3, 4))])
+        indices[name] = samples
+    return indices
+
+
 def record(zos, name, directory=FIXTURES, *, steps=None):
     """从公开 ZOS-API 保存的镜头重载采样，各步长使用同一母本和相同的归一化光线。"""
     directory = Path(directory)
@@ -115,3 +134,10 @@ def record(zos, name, directory=FIXTURES, *, steps=None):
             dest = folder / f"{stem}.json"
             dest.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8")
             dest.replace(directory / dest.name)
+            if name == "gradium":
+                zos.load(native)
+                probes = directory / "probes"
+                probes.mkdir(exist_ok=True)
+                sample = folder / "gradium-axial-indices.json"
+                sample.write_text(json.dumps(_gradium_axes(zos), allow_nan=False) + "\n", encoding="utf-8")
+                sample.replace(probes / sample.name)

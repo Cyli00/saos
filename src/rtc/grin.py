@@ -77,7 +77,7 @@ def analytic_gradient(p, x, y, z):
     elif kind == 8:
         tx, ty = p[6], p[7]
         tz = np.sqrt(1.-tx*tx-ty*ty)
-        q = (tx*(x-p[4])+ty*(y-p[5])+tz*z+p[2])/p[ZMAX]
+        q = (tx*(x-p[4])+ty*(y-p[5])+tz*(z+p[2]))/p[ZMAX]
         slope = 1./p[ZMAX]
         if q.real < 0. or q.real > 1.:
             cap = int(p[8].real)
@@ -182,6 +182,11 @@ def profile(surface, wave, folder, profile_file="PROFILE.GRD"):
                 raise ValueError(f"{name}: invalid Sellmeier coefficients")
             start = SELLMEIER+8*j
             p[start:start+size] = [float(v) for v in row]
+    if kind == 8:
+        from .gradium import fit_profile
+
+        p[RADIAL:RADIAL+12] = fit_profile(p[RADIAL:RADIAL+12], p[SELLMEIER:].reshape(6, 8), p[WAVE2], p[REF2])
+        p[SPECTRAL] = 0.
     if kind == 6:
         rows = _records(folder, "GLC.DAT", name, 21)
         w2 = (1000.*wave)**2
