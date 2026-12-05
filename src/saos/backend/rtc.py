@@ -163,6 +163,7 @@ class _Source:
 
     def __init__(self, backend: "RtcBackend"):
         self.backend = backend
+        self.pop_settings = backend.pop_settings
 
     def lens_view(self):
         return self.backend._lens_view()
@@ -192,18 +193,20 @@ class _Source:
 class RtcBackend(Backend):
     """一份镜头在 rtc 里的内存模型。model 是同一镜头的 ZosBackend.describe_model(None)；给出时逐项核对。
     freeze_solves=False 时镜头带有 rtc 不重算的求解就拒绝改参数，True 时这些求解保持存盘时的值。
+    pop_settings 可给出 rtc.pop.PopSettings 以指定 POPD、POPI 和 FICP 的源场、采样与接收模。
     An in-memory rtc model of one lens. model is ZosBackend.describe_model(None) of the same lens and is compared
     item by item. With freeze_solves False, parameter changes are refused while the lens holds solves rtc does not
     recompute; with True those solved values stay as saved."""
 
     def __init__(self, path: Path | None, model: dict[str, Any] | None = None, *, glass_dir: Path | None = None,
-                 freeze_solves: bool = False, standalone: bool = False):
+                 freeze_solves: bool = False, standalone: bool = False, pop_settings=None):
         from rtc import zmx
         from rtc.material import GlassCatalog, MaterialInvalid, MaterialUnsupported
 
         # standalone：SAOS_BACKEND=rtc 的实例自己持有镜头（处方搭建、读写 .zmx），没有 OpticStudio 可对照；
         # 按手册定义实现、未对账的路径照算，用到的列进 unverified()
         self.standalone = bool(standalone)
+        self.pop_settings = pop_settings
         # standalone 镜头改过、还没存盘
         self._dirty = False
         # 本次脚本用到的操作数，provenance() 取走后清空
