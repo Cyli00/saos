@@ -405,13 +405,8 @@ class OpticalSystem:
         if self.finite_object and self.lens.ray_aiming != 1:
             rx, ry = self._marginal_stop_hits()
             return px * rx, py * ry
-        if self.lens.aperture_type in ("EPD", "FNO") or self.allow_unverified:
-            semi = self.stop_radius()
-            return px * semi, py * semi
-        na = self.lens.aperture_value
-        bx = self.pupil_transfer("x")
-        by = self.pupil_transfer("y")
-        return -px * bx * na, -py * by * na
+        semi = self.stop_radius()
+        return px * semi, py * semi
 
     def stop_radius(self) -> float:
         """EPD / FNO 系统的光阑半径：主波长的轴上实际边缘光线在光阑面的高度（见 :meth:`aim_target`），算一次后缓存。"""
@@ -466,16 +461,9 @@ class OpticalSystem:
 
         if self.lens.ray_aiming == 1:
             return self._paraxial_stop_height()
-        r = self.pupil_radius()
-        if not self.finite_object:
-            y0, z0, d = r, 0.0, np.array([0.0, 0.0, 1.0])
-        else:
-            z_ep, _ = self.entrance_pupil()
-            if not np.isfinite(z_ep):
-                raise NotImplementedError("入瞳在无穷远（物方远心）时没有边缘光线定义")
-            z0, y0 = -self.object_thickness, 0.0
-            d = np.array([0.0, r, z_ep - z0])
-            d = d / np.linalg.norm(d)
+        if self.finite_object:
+            return abs(self._marginal_stop_hits()[1])
+        z0, y0, d = 0., self.pupil_radius(), np.array([0., 0., 1.])
         _, y = stop_hits(self, np.array([0.0]), np.array([y0]), np.array([z0]), d[None, :])
         value = abs(float(y[0]))
         if not np.isfinite(value):

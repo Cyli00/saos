@@ -51,12 +51,13 @@ def test_finite_conjugate_rays(name):
         np.testing.assert_allclose((op.expp(), op.expd()), [data["operands"][key] for key in ("EXPP", "EXPD")], atol=0, rtol=1e-9)
 
 
-@pytest.mark.parametrize("name", ["vignetting", "object_na-distance--30", "float_by_stop-distance-0", "tele-working_f_number", "tele-object_cone_angle",
+@pytest.mark.parametrize("name", ["entrance_pupil_diameter-angle-real", "object_na-object_height-real", "object_na-angle-paraxial",
+                                  "vignetting", "object_na-distance--30", "float_by_stop-distance-0", "tele-working_f_number", "tele-object_cone_angle",
                                   "object_cone_angle", "working_f_number", "paraxial_image_height-radial-85",
                                   "paraxial_image_height-radial-inf", "real_image_height-radial-85", "real_image_height-radial-inf"])
 def test_off_table_launch_derivatives(name):
     lens = zmx.parse_text(read(name)["zmx"])
-    system = OpticalSystem(lens, lens.active_wavelengths[0][0])
+    system = OpticalSystem(lens, lens.active_wavelengths[0][0], allow_unverified=bool(lens.ray_aiming))
     var = adtrace.Variable(0, "curvature")
     value = var.value(system)
     px, py, hx, hy = [.31, -.6], [-.47, .72], [.5, .26], [0, .72]
