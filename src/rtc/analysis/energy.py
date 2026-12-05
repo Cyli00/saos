@@ -244,10 +244,10 @@ def _mtf(request, name):
     f = int(f)
     s, t = geometric_mtf(request.lens, frequency, field=f, wave=request.int2, sample_size=16 << request.int1,
                          diffraction_limit=not no_scale)[f]
-    return {"GMTS": s, "GMTT": t, "GMTA": (s+t)/2}[name]
+    return {"GMTS": s, "GMTT": t, "GMTA": (s+t)/2, "GMTN": min(s, t), "GMTX": max(s, t)}[name]
 
 
-for _name in ("GMTA", "GMTS", "GMTT"):
+for _name in ("GMTA", "GMTS", "GMTT", "GMTN", "GMTX"):
     register(_name, reconciled=True, summary="几何 MTF。Int1 采样、Int2 波长、Data 视场/频率/禁用衍射缩放/方格")(partial(_mtf, name=_name))
 
 

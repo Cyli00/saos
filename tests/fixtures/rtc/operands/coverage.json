@@ -323,6 +323,10 @@
       "XDGT",
       "XDLT",
       "XDVA"
+    ],
+    "geometric MTF extrema": [
+      "GMTN",
+      "GMTX"
     ]
   },
   "parallel": {
@@ -398,8 +402,6 @@
       "FOUC",
       "FREZ",
       "GAOI",
-      "GMTN",
-      "GMTX",
       "GPIM",
       "GPRT",
       "GPRX",

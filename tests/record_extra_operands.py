@@ -65,6 +65,7 @@ def record(zos):
 
 
     record_surfaces(zos)
+    record_frequency_and_gradient(zos)
 
 def record_surfaces(zos):
     import json
@@ -110,3 +111,37 @@ def record_surfaces(zos):
                                 capture(n,s,mode,[x,y,0,0,0,0])
                 _save(folder / (path.stem + ".json"), {"case":case,"variant":kind,"rows":rows,
                       **({"zmx":decode_zmx_bytes(path.read_bytes())} if kind == "extended" else {})})
+
+
+def record_frequency_and_gradient(zos):
+    folder = DEST / "diagnostics"
+    folder.mkdir(parents=True, exist_ok=True)
+    for case in ("sequential", "iris"):
+        path = CASES / f"{case}.zmx"
+        zos.load(path)
+        rows = []
+        def capture(n, i, j, d):
+            v = zos.operand(n, i, j, d)
+            rows.append([n,i,j,d,v if math.isfinite(v) else None])
+        for w,f in ((1,1), (2,2)):
+            for pitch in (0., 1., 2.):
+                for freq in (1., 5., 10., 15.625, 31.25, 62.5, 125., 250.):
+                    for n in ("MTHS","MTHT"):
+                        capture(n,1,w,[f,freq,0,0,pitch])
+            for freq in range(5,306,10):
+                for n in ("MTFS","MTFT"):
+                    for grid in (0,1):
+                        capture(n,1,w,[f,freq,grid,0])
+                for n in ("MSWS","MSWT"):
+                    capture(n,1,w,[f,freq])
+        _save(folder / (case+".json"), {"case":case,"rows":rows})
+        row = zos.system.LDE.GetSurfaceAt(1)
+        row.ChangeType(row.GetSurfaceTypeSettings(zos.zosapi().Editors.LDE.SurfaceType.Gradient1))
+        for param,val in (("par2",1.62),("par3",-.003)):
+            zos.set_param("1."+param,val)
+        rows = []
+        for w in (0,1,2):
+            for n in ("DLTN","GRMN","GRMX","LPTD",*(f"I{i}{suffix}" for i in range(1,7)
+                                                        for suffix in ("GT","LT","VA"))):
+                capture(n,1,w,[])
+        _save(folder / (case+"-gradient.json"), {"case":case,"surface":1,"par2":1.62,"par3":-.003,"rows":rows})
