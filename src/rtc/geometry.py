@@ -154,6 +154,10 @@ WP5 的正负 72 mm 变体另覆盖有限旋转半径与 Zernike 叠加。
 在顶点平面求交，按偶次非球面的局部斜率折射。参数 1–8 与 Even Asphere 相同。
 Fresnel 放在双胶合的第一面或第二面时，实光线都与 OpticStudio 一致。
 第二面在会聚光束中引入的光程积分尚未对账，波前计算报 `NotImplementedError`。
+XFRESNEL、CFRESNEL 与 GEN_FRES 的 1–8 项均定义基底，CFRESNEL 只依赖 y。
+XFRESNEL 的刻面斜率取基底斜率与第二组偶次系数斜率之和；CFRESNEL 和 GEN_FRES
+分别只取刻面圆柱和归一化 XY 多项式的斜率。三种曲面基底 Fresnel 都有第一、第二面真机样本。
+
 
 ## `.zmx` 字段 ↔ 数据模型
 
@@ -220,7 +224,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import dual as D
-from . import forbes, freeform, grating, implicit, kernel, ruled_grating, surface_series, zernike_sag
+from . import facets, forbes, freeform, grating, grid_surface, implicit, kernel, ruled_grating, sampled, surface_series, zernike_sag, zoned
 from .zmx import Surface, TiltDecenter
 
 
@@ -601,10 +605,7 @@ class QFreeform(Implicit):
     limit = freeform.MAX_POWER
 
     def power(self):
-        power = super().count()
-        if power > 4:
-            raise NotImplementedError("Q-type freeform above radial power 4")
-        return power
+        return super().count()
 
     def count(self):
         p = self.power()
@@ -623,7 +624,7 @@ class QFreeform(Implicit):
         return super().links(field, param)
 
     def vertex_curvature(self, axis):
-        amplitude = self.surface.params.get(self.first, 0.0) if self.power() == 4 else 0.0
+        amplitude = freeform.curvature_amplitude(self.surface.params, self.power())
         radius = self.radius()
         return self.surface.curvature + 2 * amplitude / (radius * radius)
 
@@ -949,6 +950,44 @@ class ParaxialXY(Shape):
         return 0.
 
 
+class RetroReflect(Shape):
+    kind = "RETROREF"
+    mode = kernel.RETRO
+    verified = True
+    analytic_paraxial = True
+
+    def row(self):
+        return np.zeros(surface_series.COEFF)
+
+    def links(self, field, param=0):
+        return []
+
+    def vertex_curvature(self, axis):
+        return 0.
+
+
+class RayMatrix(RetroReflect):
+    real_paraxial_operand = True
+    kind = "ABCDSURF"
+    mode = kernel.ABCD
+    opd_supported = False
+    real_paraxial_step = True
+
+    def row(self):
+        return np.concatenate((super().row(), [self.surface.params.get(i, 0.) for i in range(1, 9)]))
+
+    def links(self, field, param=0):
+        return [(surface_series.COEFF+param-1, 1.)] if field == "param" and 1 <= param <= 8 else []
+
+    def paraxial(self, height, slope, before, after, axis):
+        start = 1 if axis == "x" else 5
+        a, b, c, d = (self.surface.params.get(i, 0.) for i in range(start, start+4))
+        u = before*slope
+        q = (c*height+d*u)/after
+        ratio = before/after
+        return a*height+b*u, q*ratio/D.sqrt(1.+(1.-ratio*ratio)*q*q)
+
+
 class PhaseSurface:
     diffractive = True
     mode = kernel.DIFFRACT
@@ -992,6 +1031,260 @@ class Binary2(PhaseSurface, ExtendedAsphere):
         params = self.surface.params
         radius = self.radius()
         return -wavelength_um * 1e-3 / np.pi * params.get(0, 1.) * params.get(15, 0.) / (radius * radius)
+
+
+class OddCosine(Shape):
+    kind = "ODDCOSIN"
+    mode = kernel.ASPHERE
+    analytic_paraxial = True
+    verified = True
+
+    def row(self):
+        params = self.surface.params
+        n = params.get(29, 0.)
+        if not 0 <= n <= 6 or n != int(n):
+            raise ValueError("Odd Cosine requires 0 to 6 cosine terms")
+        row = np.zeros(surface_series.COEFF + 16 + int(n)*4)
+        row[:kernel.ROW] = super().row()
+        row[kernel.HAS_XY] = 1.
+        row[surface_series.BASIS] = sampled.COSINE
+        row[surface_series.COUNT] = n
+        row[surface_series.RADIUS] = params.get(30, 0.)
+        row[surface_series.COEFF:] = [params.get(j, 0.) for j in (*range(13, 29), *range(31, 31+int(n)*4))]
+        return row
+
+    def links(self, field, param=0):
+        if field == "param":
+            if 13 <= param <= 28:
+                return [(surface_series.COEFF+param-13, 1.)]
+            if param == 29:
+                raise ValueError("cosine term count is discrete")
+            if param == 30:
+                return [(surface_series.RADIUS, 1.)]
+            if 31 <= param < 31+4*self.surface.params.get(29, 0):
+                return [(surface_series.COEFF+16+param-31, 1.)]
+        return super().links(field, param)
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature+2.*self.surface.params.get(14, 0.)
+
+
+class Periodic(Shape):
+    real_paraxial_step = True
+    real_paraxial_operand = True
+    kind = "PERIODIC"
+    mode = kernel.ASPHERE
+    analytic_paraxial = True
+    verified = True
+
+    def row(self):
+        row = np.zeros(surface_series.COEFF + 3)
+        row[:kernel.ROW] = super().row()
+        row[kernel.HAS_XY] = 1.
+        row[surface_series.BASIS] = sampled.PERIODIC
+        row[surface_series.COEFF:] = [self.surface.params.get(i, 0.) for i in (1, 2, 3)]
+        return row
+
+    def links(self, field, param=0):
+        if field == "param" and 1 <= param <= 3:
+            return [(surface_series.COEFF+param-1, 1.)]
+        return super().links(field, param)
+
+    def vertex_curvature(self, axis):
+        p = self.surface.params
+        f = p.get(2 if axis == "x" else 3, 0.)
+        return self.surface.curvature + 2.*np.pi**2*p.get(1, 0.)*f*f
+
+
+class CubicSpline(Shape):
+    real_paraxial_step = True
+    verified = True
+    real_paraxial_operand = True
+    kind = "CUSPLINE"
+    mode = kernel.ASPHERE
+    analytic_paraxial = True
+    first = 1
+
+    def count(self):
+        return 8
+
+    def spacing(self):
+        return self.surface.semi_diameter/8.
+
+    @staticmethod
+    def moments(values, boundary="clamped"):
+        from scipy.interpolate import CubicSpline as Interpolant
+
+        knots = np.arange(len(values))
+        return Interpolant(knots, values, bc_type=boundary)(knots, 2)
+
+    def row(self):
+        n, step = self.count(), self.spacing()
+        if not np.isfinite(step) or step <= 0:
+            raise ValueError(f"{self.kind}: expected a positive finite spline spacing")
+        vals = np.array([0., *(self.surface.params.get(self.first+i, 0.) for i in range(n))])
+        row = np.zeros(surface_series.COEFF+2*(n+1))
+        row[kernel.HAS_XY] = 1.
+        row[surface_series.EXTRAPOLATE] = float(self.first == 1)
+        row[surface_series.BASIS] = sampled.SPLINE
+        row[surface_series.RADIUS] = step
+        row[surface_series.COUNT] = n
+        row[surface_series.COEFF:] = np.concatenate((vals, self.moments(vals)))
+        return row
+
+    def sag(self, x, y):
+        # SSAG 取自然边界，真实交点和 NORX/NORY 取端点斜率为零的夹持边界。
+        row = self.row()
+        _, zx, zy = kernel.sag(row, x, y)
+        first = surface_series.COEFF
+        end = first + self.count()+1
+        row[end:] = self.moments(row[first:end], "natural")
+        return kernel.sag(row, x, y)[0], zx, zy
+
+    def links(self, field, param=0):
+        if field == "semi_diameter" and self.first == 1:
+            return [(surface_series.RADIUS, .125)]
+        n = self.count()
+        if field != "param" or not self.first <= param < self.first+n:
+            return []
+        i = param-self.first+1
+        unit = np.zeros(n+1)
+        unit[i] = 1.
+        return [(surface_series.COEFF+i, 1.), *((surface_series.COEFF+n+1+j, v)
+                 for j, v in enumerate(self.moments(unit)) if v)]
+
+    def vertex_curvature(self, axis):
+        step = self.spacing()
+        return 2.*self.surface.params.get(self.first, 0.)/(step*step)
+
+
+class ExtendedCubicSpline(CubicSpline):
+    real_paraxial_step = False
+    real_paraxial_operand = False
+    kind = "XCUSPLIN"
+    first = 15
+
+    def count(self):
+        n = self.surface.params.get(13, 4.)
+        if not 4 <= n <= 240 or n != int(n):
+            raise ValueError("Extended Cubic Spline requires 4 to 240 points")
+        return int(n)
+
+    def spacing(self):
+        return self.surface.params.get(14, 1.)
+
+    def links(self, field, param=0):
+        if field == "param":
+            if param == 14:
+                return [(surface_series.RADIUS, 1.)]
+            if param == 13:
+                raise ValueError("spline point count is discrete")
+        return super().links(field, param)
+
+
+class GridSag(ZernikeStandardSag):
+    kind = "GRID_SAG"
+    interpolation_param = 0
+    verified = False
+
+    def __init__(self, surface, curvature_variables=()):
+        super().__init__(surface)
+        self.curvature_variables = curvature_variables
+
+    def vertex_curvature(self, axis):
+        semi = self.surface.semi_diameter
+        if semi <= 0.:
+            raise NotImplementedError("Grid Sag paraxial curvature requires a positive clear semi-diameter")
+        h = .001*semi
+        delta = 1e-6
+        ray = np.repeat([-h, h], 5)
+        zeros = np.zeros(10)
+        x, y = (ray.copy(), zeros) if axis == "x" else (zeros, ray.copy())
+        x += np.tile((0., delta, -delta, 0., 0.), 2)
+        y += np.tile((0., 0., 0., delta, -delta), 2)
+        row = self.row()
+        z, zx, zy = kernel.sag(row, x, y)
+        if self.curvature_variables:
+            size = self.curvature_variables[0][2].d.size
+            tangent = np.zeros((size, 10))
+            for field, param, variable in self.curvature_variables:
+                if field == "semi_diameter":
+                    h = .001*variable
+                    a = 0 if axis == "x" else 1
+                    normal = zx if a == 0 else zy
+                    slope = normal
+                    if self.surface.grid is not None and self.surface.params.get(self.interpolation_param, 0.) == 1:
+                        offsets = np.array([grid_surface.parts(row, u, v, -1) for u, v in zip(x, y)])
+                        slope = normal + (offsets[:, 7+a] - offsets[:, 1+a])
+                    tangent += variable.d[:, None] * (slope*np.sign(ray)*.001)
+                else:
+                    for col, weight in self.links(field, param):
+                        partial = [kernel._sag_derivative(row, col, *sample)[0]
+                                   for sample in zip(x, y, z, zx, zy)]
+                        tangent += variable.d[:, None] * (weight*np.asarray(partial))
+            z = D.Dual(z, tangent)
+        # 两端单位法线投影到子午截面并求交，取沿原三维法线的有向距离均值。
+        gx = [(z[i+1]-z[i+2])/(2*delta) for i in (0, 5)]
+        gy = [(z[i+3]-z[i+4])/(2*delta) for i in (0, 5)]
+        s0, s1 = (D.sqrt(1+u*u+v*v) for u, v in zip(gx, gy))
+        g0, g1 = gx if axis == "x" else gy
+        dz = z[5]-z[0]
+        return 2*(g1-g0)/((2*h+g1*dz)*s0+(2*h+g0*dz)*s1)
+
+    def row(self):
+        row = super().row()
+        row[surface_series.EXTRAPOLATE] = 1.
+        grid = self.surface.grid
+        if grid is None:
+            return row
+        mode = self.surface.params.get(self.interpolation_param, 0.)
+        if mode not in ((0, 1, 2) if self.diffractive else (0, 1)):
+            raise ValueError(f"{self.kind}: unsupported interpolation mode {mode}")
+        row[surface_series.BASIS] = grid_surface.GRID
+        nodes = np.where(grid.nodes[:, :, 4:5] != 0., 0., grid.nodes[:, :, :4])
+        return np.concatenate((row, [grid.nx, grid.ny, grid.dx, grid.dy, grid.xdec, grid.ydec, mode], nodes.ravel()))
+
+    def links(self, field, param=0):
+        if field == "grid":
+            grid = self.surface.grid
+            if grid is None or not 0 <= param < grid.nx * grid.ny:
+                raise ValueError("grid node index is outside the surface")
+            if grid.nodes.reshape(-1, 5)[param, 4]:
+                return []
+            return [(surface_series.COEFF + self.count() + grid_surface.HEADER + 4*param, 1.)]
+        return super().links(field, param)
+
+
+class GridPhase(GridSag):
+    verified = True
+    kind = "GRID_PHA"
+    diffractive = True
+    mode = kernel.DIFFRACT
+    interpolation_param = 2
+
+    def count(self):
+        return 0
+
+    def row(self):
+        row = super().row()
+        row[surface_series.OBSCURATION] = self.surface.params.get(1, 0.)
+        row[kernel.HAS_EVEN] = row[kernel.HAS_XY] = 0.
+        row[kernel.NTERM] = float(self.surface.grid is not None)
+        row[kernel.ORDER] = self.surface.params.get(0, 1.)
+        return row
+
+    def links(self, field, param=0):
+        if field == "param":
+            if param == 1:
+                return [(surface_series.OBSCURATION, 1.)]
+            raise ValueError("Grid Phase order and interpolation are discrete")
+        return super().links(field, param)
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature
+
+    def phase_power(self, wavelength_um):
+        return 0.
 
 
 class Binary1(Binary2):
@@ -1096,6 +1389,135 @@ class RuledGrating(Implicit):
 
     def phase_power(self, wavelength_um):
         return 0.
+
+
+
+def _integer_parameter(surface, par, default, low, high):
+    n = surface.params.get(par, default)
+    if not low <= n <= high or int(n) != n:
+        raise ValueError(f"{surface.type}: par{par} must be an integer in [{low}, {high}]")
+    return int(n)
+
+
+class Binary3(Implicit):
+    kind = "BINARY_3"
+    basis = zoned.BINARY3
+    mode = kernel.RULED
+    diffractive = real_exit_pupil = True
+
+    def count(self):
+        return 13+4*_integer_parameter(self.surface, 13, 0, 0, 60)
+
+    def row(self):
+        row = super().row()
+        p = row[surface_series.COEFF:]
+        if not 0. < p[2] < p[3] or p[7] not in (0, 1):
+            raise ValueError("Binary3 requires 0 < A1 < A2 and a binary break flag")
+        row[kernel.ORDER], row[kernel.NTERM] = 2*np.pi, 1.
+        return row
+
+    def vertex_curvature(self, axis):
+        return self.surface.curvature + (2*self.surface.params.get(14, 0.) if self.count() > 13 else 0.)
+
+    def phase_power(self, wavelength_um):
+        p = self.surface.params
+        return -wavelength_um*.001*p.get(5, 1.)*p.get(15, 0.)/(np.pi*p[3]*p[3]) if self.count() > 13 else 0.
+
+    def links(self, field, param=0):
+        if field == "param" and param == 1 and not self.surface.params.get(1, 0.):
+            raise ValueError("a zero radius denotes a plane and cannot be varied continuously")
+        if field == "param" and param in (5, 6, 7, 8, 13):
+            raise ValueError("Binary3 order, break, term count and phase offset readout are discrete or derived")
+        return super().links(field, param)
+
+
+class Binary4(Implicit):
+    kind = "BINARY_4"
+    basis = zoned.BINARY4
+    mode = kernel.RULED
+    diffractive = real_exit_pupil = True
+
+    def counts(self):
+        s = self.surface
+        return _integer_parameter(s, 1, 4, 1, 60), _integer_parameter(s, 2, 2, 0, 20), _integer_parameter(s, 3, 2, 0, 20)
+
+    def count(self):
+        zones, na, np_ = self.counts()
+        size = zones*(4+na+np_)
+        if size > 242:
+            raise ValueError("Binary4 supports up to 242 zone parameters")
+        return 12+size
+
+    def row(self):
+        row = super().row()
+        zones, na, np_ = self.counts()
+        p = row[surface_series.COEFF:]
+        p[:3] = zones, na, np_
+        radii = p[12::4+na+np_]
+        if radii[0] <= 0. or np.any(np.diff(radii) <= 0.):
+            raise ValueError("Binary4 zone radii must be positive and strictly increasing")
+        row[kernel.ORDER], row[kernel.NTERM] = 2*np.pi, 1.
+        return row
+
+    def vertex_curvature(self, axis):
+        p = self.surface.params
+        r = p.get(14, 0.)
+        return (1./r if _val(r) else 0.) + (2*p.get(17, 0.)/(p[13]*p[13]) if self.counts()[1] else 0.)
+
+    def phase_power(self, wavelength_um):
+        p = self.surface.params
+        _, na, np_ = self.counts()
+        return -wavelength_um*.001*p.get(16, 0.)*p.get(17+na, 0.)/(np.pi*p[13]*p[13]) if np_ else 0.
+
+    def links(self, field, param=0):
+        _, na, np_ = self.counts()
+        if field == "param" and param >= 14 and (param-14) % (4+na+np_) == 0 and not self.surface.params.get(param, 0.):
+            raise ValueError("a zero radius denotes a plane and cannot be varied continuously")
+        if field == "param" and (param <= 4 or (param >= 16 and (param-16) % (4+na+np_) == 0)):
+            raise ValueError("Binary4 zone counts, orders and phase offset readout are discrete or derived")
+        if field in ("curvature", "conic"):
+            return []
+        return super().links(field, param)
+
+
+class ZonePlate(Implicit):
+    real_paraxial_operand = True
+    kind = "ZONEPLAT"
+    basis = zoned.ZONEPLATE
+    mode = kernel.ZONE_PLATE
+    real_paraxial_step = real_exit_pupil = True
+    media = None
+
+    def count(self):
+        return 13+_integer_parameter(self.surface, 13, 1, 0, 240)
+
+    def depth(self, wave):
+        before, after, env, mirror = self.media
+        n1 = float(before.index(wave, env)) if before is not None else 1.
+        n2 = -n1 if mirror else float(after.index(wave, env))
+        return .001*wave/(n2-n1) if n1 != n2 else 0.
+
+    def row(self):
+        row = super().row()
+        p = row[surface_series.COEFF:]
+        if p[0] not in (0., 1.) or p[1] <= 0. or p[2] <= 0.:
+            raise ValueError("ZonePlate requires mode 0 or 1, positive radial spacing and reference wavelength")
+        row[surface_series.RADIUS] = self.depth(p[2]) if self.media is not None else np.nan
+        return row
+
+    def vertex_curvature(self, axis):
+        return 0.
+
+    def links(self, field, param=0):
+        if field == "param" and param in (1, 13):
+            raise ValueError("ZonePlate mode and zone count are discrete")
+        if field == "param" and param == 3:
+            wave = self.surface.params[3]
+            h = wave*1e-6
+            return [(surface_series.RADIUS, (self.depth(wave+h)-self.depth(wave-h))/(2*h))]
+        if field in ("curvature", "conic"):
+            return []
+        return super().links(field, param)
 
 
 class RadialGrating(RuledGrating):
@@ -1228,6 +1650,56 @@ class Hologram2(Hologram1):
     basis = surface_series.HOLOGRAM2
 
 
+
+class ExtendedFresnel(Implicit):
+    real_paraxial_operand = True
+    kind = "XFRESNEL"
+    basis = facets.EXTENDED
+    mode = kernel.EXTRAPOLATED_INTERSECTION
+    real_paraxial_step = real_exit_pupil = True
+    opd_supported = False
+
+    def count(self):
+        return 15+_integer_parameter(self.surface, 13, 0, 0, 8)
+
+    def vertex_curvature(self, axis):
+        p = self.surface.params
+        c = p.get(14, 0.) + (2*p.get(16, 0.) if self.count() > 15 else 0.)
+        if self.basis == facets.CYLINDER:
+            return 0. if axis == "x" else c
+        return self.surface.curvature + 2*p.get(1, 0.) + c
+
+    def links(self, field, param=0):
+        if field == "param" and param == 13:
+            raise ValueError("Fresnel term count is discrete")
+        return super().links(field, param)
+
+
+class CylinderFresnel(ExtendedFresnel):
+    kind = "CFRESNEL"
+    basis = facets.CYLINDER
+
+
+class GeneralizedFresnel(ExtendedFresnel):
+    kind = "GEN_FRES"
+    basis = facets.GENERAL
+
+    def count(self):
+        return 14+_integer_parameter(self.surface, 13, 0, 0, 230)
+
+    def row(self):
+        row = super().row()
+        if row[surface_series.COEFF+13] <= 0.:
+            raise ValueError("GeneralizedFresnel requires a positive normalization radius")
+        return row
+
+    def vertex_curvature(self, axis):
+        p = self.surface.params
+        col = 17 if axis == "x" else 19
+        r = p.get(14, 100.)
+        return (2*p.get(col, 0.)/(r*r)) if self.count() >= col else 0.
+
+
 class Fresnel(EvenAsphere):
     """平面求交，按偶次非球面基底的法线折射。会聚光束的相位积分尚未对账。"""
 
@@ -1252,8 +1724,10 @@ _SHAPES = {
     "BICONICZ": BiconicZernike,
     "TOROIDAL": Toroidal,
     "PARAXIAL": Paraxial,
+    "RETROREF": RetroReflect,
+    "ABCDSURF": RayMatrix,
     "PARAX_XY": ParaxialXY,
-    **{cls.kind: cls for cls in (Binary1, Binary2, RadialGrating, ToroidalGrating, EllipticalGrating, EllipticalGrating2, VariableLineGrating, DiffractionGrating, FringePhase, StandardPhase, AnnularPhase, Hologram1, Hologram2)},
+    **{cls.kind: cls for cls in (CubicSpline, ExtendedCubicSpline, Periodic, OddCosine, GridSag, GridPhase, ExtendedFresnel, CylinderFresnel, GeneralizedFresnel, Binary1, Binary2, Binary3, Binary4, ZonePlate, RadialGrating, ToroidalGrating, EllipticalGrating, EllipticalGrating2, VariableLineGrating, DiffractionGrating, FringePhase, StandardPhase, AnnularPhase, Hologram1, Hologram2)},
     "FRESNELS": Fresnel,
     "FRESNEL": Fresnel,
 }

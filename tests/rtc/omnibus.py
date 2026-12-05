@@ -10,7 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
+
 from rtc import zmx
+from rtc.grid_data import GridData
 from rtc.material.types import Mirror, Model
 from rtc.system import OpticalSystem
 
@@ -117,6 +120,14 @@ SERIES = {
         ("XPOLYNOM", {13: 8, 14: 6., 22: .0003}, 22), ("OFFAXISCF", {13: .5, 14: 4, 15: 6., 19: .0003}, 19),
         ("QFREEFORM", {3: 4, 4: 6., 14: -.0002}, 14), ("CHEBYSHV", {1: 3, 2: 3, 3: 8., 4: 8., 17: .00002}, 17),
         ("PARAX_XY", {1: .002, 2: .003}, 2)],
+    "sampled": [
+        ("GRID_SAG", {1: 1e-5}, 1), ("GRID_PHA", {0: 1, 1: .05}, 1),
+        ("CUSPLINE", {2: .0003, 5: -.0002}, 5),
+        ("XCUSPLIN", {13: 8, 14: 1., 17: .0002, 21: -.0001}, 17),
+        ("PERIODIC", {1: .002, 2: .1, 3: .07}, 2),
+        ("ODDCOSIN", {14: .0001, 29: 1, 30: 6., 31: .0001, 32: 2., 33: 2.}, 31)],
+    "ray_matrix": [("ABCDSURF", {1: 1.02, 2: .04, 3: -.003, 4: .97, 5: 1.03, 8: 1.}, 2),
+                   ("RETROREF", {}, 0)],
     "alternate_even": [("ALTERNAT", {1: 3e-4, 2: -1e-6}, 1)],
     "alternate_odd": [("ALTERNAO", {2: 3e-4, 3: -2e-5}, 2)],
     "ruled": [
@@ -125,6 +136,14 @@ SERIES = {
         ("ELLIGRA2", {1: .012, 2: 1, 3: .013, 4: .017, 5: 64., 6: 6.5}, 4),
         ("VARLSGRT", {1: 1, 2: 140., 3: .88, 4: .891, 5: .55}, 3),
         ("TOROGRAT", {1: 72., 2: .025, 3: -1}, 2)],
+    "facets": [
+        ("CFRESNEL", {13: 1, 14: -.02, 16: -.001}, 16),
+        ("XFRESNEL", {2: 2e-5, 13: 1, 14: .01, 16: .0008}, 2),
+        ("GEN_FRES", {13: 5, 14: 4., 17: .02, 19: -.01}, 19)],
+    "zoned": [
+        ("BINARY_3", {3: 1.5, 4: 5., 5: 1, 6: -1, 13: 1, 15: .04}, 15),
+        ("BINARY_4", {1: 1, 2: 1, 3: 1, 13: 4., 14: -230., 16: 1, 18: .06}, 18),
+        ("ZONEPLAT", {2: 1.2, 3: .545, 13: 2, 14: .02, 15: .04}, 15)],
     "phase": [
         ("DGRATING", {1: .005, 2: 1}, 1), ("BINARY_1", {0: 1, 13: 6, 14: 6., 20: .6}, 20),
         ("BINARY_2", {0: 1, 13: 2, 14: 6., 16: .8}, 16), ("FZERNPHA", {0: 1, 13: 4, 14: 6., 18: -.1}, 18),
@@ -137,10 +156,20 @@ SERIES = {
 def _series(group):
     surfaces = []
     for i, (kind, params, variable) in enumerate(SERIES[group], 1):
-        radius = 0. if kind in ("CONJUGAT", "TILTSURF", "PARAX_XY") else (-1.)**(i+1)*200.
+        radius = 0. if kind in ("CONJUGAT", "TILTSURF", "PARAX_XY", "BINARY_4", "ZONEPLAT") else (-1.)**(i+1)*200.
         surf = _surface(i, kind, radius=radius, thickness=2., material=CROWN if i % 2 else None,
                         stop=i == 1, semi=6., params=params)
-        surf.variable_params.add(variable)
+        if kind in ("GRID_SAG", "GRID_PHA"):
+            yy, xx = np.mgrid[2:-3:-1, -2:3]
+            data = np.zeros((5, 5, 5))
+            amplitude = .0001 if kind == "GRID_SAG" else .1
+            data[..., 0] = amplitude*xx*yy
+            data[..., 1] = amplitude*yy/3.
+            data[..., 2] = amplitude*xx/3.
+            data[..., 3] = amplitude/9.
+            surf.grid = GridData(5, 5, 3., 3., .2, -.1, data)
+        if variable:
+            surf.variable_params.add(variable)
         surfaces.append(surf)
     surfaces[-1].thickness = 40.
     surfaces.append(_surface(len(surfaces)+1))

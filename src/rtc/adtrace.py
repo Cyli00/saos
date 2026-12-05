@@ -25,7 +25,7 @@ from .trace import aim_by_position, launched, lens_phase
 @dataclass(frozen=True)
 class Variable:
     """一个面上的连续设计变量。``param`` 取 Par 列号；``before/after`` 的列号 1–5
-    分别是 dx、dy、tx、ty、tz（mm、度）。逆变换随面前变量一起变化。"""
+    分别是 dx、dy、tx、ty、tz（mm、度）。grid 为从左上起按行编号的格点值，首点下标为零。逆变换随面前变量一起变化。"""
 
     item: int        # OpticalSystem.items 的下标（不是 .zmx 的面号）
     field: str       # 曲率、圆锥、厚度、参数或光阑半口径
@@ -45,6 +45,11 @@ class Variable:
                 raise ValueError("tilt/decenter parameter must be between 1 and 5")
             spec = getattr(it.surface, self.field)
             return spec.values()[self.param - 1] if spec else 0.0
+        if self.field == "grid":
+            grid = it.surface.grid
+            if grid is None or not 0 <= self.param < grid.nx * grid.ny:
+                raise ValueError("grid node index is outside the surface")
+            return float(grid.nodes.reshape(-1, 5)[self.param, 0])
         if self.field == "param":
             return float(it.surface.params.get(self.param, 0.0))
         return float(getattr(it.surface, self.field))
@@ -98,6 +103,10 @@ def system_with_variables(system: OpticalSystem, variables: list[Variable], thet
             if s.type == "COORDBRK" and v.param not in range(1, 6):
                 raise ValueError("only coordinate break parameters 1–5 are continuous")
             s.params[v.param] = float(value)
+        elif v.field == "grid":
+            if s.grid is None or not 0 <= v.param < s.grid.nx * s.grid.ny:
+                raise ValueError("grid node index is outside the surface")
+            s.grid.nodes.reshape(-1, 5)[v.param, 0] = value
         elif v.field in ("before", "after"):
             if v.param not in range(1, 6) or (v.field == "after" and s.reverse_after) or s.type == "COORDBRK":
                 raise ValueError("only explicit surface tilt/decenter parameters 1–5 can vary")
@@ -149,12 +158,17 @@ def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickne
         surf.params = dict(it.surface.params)
         surf.curvature = tang.get((k, "curvature", 0), surf.curvature)
         surf.conic = tang.get((k, "conic", 0), surf.conic)
+        surf.semi_diameter = tang.get((k, "semi_diameter", 0), surf.semi_diameter)
         for (i, field, pa), val in tang.items():
             if i == k and field == "param":
                 surf.params[pa] = val
         thick = D.Dual(np.asarray(it.thickness, dtype=np.float64), thickness[k].copy()) if thickness[k].any() else it.thickness
         focal = surf.params.get(1, it.focal) if it.type == "PARAXIAL" and it.focal is not None else it.focal
-        items.append(replace(it, surface=surf, shape=geometry.make(surf), thickness=thick, focal=focal,
+        shape = geometry.make(surf)
+        if it.type == "GRID_SAG":
+            local = [(field, pa, val) for (i, field, pa), val in tang.items() if i == k]
+            shape = geometry.GridSag(it.surface, local)
+        items.append(replace(it, surface=surf, shape=shape, thickness=thick, focal=focal,
                              semi=tang.get((k, "semi_diameter", 0), it.semi)))
     return items
 
@@ -384,7 +398,8 @@ def _run(system, primary, reference, variables, theta, qx, qy, hx, hy, do_aim, t
     rows = sorted(set(wanted) | ({system.stop} if do_aim else set()))
     slot[rows] = np.arange(len(rows))
     packed, dz = _tangent_system(system, variables, thickness, extra)
-    out, error, vig, tangents = kernel.trace(packed, x0, y0, z0, d, kernel.Tangents(seed, dz, *links, slot))
+    wavefront = isinstance(packed.P, tuple) and any(it.type == "GRID_PHA" for it in system.items)
+    out, error, vig, tangents = kernel.trace(packed, x0, y0, z0, d, kernel.Tangents(seed, dz, *links, slot), wavefront=wavefront)
     if not do_aim:
         return out, tangents, slot, error, vig
     k = system.stop
@@ -456,4 +471,7 @@ def trace_ad(system: OpticalSystem, px, py, variables: list[Variable], theta,
             phases = _phases(system, out, tangents, slot, chief_out, chief_tangents, np.ravel(row), reference, P)
     else:
         phases = [D.Dual(np.zeros(px.size), np.zeros((P, px.size)))] * len(index)
+    if out.shape[-1] > kernel.TANGENT:
+        for k in np.flatnonzero(slot >= 0):
+            phases[k] = phases[k] + D.Dual(out[:, k, 7], tangents[:, slot[k], :, 7].T)
     return ADBlock(out, tangents, slot, error, vig, phases, index)

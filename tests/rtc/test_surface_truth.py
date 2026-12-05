@@ -125,11 +125,11 @@ def test_edit_refuses_out_of_range_freeform_without_changing_lens(batch, tmp_pat
     path = tmp_path / "freeform.zmx"
     path.write_text(record["zmx"], encoding="utf-16")
     backend = RtcBackend(path, standalone=True)
-    with pytest.raises(SaosError, match="radial power") as failed:
+    with pytest.raises(SaosError, match="maximum term|radial power") as failed:
         if batch:
-            backend.apply_values({"1.par4": 3.75, "1.par3": 8})
+            backend.apply_values({"1.par4": 3.75, "1.par3": 21})
         else:
-            backend.set_param("1.par3", 8)
+            backend.set_param("1.par3", 21)
     assert failed.value.code == ErrorCode.BACKEND_UNSUPPORTED
     assert backend.get_param("1.par3") == 4
     assert backend.get_param("1.par4") == 4.9

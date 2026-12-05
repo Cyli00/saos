@@ -31,6 +31,14 @@ TYPES = {
 SURFACE_TYPES = {
     "ALTERNAT": "AlternateEven",
     "ALTERNAO": "AlternateOdd",
+    "RETROREF": "RetroReflect",
+    "ABCDSURF": "ABCD",
+    "GRID_SAG": "GridSag",
+    "GRID_PHA": "GridPhase",
+    "CUSPLINE": "CubicSpline",
+    "XCUSPLIN": "ExtendedCubicSpline",
+    "PERIODIC": "Periodic",
+    "ODDCOSIN": "OddCosine",
     "ODDASPHE": "OddAsphere",
     "XASPHERE": "ExtendedAsphere",
     "XOSPHERE": "ExtendedOddAsphere",
@@ -51,8 +59,14 @@ SURFACE_TYPES = {
     "PARAX_XY": "ParaxialXY",
     "BINARY_1": "Binary1",
     "BINARY_2": "Binary2",
+    "BINARY_3": "Binary3",
+    "BINARY_4": "Binary4",
+    "ZONEPLAT": "ZonePlate",
     "DGRATING": "DiffractionGrating",
     "FRESNELS": "Fresnel",
+    "XFRESNEL": "ExtendedFresnel",
+    "CFRESNEL": "CylinderFresnel",
+    "GEN_FRES": "GeneralizedFresnel",
     "RGRATING": "RadialGrating",
     "TOROGRAT": "ToroidalGrat",
     "ELLIGRAT": "EllipticalGrating1",
@@ -84,6 +98,14 @@ PARAM_DEFAULTS["RGRATING"] = {0: 1.0, 14: 100.0}
 PARAM_DEFAULTS["VARLSGRT"] = {2: 1000.0}
 for kind in ("ELLIGRAT", "ELLIGRA2"):
     PARAM_DEFAULTS[kind] = {14: 100.0}
+PARAM_DEFAULTS["BINARY_3"] = {3: 100., 4: 1e6, 5: 1., 6: 1.}
+PARAM_DEFAULTS["BINARY_4"] = {1: 4., 2: 2., 3: 2., **{13+8*j: j+1. for j in range(4)}, **{16+8*j: 1. for j in range(4)}}
+PARAM_DEFAULTS["ZONEPLAT"] = {2: 1., 13: 1.}
+PARAM_DEFAULTS["GEN_FRES"] = {14: 100.}
+PARAM_DEFAULTS["ABCDSURF"] = {1: 1., 4: 1., 5: 1., 8: 1.}
+PARAM_DEFAULTS["GRID_PHA"] = {0: 1.}
+PARAM_DEFAULTS["GRID_SAG"] = {14: 100.}
+PARAM_DEFAULTS["XCUSPLIN"] = {13: 4., 14: 1.}
 PARAM_DEFAULTS["QFREEFORM"] = {4: 5.0}
 PARAM_DEFAULTS["OFFAXISCF"] = {15: 100.0}
 PARAM_DEFAULTS["CHEBYSHV"] = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
@@ -91,7 +113,7 @@ PARAM_DEFAULTS["DGRATING"] = {2: 1.0}
 for kind in ("HOLOGRM1", "HOLOGRM2"):
     PARAM_DEFAULTS[kind] = {3: -100.0, 6: -100.0, 7: 0.5876, 8: 1.0}
 TYPES.update({name.lower(): kind for kind, name in SURFACE_TYPES.items()})
-PLANE_TYPES = ("PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
+PLANE_TYPES = ("ABCDSURF", "RETROREF", "BINARY_4", "ZONEPLAT", "CUSPLINE", "XCUSPLIN", "PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
 NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")
 APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA"}
 FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1)}
@@ -202,7 +224,10 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
         if not experimental and ap.get("type") in ("spider", "elliptical", "elliptical_obscuration", "rectangular_obscuration"):
             problems.append(f"surface {k} aperture {ap['type']} (not reconciled with OpticStudio)")
         try:
-            lens.surfaces.append(_surface(k, s))
+            surface = _surface(k, s)
+            if surface.type == "ZONEPLAT":
+                surface.params.setdefault(3, lens.wavelengths[lens.primary_wave-1][0])
+            lens.surfaces.append(surface)
         except SaosError as exc:
             problems.append(exc.message)
     lens.raw["GLRS"] = f"GLRS {len(p['surfaces'])} 0"
@@ -513,6 +538,8 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         lines.append(f"  TYPE {s.type}")
         if s.comment:
             lines.append(f"  COMM {s.comment}")
+        if s.grid is not None:
+            lines.extend(f"  {record}" for record in s.grid.records(phase=s.type == "GRID_PHA"))
         radius = s.solves.get("radius")
         suffix = solves.record("radius", radius) if radius else f'{int(s.solve_radius == 1)} 0 0 0 ""'
         lines.append(f"  CURV {_num(s.curvature)} {suffix}")

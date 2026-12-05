@@ -40,6 +40,7 @@ APERTURE_NAMES = {v: k for k, v in APERTURE_TYPES.items()}
 # 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）
 RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "PARAXIAL", "COORDBRK",
                     *rtc_lens.SURFACE_TYPES)
+MIRROR_TYPES = {"STANDARD", "RETROREF"}
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
 # 已与 OpticStudio 对过账的材料计算路径；见文件内说明
@@ -75,17 +76,20 @@ WAVEFRONT_GRID = 64
 THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN", "GLSS", "TEMP", "PRES", "MOFF"})
 # .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
-              "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
+              "ABCDSURF": "ABCD", "RETROREF": "Retro Reflect",
+              "GRID_SAG": "Grid Sag", "GRID_PHA": "Grid Phase", "CUSPLINE": "Cubic Spline", "XCUSPLIN": "Extended Cubic Spline",
+              "PERIODIC": "Periodic", "ODDCOSIN": "Odd Cosine", "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
               "ALTERNAT": "Alternate Even", "ALTERNAO": "Alternate Odd", "ODDASPHE": "Odd Asphere", "XASPHERE": "Extended Asphere", "XOSPHERE": "Extended Odd Asphere",
               "XPOLYNOM": "Extended Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere",
               "SUPERCON": "Superconic", "IRREGULA": "Irregular", "CONJUGAT": "Conjugate",
               "FZERNSAG": "Zernike Fringe Sag", "SZERNSAG": "Zernike Standard Sag", "AZERNSAG": "Zernike Annular Standard Sag",
               "OFFAXISCF": "Off-Axis Conic Freeform", "QFREEFORM": "Q-Type Freeform",
-              "CHEBYSHV": "Chebyshev Polynomial", "PARAX_XY": "Paraxial XY", "BINARY_1": "Binary 1", "BINARY_2": "Binary 2", "DGRATING": "Diffraction Grating",
+              "CHEBYSHV": "Chebyshev Polynomial", "PARAX_XY": "Paraxial XY", "BINARY_1": "Binary 1", "BINARY_2": "Binary 2", "BINARY_3": "Binary 3", "BINARY_4": "Binary 4", "ZONEPLAT": "Zone Plate", "DGRATING": "Diffraction Grating",
               "RGRATING": "Radial Grating", "TOROGRAT": "Toroidal Grating", "ELLIGRAT": "Elliptical Grating 1",
               "ELLIGRA2": "Elliptical Grating 2", "VARLSGRT": "Variable Line Space Grating",
               "FZERNPHA": "Zernike Fringe Phase", "SZERNPHA": "Zernike Standard Phase", "AZERNPHA": "Zernike Annular Phase",
-              "HOLOGRM1": "Hologram 1", "HOLOGRM2": "Hologram 2", "FRESNELS": "Fresnel"}
+              "HOLOGRM1": "Hologram 1", "HOLOGRM2": "Hologram 2", "FRESNELS": "Fresnel", "XFRESNEL": "Extended Fresnel",
+              "CFRESNEL": "Cylinder Fresnel", "GEN_FRES": "Generalized Fresnel"}
 UNREAD_SETTINGS: tuple[str, ...] = ()
 # 局部优化 cycles 与迭代次数；auto 也有上限
 CYCLES = {"auto": 200, "1": 1, "5": 5, "10": 10, "50": 50}
@@ -359,8 +363,8 @@ class RtcBackend(Backend):
         for s in lens.surfaces[1:]:
             if s.aperture_code not in SURFACE_APERTURES.values():
                 out.append(f"surface {s.index} aperture code {s.aperture_code} (not reconciled with OpticStudio)")
-            if s.mirror and s.type.upper() != "STANDARD":
-                out.append(f"surface {s.index} is a {s.type} mirror (only standard surfaces are reconciled as mirrors)")
+            if s.mirror and s.type.upper() not in MIRROR_TYPES:
+                out.append(f"surface {s.index} is a {s.type} mirror (only Standard and Retro Reflect are reconciled as mirrors)")
             if s.type.upper() == "PARAXIAL" and mirrors and mirrors[0] < s.index:
                 out.append(f"surface {s.index} is a paraxial surface after a mirror (not reconciled with OpticStudio)")
             if s.type.upper() not in RECONCILED_TYPES:
@@ -756,8 +760,8 @@ class RtcBackend(Backend):
         lens = self.lens
         if lens is None:
             return []
-        out = [f"surface {s.index} Fresnel: geometric trace reconciled, phase path unsupported"
-               for s in lens.surfaces if s.type == "FRESNELS"]
+        out = [f"surface {s.index} {TYPE_NAMES[s.type]}: geometric trace reconciled, phase path unsupported"
+               for s in lens.surfaces if s.type in ("FRESNELS", "XFRESNEL", "CFRESNEL", "GEN_FRES")]
         if lens.ray_aiming and any(s.has_pose for s in lens.surfaces):
             out.append("tilted/decentred ray aiming: local stop intercept residuals differ from OpticStudio")
         if not self.standalone:
@@ -1448,6 +1452,10 @@ class RtcBackend(Backend):
         k = next((k for k, it in enumerate(system.items) if it.index == index), None)
         if k is None:
             raise SaosError(ErrorCode.BAD_ARGS, f"{op}: paraxial rays start at surface 1, got {surf}")
+        if any(getattr(it.shape, "real_paraxial_operand", False) for it in system.items[:k+1]):
+            from rtc.analysis.cardinal import paraxial_ray
+
+            return float(paraxial_ray(system, index, hx, hy, px, py)[op])
         mixed = not system.has_pose and any(it.type in ("CONJUGAT", "ELLIGRAT", "VARLSGRT") for it in system.items[:k + 1])
         if system.consider_breaks or mixed:
             from rtc.seidel import launch, max_field
@@ -1804,8 +1812,8 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"only surfaces 1–{len(lens.surfaces) - 2} can change type, got {index!r}")
         kind = rtc_lens.TYPES.get(rtc_lens._type_key(str(surface_type)))
         s = lens.surface(index)
-        if s.mirror:
-            raise _unsupported(f"surface {index} is a mirror; only standard surfaces are reconciled as mirrors")
+        if s.mirror and kind not in MIRROR_TYPES:
+            raise _unsupported(f"surface {index} is a mirror; only Standard and Retro Reflect are reconciled as mirrors")
         if kind not in self.SURFACE_TYPES or s.type.upper() not in self.SURFACE_TYPES:
             raise _unsupported(f"rtc switches among {sorted(self.SURFACE_TYPES.values())}; surface {index} is {s.type}, "
                                f"asked for {surface_type}")
@@ -1818,7 +1826,9 @@ class RtcBackend(Backend):
                 raise _unsupported(f"surface {index}: thermal rows for {kind} have not been reconciled")
             from rtc import geometry
 
-            candidate = replace(s, type=kind, params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})), extra={}, variable_params=set())
+            candidate = replace(s, type=kind, grid=None, params=dict(rtc_lens.PARAM_DEFAULTS.get(kind, {})), extra={}, variable_params=set())
+            if kind == "ZONEPLAT":
+                candidate.params[3] = lens.wavelengths[lens.primary_wave-1][0]
             if kind == "BICONICZ":
                 candidate.params[1] = 1. / s.curvature if s.curvature else 0.
             if kind in rtc_lens.PLANE_TYPES:

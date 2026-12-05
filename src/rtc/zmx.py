@@ -17,6 +17,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, Callable
 
+from .grid_data import GridData, dat_output, dat_path
 from .solves import Solve, read_record
 from .textio import decode_text
 from .material.types import Catalog, Environment, MaterialSpec, MaterialUnsupported, Mirror, Model
@@ -110,6 +111,7 @@ class Surface:
     coating: str = ""
     coating_layers: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     coating_pickups: bool = False
+    grid: GridData | None = None
 
     @property
     def has_pose(self) -> bool:
@@ -333,6 +335,45 @@ class Lens:
         """有效波长 (µm, 权重)：``FTYP`` 给出个数时只取前 N 个槽位。"""
         return self.wavelengths[: self.num_waves] if self.num_waves else self.wavelengths
 
+    def import_surface_dat(self, index, path, *, directory=None):
+        """导入网格或扩展样条，存盘时数值嵌入 .zmx。directory 可指定用户选择的数据目录。"""
+        s = self.surface(index)
+        if s.type in ("GRID_SAG", "GRID_PHA"):
+            s.grid = GridData.read_dat(path, lens_units=self.units, phase=s.type == "GRID_PHA", grid_directory=directory)
+            return
+        if s.type != "XCUSPLIN":
+            raise ValueError(f"{s.type} does not use a surface DAT file")
+        values = []
+        with dat_path(path, directory, "Data").open(encoding="ascii") as source:
+            for line in source:
+                fields = line.split()
+                if fields and not fields[0].startswith("!"):
+                    if len(values) >= 242:
+                        raise ValueError("too many Extended Cubic Spline DAT entries")
+                    values.append(float(fields[0]))
+        if not values or not all(map(isfinite, values)) or not 4 <= values[0] <= 240 or values[0] != int(values[0]):
+            raise ValueError("invalid Extended Cubic Spline point count or sag data")
+        if len(values) == 1:
+            values.append(1.)
+        if values[1] <= 0.:
+            raise ValueError("Extended Cubic Spline spacing must be positive")
+        s.params = {**{k: v for k,v in s.params.items() if k < 13}, **dict(enumerate(values, 13))}
+        s.extra = dict(enumerate(values, 1))
+
+    def export_surface_dat(self, index, path, *, unitflag=0):
+        """以 DAT 导出原生网格或扩展样条的参数。网格单位由 unitflag 指定，样条沿用镜头单位。"""
+        s = self.surface(index)
+        if s.type in ("GRID_SAG", "GRID_PHA") and s.grid is not None:
+            s.grid.write_dat(path, lens_units=self.units, unitflag=unitflag, phase=s.type == "GRID_PHA")
+            return
+        if s.type != "XCUSPLIN" or unitflag != 0:
+            raise ValueError(f"{s.type} has no exportable DAT in these units")
+        with dat_output(path) as out:
+            end = max(14+int(s.params.get(13, 4)), max(s.params, default=0))
+            for k in range(13, end+1):
+                default = 4. if k == 13 else 1. if k == 14 else 0.
+                print(f"{s.params.get(k, default):.17g}", file=out)
+
     def surface(self, index: int) -> Surface:
         for s in self.surfaces:
             if s.index == index:
@@ -418,6 +459,7 @@ def parse_text(text: str, path: str = "") -> Lens:
     lens = Lens(path=path)
 
     cur: Surface | None = None
+    grids = {}
     in_mce = False
     seen_surface = False
     mce_row = re.compile(r"^[A-Z][A-Z0-9_]{3}\s+\d+\s+\d+")
@@ -438,6 +480,16 @@ def parse_text(text: str, path: str = "") -> Lens:
                     continue
             except (ValueError, IndexError) as exc:
                 raise ValueError(f"surface {cur.index}: invalid solve record {raw_line.strip()}: {exc}") from exc
+            if key == "GDAT":
+                if cur.index in grids:
+                    raise ValueError(f"surface {cur.index}: repeated grid header")
+                grids[cur.index] = parts[1:], []
+                continue
+            if key == "GARR":
+                if cur.index not in grids:
+                    raise ValueError(f"surface {cur.index}: grid node without GDAT")
+                grids[cur.index][1].append(parts[1:])
+                continue
             if key == "COST":
                 _read_coating_layer(cur, parts, raw_line.strip())
                 continue
@@ -616,6 +668,8 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    for index, (header, records) in grids.items():
+        lens.surface(index).grid = GridData.from_records(header, records)
     _coatings_from_raw(lens)
     _polarization_from_raw(lens)
     _fields_from_raw(lens)
