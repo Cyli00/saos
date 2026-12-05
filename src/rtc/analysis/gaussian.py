@@ -5,9 +5,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 
 from ..registry import register
-from ..system import OpticalSystem, paraxial_rays
+from ..system import OpticalSystem
+from .gaussian_nsc import _defining_ray, _native_system
 
 
 @dataclass(frozen=True)
@@ -23,28 +25,37 @@ class GaussianBeam:
     rayleigh: float
 
 
-def _parameters(surface, h, u, g, v, scale):
+def _parameters(surface, h, u, g, v, scale, wavelength):
     slope = math.hypot(u, v)
     size = math.hypot(h, g)
     waist = abs(h * v - g * u) / slope
     position = (h * u + g * v) / slope ** 2
+    slope = wavelength / (math.pi * waist)
     rayleigh = waist / slope
     radius = position + rayleigh ** 2 / position if position else math.inf
     return GaussianBeam(surface, scale * size, scale * waist, position, radius, scale * math.atan(slope), rayleigh)
 
 
-def paraxial_gaussian(system: OpticalSystem, waist=.05, waist_distance=0., m2=1., axis="y"):
+def paraxial_gaussian(system: OpticalSystem | Path | str, waist=.05, waist_distance=0., m2=1., axis="y", *, wave=0):
     """返回从第 1 面至像面的高斯光束。waist 是输入基模束腰半径，waist_distance 从第 1 面向右为正。
-    波长由 system 指定，M² 放大基模的半径和发散角。x、y 两个截面分别传递，孔径不截光。
+    传 OpticalSystem 时用其工作波长；传原生文件路径时 wave 是波长编号，0 取主波长，支持混合镜头的轴向玻璃平板组。
+    M² 放大基模的半径和发散角。x、y 两个截面分别传递，孔径不截光。
     """
     if axis not in ("x", "y") or not all(map(math.isfinite, (waist, waist_distance, m2))) or waist <= 0 or m2 < 1:
         raise ValueError("require axis x or y, a positive embedded waist, a finite distance and M² >= 1")
+    plates = {}
+    if isinstance(system, (str, Path)):
+        system, plates = _native_system(system, wave)
+    elif any(it.type == "NONSEQCO" for it in system.items):
+        raise NotImplementedError("Gaussian NSC propagation requires the native file with all object parameters")
+    elif wave:
+        raise ValueError("wave selects a wavelength only for a native lens file")
     if system.lens.units != "MM":
         raise NotImplementedError("Gaussian propagation requires millimetre lens units")
     slope = system.wavelength * .001 / (math.pi * waist)
-    tangent = paraxial_rays(system.items, waist, 0., axis=axis)
-    divergent = paraxial_rays(system.items, -waist_distance * slope, slope, axis=axis)
-    return tuple(_parameters(it.index, h, u, g, v, math.sqrt(m2))
+    tangent = _defining_ray(system, plates, waist, 0., axis)
+    divergent = _defining_ray(system, plates, -waist_distance * slope, slope, axis)
+    return tuple(_parameters(it.index, h, u, g, v, math.sqrt(m2), system.wavelength * .001 / abs(it.n_after))
                  for it, (h, _, u), (g, _, v) in zip(system.items, tangent, divergent, strict=True))
 
 
@@ -62,7 +73,7 @@ def _operand(req, field):
     elif surface == 0:
         slope = system.wavelength * .001 / (math.pi * waist)
         object_span = system.object_thickness if system.finite_object else distance
-        row = _parameters(0, waist, 0., -(object_span + distance) * slope, slope, math.sqrt(m2))
+        row = _parameters(0, waist, 0., -(object_span + distance) * slope, slope, math.sqrt(m2), system.wavelength * .001)
     else:
         row = paraxial_gaussian(system, waist, distance, m2, "x" if axis else "y")[surface - 1]
     value = getattr(row, field)

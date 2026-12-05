@@ -49,12 +49,21 @@ def test_gaussian_operands_and_report(case):
             assert next(rows, None) is None
 
 
-@pytest.mark.parametrize("case,available", [("mixed", True), ("non_sequential", False)])
-def test_nsc_availability(case, available):
-    data = json.loads((TRUTH / f"{case}.json").read_text(encoding="utf8"))
-    assert data["available"] is available
-    with pytest.raises(NotImplementedError, match="NONSEQCO"):
-        paraxial_gaussian(OpticalSystem(zmx.parse(CASES / f"{case}.zmx")))
+def test_mixed_glass_plate_propagates_both_defining_rays():
+    data = json.loads((TRUTH / "mixed.json").read_text(encoding="utf8"))
+    assert data["available"]
+    for args, expected in data["rows"]:
+        surface, wave, use_x, waist, offset, m2 = args
+        if surface:
+            row = paraxial_gaussian(CASES / "mixed.zmx", waist, offset, m2, "x" if use_x else "y", wave=wave)[surface - 1]
+            assert [row.size, row.waist, row.position, row.radius, row.divergence, row.rayleigh] == pytest.approx(
+                expected, rel=1e-9, abs=0.)
+
+
+def test_non_sequential_mode_has_no_paraxial_gaussian_beam():
+    assert not json.loads((TRUTH / "non_sequential.json").read_text(encoding="utf8"))["available"]
+    with pytest.raises(NotImplementedError, match="non-sequential"):
+        paraxial_gaussian(CASES / "non_sequential.zmx")
 
 
 @pytest.mark.parametrize("args", [{"m2": .5}, {"waist": 0}, {"axis": "z"}, {"waist_distance": math.nan}])
