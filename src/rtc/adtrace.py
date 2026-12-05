@@ -126,7 +126,7 @@ def system_with_variables(system: OpticalSystem, variables: list[Variable], thet
             row.value = lens.surface(row.surface).thickness
     return OpticalSystem(lens, wavelength_um=system.wavelength, config=system.config,
                          aim_scale=system.aim_scale, glasses=system.glasses, media=system._media,
-                         allow_unverified=system.allow_unverified)
+                         allow_unverified=system.allow_unverified, sag_normals=system.sag_normals)
 
 
 def thickness_sensitivity(system: OpticalSystem, variables: list[Variable], theta) -> np.ndarray:
@@ -168,6 +168,7 @@ def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickne
         if it.type == "GRID_SAG":
             local = [(field, pa, val) for (i, field, pa), val in tang.items() if i == k]
             shape = geometry.GridSag(it.surface, local)
+        shape.sag_normals = it.shape.sag_normals
         items.append(replace(it, surface=surf, shape=shape, thickness=thick, focal=focal,
                              semi=tang.get((k, "semi_diameter", 0), it.semi)))
     return items
@@ -318,7 +319,7 @@ def _seeded_surface(item, var):
     elif var.field in ("curvature", "conic"):
         setattr(s, var.field, getattr(s, var.field) + 1e-30j)
     focal = s.params.get(1) if item.type == "PARAXIAL" else None
-    return replace(item, surface=s, shape=geometry.make(s), focal=focal)
+    return replace(item, surface=s, shape=geometry.make(s, sag_normals=item.shape.sag_normals), focal=focal)
 
 
 def _posed_pupil(primary, variables, thickness, reference):

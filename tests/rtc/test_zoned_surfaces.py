@@ -48,6 +48,9 @@ def test_zoned_rays_phase_sag_and_focus(zoned_lens):
         phase = [zoned.phase(shape.row(), x, y)[0] for x, y, _ in data["sphs"]]
         np.testing.assert_allclose(phase, np.array(data["sphs"])[:, 2], atol=1e-11, rtol=0)
     assert backend.operand("EFFL", 0, 2, []) == pytest.approx(data["effl"], rel=1e-9)
+    for surf, hx, hy, px, py, *expected in data.get("paraxial", ()):
+        actual = [backend.operand(op, surf, 2, [hx, hy, px, py]) for op in ("PARX", "PARY", "PATX", "PATY")]
+        np.testing.assert_allclose(actual, expected, atol=1e-9, rtol=0)
     for surf, expected in data["trace"].items():
         batch = backend.trace_batch(data["rays"], int(surf))
         np.testing.assert_array_equal(np.column_stack((batch.error, batch.vignette)), np.asarray(expected)[:, :2])

@@ -80,7 +80,7 @@ TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH"
               "GRID_SAG": "Grid Sag", "GRID_PHA": "Grid Phase", "CUSPLINE": "Cubic Spline", "XCUSPLIN": "Extended Cubic Spline",
               "PERIODIC": "Periodic", "ODDCOSIN": "Odd Cosine", "BICONICX": "Biconic", "TOROIDAL": "Toroidal", "BICONICZ": "Biconic Zernike",
               "ALTERNAT": "Alternate Even", "ALTERNAO": "Alternate Odd", "ODDASPHE": "Odd Asphere", "XASPHERE": "Extended Asphere", "XOSPHERE": "Extended Odd Asphere",
-              "XPOLYNOM": "Extended Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere",
+              "XPOLYNOM": "Extended Polynomial", "POLYNOMI": "Polynomial", "TILTSURF": "Tilted", "QED_TYPE": "Q-Type Asphere",
               "SUPERCON": "Superconic", "IRREGULA": "Irregular", "CONJUGAT": "Conjugate",
               "FZERNSAG": "Zernike Fringe Sag", "SZERNSAG": "Zernike Standard Sag", "AZERNSAG": "Zernike Annular Standard Sag",
               "OFFAXISCF": "Off-Axis Conic Freeform", "QFREEFORM": "Q-Type Freeform",

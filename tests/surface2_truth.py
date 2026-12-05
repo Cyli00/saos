@@ -15,12 +15,16 @@ from rtc import zmx
 
 VARIANTS = {
     **qfree_truth.VARIANTS,
+    "POLYNOMI_angle": ("Polynomial", {1: .006}),
+    "POLYNOMI_second": ("Polynomial", {1: .009, 2: 4e-6, 3: -4e-8, 4: 7e-10,
+                                        5: .006, 6: -3e-6, 7: -9e-9, 8: 3e-10}),
     "GRID_SAG": ("GridSag", {2: -2e-6}),
     "GRID_SAG_bare": ("GridSag", {2: -.00003}),
     "GRID_SAG_auto": ("GridSag", {2: -2e-6}),
     "GRID_SAG_linear": ("GridSag", {2: -2e-6}),
     "GRID_PHA": ("GridPhase", {}),
     "GRID_PHA_bare": ("GridPhase", {}),
+    "GRID_SAG_zern": ("GridSag", {2: -2e-6, 13: 6, 14: 5.7, 15: .002, 16: -.003, 18: .006, 20: -.004}),
     "GRID_PHA_shear": ("GridPhase", {}),
     "GRID_PHA_pixel": ("GridPhase", {}),
     "GRID_PHA_linear": ("GridPhase", {}),
@@ -52,6 +56,7 @@ VARIANTS.update({
                                    18: .00002, 19: .004, 20: -.00001, 21: -.006}),
     "BINARY_4_multi": ("Binary4", {**VARIANTS["BINARY_4"][1], 1: 3, 21: 3.7, 29: 5., 30: -80.,
                                    31: .4, 32: 2., 33: -.0011, 34: .0002, 35: -.033, 36: .012}),
+    "POLYNOMI_mirror_second": VARIANTS["POLYNOMI_second"],
     "ZONEPLAT_linear": ("ZonePlate", {1: 1, 2: 1.1, 3: .545, 13: 3, 14: .5, 15: -.3, 16: .1}),
 })
 
@@ -103,7 +108,7 @@ def _sample(zos, name, rays, cells):
         res["paraxial"] = [[wave, *ray, *(zos.operand(op, 1, wave, list(ray)) for op in ("PARX","PARY","PATX","PATY"))]
                            for wave in (1, 2, 3) for ray in ((0,0,.6,.8), (.3,-.6,.6,.8),
                                                                (0,0,0,.8), (0,0,.6,0), (.3,-.6,0,0))]
-    if kind in ("GridSag", "GridPhase", "CubicSpline", "ExtendedCubicSpline", "Periodic", "OddCosine") or "Fresnel" in kind:
+    else:
         res["paraxial"] = [
             [i, hx, hy, px, py, *(zos.operand(op, i, 2, [hx, hy, px, py]) for op in ("PARX", "PARY", "PATX", "PATY"))]
             for i in (1, 4) for hx, hy in ((0., 0.), (.3, -.6)) for px, py in ((.6, .3), (-.4, .7))
@@ -138,17 +143,23 @@ def record(zos, name, directory, cells, *, rtc_roundtrip=False):
     s.update(type=kind, params={f"par{k}": v for k, v in params.items()})
     if kind in ("GridSag", "OddCosine", "Binary3") or "Fresnel" in kind:
         s["conic"] = -0.3
-    if kind in ("CubicSpline", "ExtendedCubicSpline", "Periodic", "GridPhase", "Binary4", "ABCD", "RetroReflect", "ZonePlate"):
+    if kind in ("CubicSpline", "ExtendedCubicSpline", "Periodic", "GridPhase", "Binary4", "ABCD", "RetroReflect", "ZonePlate", "Polynomial"):
         del s["radius"]
-    if name == "RETROREF_mirror":
-        s["material"] = "MIRROR"
-        for surface in p["surfaces"]:
-            surface["thickness"] = -surface["thickness"]
+    if name in ("RETROREF_mirror", "POLYNOMI_mirror_second"):
+        p["surfaces"][0]["material"] = "MIRROR"
+        for mirror_row in p["surfaces"]:
+            mirror_row["thickness"] = -mirror_row["thickness"]
+    is_spline_dat = kind == "ExtendedCubicSpline"
+    if is_spline_dat:
+        s["params"] = {}
     zos.build(prescription.normalize(p))
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     rays = [[w, hx, hy, px, py] for w in (1, 2, 3) for hx, hy in ((0, 0), (.3, -.6))
             for px, py in ((0, 0), (-.6, .8), (.33, .46), (.95, 0), (0, -.95))]
+    if name == "POLYNOMI_angle":
+        rays.extend([2, angle/5, 0., x/5, 0.] for x, angle in
+                    ((2.7, 5.72), (2.7, 5.75), (3.3, 10.04), (3.3, 10.06), (4.8, 15.8)))
     is_grid = kind in ("GridSag", "GridPhase") and not name.endswith("_bare")
     if kind == "CubicSpline":
         rays.extend([[2, 0., 0., 0., py] for py in (.999999, 1., 1.000001, 1.04, 1.12, 1.23)])
@@ -173,6 +184,13 @@ def record(zos, name, directory, cells, *, rtc_roundtrip=False):
             if phase:
                 props.DiffractOrder = -1.
                 props.ShearDistance = -4.5 if name.endswith("_shear") else 0.
+        elif is_spline_dat:
+            filename = "WP5b_spline.DAT"
+            source = "".join(f"{params[k]}\n" for k in range(13, 15 + int(params[13])))
+            path = folder/filename
+            path.write_text(source, encoding="ascii")
+            row = zos.system.LDE.GetSurfaceAt(surface)
+        if is_grid or is_spline_dat:
             if not row.ImportData.ImportDataFile(str(path)):
                 raise ValueError(f"OpticStudio failed to import {filename}")
         native = folder/"native.zmx"
@@ -182,7 +200,7 @@ def record(zos, name, directory, cells, *, rtc_roundtrip=False):
         if surface != 1:
             data["surface"] = surface
         imported = _sample(zos, name, rays, cells)
-        if is_grid:
+        if is_grid or is_spline_dat:
             path.unlink()
             data["dat"] = filename
         zos.load(native)
@@ -201,7 +219,7 @@ def record(zos, name, directory, cells, *, rtc_roundtrip=False):
             _check(before, _sample(zos, name, rays, cells))
         dest = folder/f"{name}.json"
         dest.write_text(json.dumps({**data, **before}, allow_nan=False, separators=(",", ":"))+"\n", encoding="utf-8")
-        if is_grid:
+        if is_grid or is_spline_dat:
             path.write_text(source, encoding="ascii")
             path.replace(directory/filename)
         dest.replace(directory/dest.name)

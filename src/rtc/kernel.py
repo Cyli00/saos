@@ -23,11 +23,11 @@ import numpy as np
 from numba import config as _numba_config
 from numba import njit, prange, set_num_threads
 
-from . import alternate, freeform, grid_surface, ray_matrix, ruled_grating, sampled, surface_series
+from . import alternate, freeform, grid_surface, polynomial_normal, ray_matrix, ruled_grating, sampled, surface_series
 from .surface_layout import ROW
 
 # 求交方式：平面（PARAXIAL、Fresnel）、闭式（STANDARD）、闭式初值加 Newton（EVENASPH）、括号保护 Newton（其余）
-PLANE, CONIC, ASPHERE, BRACKET, EXTRAPOLATED_INTERSECTION, DIFFRACT, ANAMORPHIC, CHEBYSHEV, ALTERNATE, REVERSE_SPHERE, RULED, ZONE_PLATE, ABCD, RETRO = range(14)
+PLANE, CONIC, ASPHERE, BRACKET, EXTRAPOLATED_INTERSECTION, DIFFRACT, ANAMORPHIC, CHEBYSHEV, ALTERNATE, REVERSE_SPHERE, RULED, ZONE_PLATE, ABCD, RETRO, POLYNOMIAL = range(15)
 # 面参数行布局
 CX, KX, CY, KY = 0, 1, 2, 3
 EVEN, XP, YP = 4, 12, 28       # α1..α8、x^1..x^16、y^1..y^16
@@ -78,8 +78,8 @@ def _sag(row, x, y, series=True):
     grid = (series is not None and len(row) > ROW and row[HAS_XY] != 0.0
             and row[surface_series.BASIS] == grid_surface.GRID)
     if grid:
-        f, dx, dy = surface_series.gradient(row, x, y)
-        z, zx, zy = z + f, zx + dx, zy + dy
+        grid_terms = grid_surface.evaluate(row, x, y, -1)
+        z, zx, zy = z + grid_terms[0], zx + grid_terms[1], zy + grid_terms[2]
     if row[HAS_EVEN] != 0.0:
         r2 = x2 + y2
         power = 1.0
@@ -91,6 +91,9 @@ def _sag(row, x, y, series=True):
                 zx += 2.0 * i * alpha * power * x
                 zy += 2.0 * i * alpha * power * y
             power *= r2
+    if grid and row[surface_series.COUNT] != 0.0:
+        terms = surface_series._zernike(row, x, y, -1)
+        z, zx, zy = z + terms[0], zx + terms[1], zy + terms[2]
     if row[HAS_XY] != 0.0 and not grid:
         if series is not None and len(row) > ROW:
             f, dx, dy = surface_series.gradient(row, x, y)
@@ -578,6 +581,12 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     T[j, 6] += abs(n_cur)*dt
         if arrive and k == last:
             return X, Y, error, vig
+        normal_d = T[:0, :2]
+        if isinstance(rows, tuple) and kind == POLYNOMIAL:
+            zx, zy, normal_d = polynomial_normal.slopes(
+                row[XP:FOCAL], XP, X, Y, zl, L, M, N, T, dvz[k], ptr[k], ptr[k+1], lvar, lcol, lmult)
+            if not math.isfinite(zx) or not math.isfinite(zy):
+                return math.nan, math.nan, index[k], vig
         n2 = nafter[k]
         if isinstance(rows, tuple) and kind == ABCD:
             X, Y, L, M, N = ray_matrix.apply(row, X, Y, L, M, N, n_cur, n2, T, ptr[k], ptr[k+1], lvar, lcol, lmult)
@@ -675,6 +684,8 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     if has_links:
                         dzx += ex[j]
                         dzy += ey[j]
+                    if isinstance(rows, tuple) and kind == POLYNOMIAL:
+                        dzx, dzy = normal_d[j]
                     dw = (zx * dzx + zy * dzy) / w
                     dnx = f * (-dzx / w + zx * dw / (w * w))
                     dny = f * (-dzy / w + zy * dw / (w * w))
@@ -1019,7 +1030,8 @@ def _rays(*arrays):
 
 def trace(packed: Packed, x0, y0, z0, d, tangents: Tangents | None = None, *, wavefront=False):
     """追迹一批光线。返回 (out, error, vig, out_t)：out 形状 (光线, 面, 7)，列为 x, y, z, l, m, n, opl；
-    给了 tangents 时 out_t 形状 (光线, 记录的面, P, 7)，否则为 None。"""
+    给了 tangents 时 out_t 形状 (光线, 记录的面, P, 列数)，否则为 None。
+    wavefront=True 时追加第八列，记录有剪切 Grid Phase 的波前光程修正（镜头长度单位）。"""
     x0, y0, z0 = _rays(x0, y0, z0)
     d = np.ascontiguousarray(np.asarray(d, dtype=np.float64).reshape(-1, 3))
     n_ray, S = x0.size, packed.mode.size

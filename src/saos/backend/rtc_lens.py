@@ -43,6 +43,7 @@ SURFACE_TYPES = {
     "XASPHERE": "ExtendedAsphere",
     "XOSPHERE": "ExtendedOddAsphere",
     "XPOLYNOM": "ExtendedPolynomial",
+    "POLYNOMI": "Polynomial",
     "TILTSURF": "Tilted",
     "QED_TYPE": "QTypeAsphere",
     "SUPERCON": "Superconic",
@@ -113,7 +114,7 @@ PARAM_DEFAULTS["DGRATING"] = {2: 1.0}
 for kind in ("HOLOGRM1", "HOLOGRM2"):
     PARAM_DEFAULTS[kind] = {3: -100.0, 6: -100.0, 7: 0.5876, 8: 1.0}
 TYPES.update({name.lower(): kind for kind, name in SURFACE_TYPES.items()})
-PLANE_TYPES = ("ABCDSURF", "RETROREF", "BINARY_4", "ZONEPLAT", "CUSPLINE", "XCUSPLIN", "PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
+PLANE_TYPES = ("GRID_PHA", "ABCDSURF", "RETROREF", "BINARY_4", "ZONEPLAT", "CUSPLINE", "XCUSPLIN", "PARAXIAL", "PARAX_XY", "TILTSURF", "CONJUGAT", "POLYNOMI", "VARLSGRT")
 NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")
 APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_na": "OBNA", "float_by_stop": "FLOA"}
 FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1)}

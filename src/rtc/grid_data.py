@@ -26,15 +26,14 @@ def dat_path(path, directory, default):
 @contextmanager
 def dat_output(path):
     path = Path(path)
-    with NamedTemporaryFile(mode="w", encoding="ascii", dir=path.parent, delete=False) as output:
-        temporary = Path(output.name)
-        try:
+    output = NamedTemporaryFile(mode="w", encoding="ascii", dir=path.parent, delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
             yield output
-            output.close()
-            temporary.replace(path)
-        finally:
-            output.close()
-            temporary.unlink(missing_ok=True)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 @dataclass(eq=False)
@@ -63,8 +62,10 @@ class GridData:
         nodes = np.full((ny, nx, 5), np.nan)
         flat = nodes.reshape(-1, 5)
         for parts in records:
+            if len(parts) not in (5, 6):
+                raise ValueError("expected four grid values and an optional invalid flag")
             index = int(parts[0])
-            if len(parts) not in (5, 6) or not 0 <= index < len(flat) or not np.isnan(flat[index, 0]):
+            if not 0 <= index < len(flat) or not np.isnan(flat[index, 0]):
                 raise ValueError(f"invalid or repeated grid node {index}")
             flat[index, :4] = parts[1:5]
             flat[index, 4] = float(parts[5]) if len(parts) == 6 else 0.

@@ -287,6 +287,7 @@ class Shape:
     """一种面型。``sag`` 返回 (z, ∂z/∂x, ∂z/∂y)；x、y 可广播。"""
 
     kind = "?"
+    sag_normals = False
     verified = False
     #: 该面型是否给光线加相位（衍射面）。相位 φ 单位 rad，加进光程：OPL += λ/(2π)·φ（手册
     #: §2.3.1.2.10「The phase adds to the path length of the ray」）。
@@ -595,6 +596,7 @@ class OffAxisConic(Implicit):
 
 
 class QFreeform(Implicit):
+    """默认采用实测折射法线。sag_normals 使用实际求交曲面的梯度，包括投影因子的全部导数。"""
     kind = "QFREEFORM"
     basis = freeform.QFREE
     first = 13
@@ -613,6 +615,8 @@ class QFreeform(Implicit):
 
     def row(self):
         row = super().row()
+        if self.sag_normals:
+            row[surface_series.BASIS] = freeform.QFREE_INTERCEPT
         row[surface_series.COUNT] = self.power()
         row[surface_series.EXTRAPOLATE] = self.surface.params.get(1, 0.0)
         row[surface_series.OBSCURATION] = self.surface.params.get(2, 0.0)
@@ -664,9 +668,14 @@ class Chebyshev(Shape):
 
 
 class Polynomial(Shape):
+    """默认使用原生迭代缓存的法线；sag_normals 取实际交点处的矢高梯度。"""
     kind = "POLYNOMI"
-    verified = False
+    verified = True
     analytic_paraxial = True
+
+    @property
+    def mode(self):
+        return kernel.BRACKET if self.sag_normals else kernel.POLYNOMIAL
 
     def fill(self, row, params):
         for j in range(4):
@@ -951,6 +960,7 @@ class ParaxialXY(Shape):
 
 
 class RetroReflect(Shape):
+    real_paraxial_operand = real_paraxial_step = True
     kind = "RETROREF"
     mode = kernel.RETRO
     verified = True
@@ -967,11 +977,9 @@ class RetroReflect(Shape):
 
 
 class RayMatrix(RetroReflect):
-    real_paraxial_operand = True
     kind = "ABCDSURF"
     mode = kernel.ABCD
     opd_supported = False
-    real_paraxial_step = True
 
     def row(self):
         return np.concatenate((super().row(), [self.surface.params.get(i, 0.) for i in range(1, 9)]))
@@ -1183,9 +1191,10 @@ class ExtendedCubicSpline(CubicSpline):
 
 
 class GridSag(ZernikeStandardSag):
+    """默认双线性模式独立插值节点斜率。sag_normals 取双线性矢高的解析梯度。"""
     kind = "GRID_SAG"
     interpolation_param = 0
-    verified = False
+    verified = True
 
     def __init__(self, surface, curvature_variables=()):
         super().__init__(surface)
@@ -1224,10 +1233,13 @@ class GridSag(ZernikeStandardSag):
                         tangent += variable.d[:, None] * (weight*np.asarray(partial))
             z = D.Dual(z, tangent)
         # 两端单位法线投影到子午截面并求交，取沿原三维法线的有向距离均值。
-        gx = [(z[i+1]-z[i+2])/(2*delta) for i in (0, 5)]
-        gy = [(z[i+3]-z[i+4])/(2*delta) for i in (0, 5)]
+        gx = [(z[i+1]-z[i+2])/(x[i+1]-x[i+2]) for i in (0, 5)]
+        gy = [(z[i+3]-z[i+4])/(y[i+3]-y[i+4]) for i in (0, 5)]
         s0, s1 = (D.sqrt(1+u*u+v*v) for u, v in zip(gx, gy))
         g0, g1 = gx if axis == "x" else gy
+        determinant = (g1-g0)/(s0*s1)
+        if abs(determinant.v if isinstance(determinant, D.Dual) else determinant) < 1e-12:
+            return 0.*determinant
         dz = z[5]-z[0]
         return 2*(g1-g0)/((2*h+g1*dz)*s0+(2*h+g0*dz)*s1)
 
@@ -1241,6 +1253,8 @@ class GridSag(ZernikeStandardSag):
         if mode not in ((0, 1, 2) if self.diffractive else (0, 1)):
             raise ValueError(f"{self.kind}: unsupported interpolation mode {mode}")
         row[surface_series.BASIS] = grid_surface.GRID
+        if self.sag_normals and not self.diffractive and mode == 1:
+            mode = grid_surface.LINEAR_GRADIENT
         nodes = np.where(grid.nodes[:, :, 4:5] != 0., 0., grid.nodes[:, :, :4])
         return np.concatenate((row, [grid.nx, grid.ny, grid.dx, grid.dy, grid.xdec, grid.ydec, mode], nodes.ravel()))
 
@@ -1256,6 +1270,7 @@ class GridSag(ZernikeStandardSag):
 
 
 class GridPhase(GridSag):
+    """相位网格位于顶点平面；真机加载时忽略 CURV 和 CONI。"""
     verified = True
     kind = "GRID_PHA"
     diffractive = True
@@ -1267,6 +1282,7 @@ class GridPhase(GridSag):
 
     def row(self):
         row = super().row()
+        row[kernel.CX:kernel.KY+1] = 0.
         row[surface_series.OBSCURATION] = self.surface.params.get(1, 0.)
         row[kernel.HAS_EVEN] = row[kernel.HAS_XY] = 0.
         row[kernel.NTERM] = float(self.surface.grid is not None)
@@ -1278,10 +1294,10 @@ class GridPhase(GridSag):
             if param == 1:
                 return [(surface_series.OBSCURATION, 1.)]
             raise ValueError("Grid Phase order and interpolation are discrete")
-        return super().links(field, param)
+        return super().links(field, param) if field == "grid" else []
 
     def vertex_curvature(self, axis):
-        return self.surface.curvature
+        return 0.
 
     def phase_power(self, wavelength_um):
         return 0.
@@ -1490,6 +1506,11 @@ class ZonePlate(Implicit):
 
     def count(self):
         return 13+_integer_parameter(self.surface, 13, 1, 0, 240)
+
+    def sag(self, x, y):
+        if self.media is None:
+            raise ValueError("ZonePlate sag requires the incident and transmitted media from an OpticalSystem")
+        return super().sag(x, y)
 
     def depth(self, wave):
         before, after, env, mirror = self.media
@@ -1733,12 +1754,14 @@ _SHAPES = {
 }
 
 
-def make(surface: Surface) -> Shape:
+def make(surface: Surface, *, sag_normals=False) -> Shape:
     kind = surface.type.upper()
     cls = _SHAPES.get(kind)
     if cls is None:
         raise NotImplementedError(f"面型 {surface.type} 不在复现范围内")
-    return cls(surface)
+    shape = cls(surface)
+    shape.sag_normals = sag_normals
+    return shape
 
 
 # 内核实现的面孔径；用户定义孔径（8/9）需要外部孔径文件，未实现，报错而不是当作无孔径
@@ -1773,7 +1796,7 @@ def pack(system) -> kernel.Packed:
     rows = [it.shape.row() for it in items]
     first = alternate_start(system.lens.surfaces)
     modes = [kernel.REVERSE_SPHERE if first is not None and it.index > first else it.shape.mode for it in items]
-    if first is not None or any(len(row) != kernel.ROW for row in rows):
+    if first is not None or kernel.POLYNOMIAL in modes or any(len(row) != kernel.ROW for row in rows):
         parameters = (np.concatenate(rows), np.cumsum([0, *(len(row) for row in rows)], dtype=np.int64))
     else:
         parameters = np.asarray(rows)

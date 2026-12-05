@@ -2,25 +2,50 @@
 
 import math
 
+import numpy as np
 from numba import njit
 
 from .surface_layout import COEFF, COUNT
 
 GRID = -5
 HEADER = 7
+LINEAR_GRADIENT = 3
 _JIT = dict(cache=True, error_model="numpy", nogil=True)
 
 
+_HERMITE = ((1, 0, 0, 0), (0, 0, 1, 0), (-3, 3, -2, -1), (2, -2, 1, 1))
+_CORNERS = ((0, 0), (1, 0), (1, 1), (0, 1))
+_COEFFICIENTS = np.asarray([[_HERMITE[i][x+sx]*_HERMITE[j][y+sy]
+                             for sx, sy in ((0, 0), (2, 0), (0, 2), (2, 2)) for x, y in _CORNERS]
+                            for i in range(4) for j in range(4)], dtype=np.float64)
+
+
 @njit(**_JIT)
-def _weights(i, t, h):
-    t2 = t*t
-    if i == 0:
-        return (1.+2.*t)*(1.-t)**2, (6.*t2-6.*t)/h, (12.*t-6.)/(h*h)
-    if i == 1:
-        return t2*(3.-2.*t), (6.*t-6.*t2)/h, (6.-12.*t)/(h*h)
-    if i == 2:
-        return t*(1.-t)**2*h, 1.-4.*t+3.*t2, (6.*t-4.)/h
-    return t2*(t-1.)*h, 3.*t2-2.*t, (6.*t-2.)/h
+def _bicubic(row, corners, u, v, dx, dy, column):
+    data = np.empty(16)
+    scale = (1., dx, dy, dx*dy)
+    for derivative in range(4):
+        for k in range(4):
+            index = corners[k]+derivative
+            value = row[index] if column < 0 else 1.*(column == index)
+            data[4*derivative+k] = value*scale[derivative]
+    f = fx = fy = fxx = fxy = fyy = 0.
+    coeff = np.empty(4)
+    for i in range(3, -1, -1):
+        for j in range(4):
+            value = 0.
+            for k in range(16):
+                value += _COEFFICIENTS[4*i+j, k]*data[k]
+            coeff[j] = value
+        a, b, c, d = coeff
+        fxx = u*fxx + 2*fx
+        fxy = u*fxy + fy
+        fyy = u*fyy + 6*d*v + 2*c
+        fx = u*fx + f
+        fy = u*fy + (3*d*v + 2*c)*v + b
+        # 常数项在外层累加后加入；矢高差分得到的近轴曲率对这一位舍入敏感。
+        f = u*f + ((d*v+c)*v+b)*v + a
+    return f, fx/dx, fy/dy, fxx/(dx*dx), fxy/(dx*dy), fyy/(dy*dy), fxy/(dx*dy), fx/dx, fy/dy
 
 
 @njit(**_JIT)
@@ -37,16 +62,22 @@ def parts(row, x, y, column):
         outside = u < -1e-13 or u > (nx-1)*(1.+.5e-6) or v < -(ny-1)*.5e-6 or v > ny-1+1e-13
     if outside:
         return 0., 0., 0., 0., 0., 0., 0., 0., 0.
-    ix, iy = max(0, min(int(math.floor(u)), nx-2)), max(0, min(int(math.floor(v)), ny-2))
     first = start + HEADER
-    if mode == 1:
-        # 原生双线性矢高先减所在格的低边，再积四角权重；近轴二次差分能分辨末位。
-        iy = max(0, min(ny-2-int(math.floor(.5*(ny-1) - (y-row[start+5])/dy)), ny-2))
-        tx = ((x-row[start+4]) - (ix*dx - .5*(nx-1)*dx))/dx
-        ty = ((y-row[start+5]) - (iy*dy - .5*(ny-1)*dy))/dy
-        bottom = first + 4*((ny-1-iy)*nx + ix)
-        top = bottom - 4*nx
-        corners = (bottom, bottom+4, top+4, top)
+    if mode == 2:
+        node_y = max(0, min(ny-1, int(math.ceil(ny-1.5-v))))
+        node_x = max(0, min(nx-1, int(math.floor(u+.5))))
+        point = first + 4*(node_y*nx+node_x)
+        if column < 0:
+            return row[point], row[point+1], row[point+2], 0., 0., 0., 0., 0., 0.
+        return 1.0 * (column == point), 1.0 * (column == point+1), 1.0 * (column == point+2), 0., 0., 0., 0., 0., 0.
+    ix = max(0, min(int(math.floor(u)), nx-2))
+    iy = max(0, min(ny-2-int(math.floor(.5*(ny-1) - (y-row[start+5])/dy)), ny-2))
+    tx = ((x-row[start+4]) - (ix*dx - .5*(nx-1)*dx))/dx
+    ty = ((y-row[start+5]) - (iy*dy - .5*(ny-1)*dy))/dy
+    bottom = first + 4*((ny-1-iy)*nx + ix)
+    top = bottom - 4*nx
+    corners = (bottom, bottom+4, top+4, top)
+    if mode in (1, LINEAR_GRADIENT):
         weights = ((1.-tx)*(1.-ty), tx*(1.-ty), tx*ty, (1.-tx)*ty)
         wx = ((ty-1.)/dx, (1.-ty)/dx, ty/dx, -ty/dx)
         wy = ((tx-1.)/dy, -tx/dy, tx/dy, (1.-tx)/dy)
@@ -65,29 +96,14 @@ def parts(row, x, y, column):
             xy += wx[k]*sy
             yx += wy[k]*sx
             yy += wy[k]*sy
+        if mode == LINEAR_GRADIENT:
+            if column < 0:
+                mixed = (row[bottom]-row[bottom+4]+row[top+4]-row[top])/(dx*dy)
+            else:
+                mixed = (1.*(column == bottom)-1.*(column == bottom+4)+1.*(column == top+4)-1.*(column == top))/(dx*dy)
+            return f, fx, fy, 0., mixed, 0., mixed, fx, fy
         return f, nx1, ny1, xx, xy, yy, yx, fx, fy
-    if mode == 2:
-        node_y = max(0, min(ny-1, int(math.ceil(ny-1.5-v))))
-        node_x = max(0, min(nx-1, int(math.floor(u+.5))))
-        point = first + 4*(node_y*nx+node_x)
-        if column < 0:
-            return row[point], row[point+1], row[point+2], 0., 0., 0., 0., 0., 0.
-        return 1.0 * (column == point), 1.0 * (column == point+1), 1.0 * (column == point+2), 0., 0., 0., 0., 0., 0.
-    f = fx = fy = fxx = fxy = fyy = 0.
-    for j in range(4):
-        wy, gy, hy = _weights(j, v-iy, dy)
-        line = (ny-1-iy-j%2)*nx + ix
-        for i in range(4):
-            index = first + 4*(line+i%2) + i//2 + 2*(j//2)
-            value = row[index] if column < 0 else 1.0 * (index == column)
-            wx, gx, hx = _weights(i, u-ix, dx)
-            f += value*wx*wy
-            fx += value*gx*wy
-            fy += value*wx*gy
-            fxx += value*hx*wy
-            fxy += value*gx*gy
-            fyy += value*wx*hy
-    return f, fx, fy, fxx, fxy, fyy, fxy, fx, fy
+    return _bicubic(row, corners, tx, ty, dx, dy, column)
 
 
 @njit(**_JIT)

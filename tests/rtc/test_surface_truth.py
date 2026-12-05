@@ -16,7 +16,7 @@ from saos.protocol import ErrorCode, SaosError
 from surface_truth import VARIANTS
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "rtc" / "surfaces"
-VERIFIED = ("ALTERNAT", "ALTERNAO", "ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNOM", "XPOLYNOM_low", "TILTSURF",
+VERIFIED = ("POLYNOMI", "ALTERNAT", "ALTERNAO", "ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNOM", "XPOLYNOM_low", "TILTSURF",
             "QED_TYPE_bfs", "QED_TYPE_con", "QED_TYPE_bfs_high", "QED_TYPE_con_high",
             "QED_TYPE_bfs_base", "QED_TYPE_con_base", "SUPERCON", "IRREGULA", "CONJUGAT", "BICONICZ", "TOROIDAL",
             "TOROIDAL_negative", "FZERNSAG", "SZERNSAG", "AZERNSAG", "PARAX_XY", "CHEBYSHV", "CHEBYSHV_edge", "OFFAXISCF", "QFREEFORM", "QFREEFORM_mixed", "QFREEFORM_mixed3")
@@ -72,7 +72,7 @@ def test_opticstudio_sag_normals_batch_rays_and_focal_length(name, tmp_path):
 @pytest.mark.parametrize("name,columns", [
     ("ODDASPHE", (1, 2, 3, 8)), ("XASPHERE", (14, 15, 16, 21, 254)),
     ("XOSPHERE", (14, 15, 16, 17, 254)), ("XPOLYNOM", (14, 17, 18, 19, 26, 244)),
-    ("TILTSURF", (1, 2)), ("QED_TYPE_bfs_high", (15, 16, 19, 26, 31)),
+    ("POLYNOMI", tuple(range(1, 9))), ("TILTSURF", (1, 2)), ("QED_TYPE_bfs_high", (15, 16, 19, 26, 31)),
     ("QED_TYPE_con_high", (15, 16, 19, 26, 31)),
     ("CHEBYSHV", (3, 4, 13, 14, 19, 34)), ("PARAX_XY", (1, 2)),
     ("OFFAXISCF", (13, 15, 16, 18, 19, 24)), ("QFREEFORM", (1, 2, 4, 13, 14, 16)),
@@ -101,7 +101,7 @@ def test_image_ray_coefficient_derivatives(name, columns):
             np.testing.assert_allclose(got[key].d[j], difference, rtol=5e-5, atol=2e-6 / max(1e-6, step / 2e-9))
 
 
-@pytest.mark.parametrize("name", ["ALTERNAT", "ALTERNAO", "ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNOM", "QED_TYPE_bfs", "TILTSURF", "IRREGULA", "SUPERCON",
+@pytest.mark.parametrize("name", ["POLYNOMI", "ALTERNAT", "ALTERNAO", "ODDASPHE", "XASPHERE", "XOSPHERE", "XPOLYNOM", "QED_TYPE_bfs", "TILTSURF", "IRREGULA", "SUPERCON",
                                   "CONJUGAT", "FZERNSAG", "SZERNSAG", "BICONICZ", "TOROIDAL", "AZERNSAG", "PARAX_XY", "BINARY_1", "BINARY_2",
                                   "DGRATING", "FRESNELS", "FZERNPHA", "SZERNPHA", "AZERNPHA", "HOLOGRM1", "HOLOGRM2", "RGRATING", "TOROGRAT", "ELLIGRAT", "ELLIGRA2", "VARLSGRT", "CHEBYSHV", "OFFAXISCF", "QFREEFORM"])
 def test_build_and_switch_surface(name):
@@ -111,7 +111,7 @@ def test_build_and_switch_surface(name):
     p["surfaces"][0].update(type=kind, params={f"par{k}": v for k, v in params.items()})
     if name == "IRREGULA":
         p["surfaces"][0]["semi_diameter"] = 5.0
-    if name in ("TILTSURF", "PARAX_XY"):
+    if name in ("TILTSURF", "PARAX_XY", "POLYNOMI"):
         p["surfaces"][0]["radius"] = "inf"
     backend = RtcBackend(None, standalone=True)
     backend.build(prescription.normalize(p))
@@ -135,18 +135,6 @@ def test_edit_refuses_out_of_range_freeform_without_changing_lens(batch, tmp_pat
     assert backend.get_param("1.par4") == 4.9
     assert backend.operand("EFFL", 0, 2, []) == pytest.approx(record["effl"], rel=1e-9)
 
-
-def test_polynomial_sag_and_refused_native_batch_trace(tmp_path):
-    record = json.loads((FIXTURES / "POLYNOMI.json").read_text(encoding="utf-8"))
-    lens = zmx.parse_text(record["zmx"])
-    grid = np.array(record["grid"])
-    actual = np.column_stack(geometry.make(lens.surface(1)).sag(*grid[:, :2].T))
-    np.testing.assert_allclose(actual, grid[:, 2:], rtol=0, atol=1e-12)
-    path = tmp_path / "polynomial.zmx"
-    path.write_text(record["zmx"], encoding="utf-16")
-    with pytest.raises(SaosError, match="POLYNOMI") as failed:
-        RtcBackend(path, standalone=True)
-    assert failed.value.code == ErrorCode.BACKEND_UNSUPPORTED
 
 @pytest.mark.parametrize("name", ("FRESNELS", "FRESNELS_second"))
 def test_fresnel_backend_reports_geometry_and_refuses_phase(name, tmp_path):

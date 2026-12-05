@@ -118,8 +118,8 @@ SERIES = {
         ("TOROIDAL", {1: 120., 13: 4, 14: 6., 18: -.0003}, 18)],
     "freeform": [
         ("XPOLYNOM", {13: 8, 14: 6., 22: .0003}, 22), ("OFFAXISCF", {13: .5, 14: 4, 15: 6., 19: .0003}, 19),
-        ("QFREEFORM", {3: 4, 4: 6., 14: -.0002}, 14), ("CHEBYSHV", {1: 3, 2: 3, 3: 8., 4: 8., 17: .00002}, 17),
-        ("PARAX_XY", {1: .002, 2: .003}, 2)],
+        ("QFREEFORM", {3: 8, 4: 6., 14: -.0002, 47: .00017}, 47), ("CHEBYSHV", {1: 3, 2: 3, 3: 8., 4: 8., 17: .00002}, 17),
+        ("PARAX_XY", {1: .002, 2: .003}, 2), ("POLYNOMI", {1: .013, 3: 3e-7, 5: -.01, 8: -1e-9}, 1)],
     "sampled": [
         ("GRID_SAG", {1: 1e-5}, 1), ("GRID_PHA", {0: 1, 1: .05}, 1),
         ("CUSPLINE", {2: .0003, 5: -.0002}, 5),
@@ -156,7 +156,7 @@ SERIES = {
 def _series(group):
     surfaces = []
     for i, (kind, params, variable) in enumerate(SERIES[group], 1):
-        radius = 0. if kind in ("CONJUGAT", "TILTSURF", "PARAX_XY", "BINARY_4", "ZONEPLAT") else (-1.)**(i+1)*200.
+        radius = 0. if kind in ("CONJUGAT", "TILTSURF", "PARAX_XY", "GRID_PHA", "POLYNOMI", "BINARY_4", "ZONEPLAT") else (-1.)**(i+1)*200.
         surf = _surface(i, kind, radius=radius, thickness=2., material=CROWN if i % 2 else None,
                         stop=i == 1, semi=6., params=params)
         if kind in ("GRID_SAG", "GRID_PHA"):

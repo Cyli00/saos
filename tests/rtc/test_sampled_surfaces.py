@@ -15,7 +15,7 @@ from saos.backend import rtc_lens
 from saos.backend.rtc import RtcBackend
 
 DATA = Path(__file__).parents[1] / "fixtures" / "rtc" / "surfaces2"
-NAMES = ("GRID_SAG", "GRID_SAG_auto", "GRID_SAG_bare", "GRID_SAG_linear", "GRID_PHA", "GRID_PHA_linear",
+NAMES = ("GRID_SAG", "GRID_SAG_auto", "GRID_SAG_bare", "GRID_SAG_linear", "GRID_PHA", "GRID_PHA_linear", "GRID_SAG_zern",
          "GRID_PHA_pixel", "GRID_PHA_shear", "GRID_PHA_bare", "CUSPLINE", "XCUSPLIN", "PERIODIC", "ODDCOSIN", "RETROREF", "RETROREF_mirror", "ABCDSURF")
 
 
@@ -32,9 +32,8 @@ def test_sampled_surface_roundtrip_and_rays(name, tmp_path):
     shape = geometry.make(backend.lens.surface(1))
     grid = np.asarray(native["grid"])
     np.testing.assert_allclose(np.column_stack(shape.sag(*grid[:, :2].T)), grid[:, 2:], atol=1e-10, rtol=0)
-    if name not in ("GRID_SAG", "GRID_SAG_auto"):
-        assert firstorder.effl(OpticalSystem(backend.lens)) == pytest.approx(native["effl"], rel=1e-9)
-    if name not in ("ABCDSURF", "GRID_SAG", "GRID_SAG_auto"):
+    assert firstorder.effl(OpticalSystem(backend.lens)) == pytest.approx(native["effl"], rel=1e-9)
+    if name != "ABCDSURF":
         for surface, hx, hy, px, py, *expected in native.get("paraxial", ()):
             actual = [backend.operand(op, surface, 2, [hx, hy, px, py]) for op in ("PARX", "PARY", "PATX", "PATY")]
             np.testing.assert_allclose(actual, expected, atol=1e-9, rtol=0)
@@ -73,6 +72,20 @@ def test_grid_phase_optical_path(name):
                 np.testing.assert_allclose(plen, np.asarray(native["plen"])[mask[wave]], rtol=0, atol=1e-9)
 
 
+def test_grid_phase_reload_uses_the_vertex_plane(tmp_path):
+    data = record("GRID_PHA")
+    before, row = data["zmx"].split("  TYPE GRID_PHA", 1)
+    row = row.replace("  CURV 0.0 ", "  CONI -0.4\n  CURV 0.017857142857142856 ", 1)
+    assert "  CONI -0.4" in row
+    lens = zmx.parse_text(before + "  TYPE GRID_PHA" + row)
+    assert lens.surface(1).curvature == lens.surface(1).conic == 0.
+    path = tmp_path/"grid.zmx"
+    rtc_lens.write(lens, path)
+    backend = RtcBackend(path, standalone=True)
+    batch = backend.trace_batch(data["rays"], 4)
+    np.testing.assert_allclose(batch.y, np.asarray(data["trace"]["4"])[:, 3], atol=1e-9, rtol=0)
+
+
 @pytest.mark.parametrize("name,filename", [("GRID_SAG", "sag_given"), ("GRID_SAG_auto", "sag_auto"),
                                            ("GRID_PHA", "phase_given")])
 def test_dat_exchange_preserves_native_nodes(name, filename, tmp_path):
@@ -91,6 +104,7 @@ def test_dat_exchange_preserves_native_nodes(name, filename, tmp_path):
 @pytest.mark.parametrize("name,field,columns", [
     ("GRID_SAG", "grid", (16, 23, 24)), ("GRID_SAG_linear", "grid", (16, 23, 24)),
     ("GRID_PHA", "grid", (16, 23, 24)), ("GRID_PHA_shear", "param", (1,)),
+    ("GRID_SAG_zern", "param", (2, 14, 15, 16, 18, 20)),
     ("ABCDSURF", "param", tuple(range(1, 9))),
     ("CUSPLINE", "param", (1, 3, 7)), ("XCUSPLIN", "param", (14, 15, 19)),
     ("PERIODIC", "param", (1, 2, 3)), ("ODDCOSIN", "param", (13, 14, 30, 31, 32, 33, 34)),
@@ -150,7 +164,26 @@ def test_truncated_grid_keeps_existing_surface(tmp_path):
     surface = lens.surface(1)
     before = geometry.make(surface).sag(.3, .4)
     path = tmp_path / "short.DAT"
-    path.write_text(chr(10).join(("5 5 1 1 0 0 0", "0 0 0 0 0")), encoding="ascii")
+    path.write_text("\n".join(("5 5 1 1 0 0 0", "0 0 0 0 0")), encoding="ascii")
     with pytest.raises(ValueError, match="25 grid nodes"):
         lens.import_surface_dat(1, path)
     np.testing.assert_array_equal(geometry.make(surface).sag(.3, .4), before)
+
+
+@pytest.mark.parametrize("name", ["GRID_SAG_linear", "QFREEFORM_mixed6"])
+def test_optional_refraction_normal_follows_intersection_sag(name):
+    lens = zmx.parse_text(record(name)["zmx"])
+    system = OpticalSystem(lens, sag_normals=True)
+    shape = system.items[0].shape
+    x, y, h = 1.1, -.65, 1e-5
+    _, gx, gy = shape.sag(x, y)
+    for axis, slope in enumerate((gx, gy)):
+        a, b = (h, 0.) if axis == 0 else (0., h)
+        fd = (shape.sag(x+a, y+b)[0]-shape.sag(x-a, y-b)[0])/(2*h)
+        assert slope == pytest.approx(float(fd), abs=3e-11)
+    start = (np.array([x]), np.array([y]), np.array([-.1]), np.array([[0., 0., 1.]]))
+    ray = trace(system, [0.], [0.], start=start).at(1)
+    incoming = np.array([0., 0., 1.])
+    outgoing = np.array([ray[k][0] for k in ("l","m","n")])
+    momentum = outgoing*system.items[0].n_after-incoming*system.n_before(0)
+    np.testing.assert_allclose(momentum[:2]+momentum[2]*np.array([gx,gy]), 0., atol=1e-14)

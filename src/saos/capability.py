@@ -86,6 +86,7 @@ def _surface_type(name: str) -> Callable[[dict[str, Any]], None]:
                 "periodic": {1: .01, 2: .1, 3: .05},
                 "cubicspline": {2: .001}, "extendedcubicspline": {13: 6, 14: 1., 16: .001},
                 "oddcosine": {14: .0001}, "qtypefreeform": {3: 8, 4: 6, 20: 0.0004},
+                "polynomial": {1: 0.008, 6: -0.00002},
                 "extendedpolynomial": {13: 230, 14: 6, 244: 0.0002},
                 "zernikestandardsag": {13: 231, 14: 6, 245: 0.001},
                 "chebyshv": {1: 3, 2: 3, 3: 6, 4: 6, 20: 0.001},

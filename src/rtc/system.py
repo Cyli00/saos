@@ -135,15 +135,20 @@ def fno_pupil_radius(items, f_number: float, axis: str = "y"):
 class OpticalSystem:
     """一个结构、一个波长下的可追迹系统。
 
+    ``sag_normals=True`` 在 Grid Sag 双线性模式、Polynomial 和 Q Freeform 的实光线中使用求交面的梯度，
+    默认采用 OpticStudio 的法线。该计算选项只属于本次追迹，处方仍可用原生格式交换。
+
     ``media``：调用方持有的介质缓存，同一镜头环境与玻璃库下跨多次重建复用，
     改参数后重建系统时不必重算折射率。``primary``：同一结构主波长下的系统，非主波长系统借它取光阑半径。
     """
 
     def __init__(self, lens: zmx.Lens, wavelength_um: float | None = None, config: int | None = None,
                  aim_scale: tuple[float, float] | None = None, glasses: GlassCatalog | None = None,
-                 media: dict | None = None, primary: "OpticalSystem | None" = None, allow_unverified: bool = False):
+                 media: dict | None = None, primary: "OpticalSystem | None" = None, allow_unverified: bool = False,
+                 *, sag_normals: bool = False):
         # 只按手册定义实现、尚未与 OpticStudio 逐条对账的路径（有限物距发射、物高视场、按实光线定的 OBNA 光阑半径）
         # 默认拒绝；调用方显式打开时照算，结果须标 unverified
+        self.sag_normals = sag_normals
         self.allow_unverified = bool(allow_unverified)
         # 调用方可以给自己的玻璃库（例如 OpticStudio 实际使用的 Glasscat 目录）；默认用进程内共享的那份
         self.glasses = glasses if glasses is not None else catalog()
@@ -187,7 +192,7 @@ class OpticalSystem:
             item = Item(
                 index=s.index,
                 surface=s,
-                shape=geometry.make(s),
+                shape=geometry.make(s, sag_normals=sag_normals),
                 thickness=lens.thickness(s.index, self.config),
                 n_after=n_after,
                 semi=s.semi_diameter,
@@ -295,7 +300,7 @@ class OpticalSystem:
                     row.value = lens.surface(row.surface).thickness
             self.primary = OpticalSystem(lens, wavelength_um=wavelength, config=self.config,
                                          aim_scale=self.aim_scale, glasses=self.glasses,
-                                         media=self._media, allow_unverified=self.allow_unverified)
+                                         media=self._media, allow_unverified=self.allow_unverified, sag_normals=self.sag_normals)
         return self.primary
 
     def n_before(self, k: int) -> float:

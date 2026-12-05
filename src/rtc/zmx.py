@@ -668,6 +668,9 @@ def parse_text(text: str, path: str = "") -> Lens:
         else:
             lens.raw[key] = raw_line.strip()
 
+    for s in lens.surfaces:
+        if s.type == "GRID_PHA":
+            s.curvature = s.conic = 0.
     for index, (header, records) in grids.items():
         lens.surface(index).grid = GridData.from_records(header, records)
     _coatings_from_raw(lens)
