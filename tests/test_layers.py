@@ -1,11 +1,3 @@
-"""模块分层：下层不导入上层，函数内的延迟导入也算。
-Module layers: a lower layer never imports a higher one, imports inside functions included.
-
-L0 基础约定（协议、参数键、几何、处方、文件）→ L1 计算后端 → L2 测量库（kit、指标目录、micro、rtc 副本、搜索、专家类）→ 其余
-（任务、需求、轮次、扫描、worker 池、后台进程、窗口）。只约束 L0–L2：下层不导入上层，L0–L2 之间也不成环（只豁免完全在同一包内的环），相对导入也算；
-其余模块相当于 ripgrep 的 core，彼此的方向不在这里检查。
-"""
-
 from __future__ import annotations
 
 import ast
@@ -13,7 +5,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "saos"
 
-# saos.ctx.rows 是评价函数行的构造与校验，没有依赖，后端编译评价函数行时要用
 BASE = {"protocol", "config", "budget", "lensdata", "geometry", "prescription", "lens_files", "glasscat", "library", "ctx", "ctx.rows"}
 MEASURE = {"kit", "fast", "search", "micro", "metrics"}
 TOP = 9
@@ -40,8 +31,6 @@ def modules() -> dict[str, Path]:
 
 
 def _absolute(path: Path, node: ast.ImportFrom) -> str | None:
-    """from 导入的绝对模块名（去掉 saos. 前缀，saos 本身为 ""）；相对导入按文件所在包解析，包外导入为 None。
-    The absolute module of a from-import without the saos. prefix; relative imports resolve against the file's package."""
     if node.level == 0:
         module = node.module or ""
         return None if module != "saos" and not module.startswith("saos.") else module[len("saos."):]
@@ -57,7 +46,6 @@ def imports(path: Path, known: dict[str, Path]):
         if base is not None:
             for alias in node.names:
                 name = f"{base}.{alias.name}" if base else alias.name
-                # from saos.x import y：y 是子模块时按子模块算，否则按 x 算
                 yield node.lineno, name if name in known else base
         elif isinstance(node, ast.Import):
             for alias in node.names:
@@ -74,15 +62,11 @@ def test_lower_layers_never_import_higher_ones():
 
 
 def test_every_named_lower_module_exists():
-    # 名单里的模块改名或删掉后，这里的约束会悄悄失效
     known = modules()
     assert (BASE | MEASURE) <= set(known), sorted((BASE | MEASURE) - set(known))
 
 
 def test_lower_layers_form_no_import_cycle():
-    # 参照 ripgrep：库 crate 之间没有环，最上层（ripgrep 的 core）内部不管。L0–L2 是库，同层之间也不许成环；
-    # 一个环完全落在同一个包内（backend.*、ctx.*）才相当于 crate 内部的模块而豁免。图里保留同包的边：
-    # 经过同包模块绕回来的跨包环（metrics → ctx.a → ctx.b → metrics）照样要报。
     known = modules()
     low = sorted(m for m in known if layer(m) < TOP)
     graph = {m: sorted({t for _, t in imports(known[m], known) if t in known and layer(t) < TOP and t != m}) for m in low}
@@ -91,7 +75,7 @@ def test_lower_layers_form_no_import_cycle():
     stack: list[str] = []
     components = []
 
-    def connect(node):  # Tarjan 强连通分量
+    def connect(node):
         index[node] = lowest[node] = len(index)
         stack.append(node)
         for nxt in graph[node]:

@@ -1,6 +1,5 @@
 :root {
-  /* 参照 ayu Dark：冷调近黑底、实色面板只比底亮一级、1px 实线边框；强调色各管一类信息：
-     黄 = 主色/进度/选中，橙 = 等你确认，绿 = 达成，珊瑚红 = 未达；蓝只用于 F 谱线 */
+
   --bg: #0b0e14;
   --card: #0f131a;
   --card-2: #141922;
@@ -18,7 +17,7 @@
   --red: #f07178;
   --red-soft: #f071781a;
   --mint: #95e6cb;
-  /* 渲染器沿用的旧名 / names the plot renderers still use */
+
   --accent: var(--gold);
   --accent-soft: var(--gold-soft);
   --done: var(--sage);
@@ -59,7 +58,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
 
 .app { height: 100%; display: grid; grid-template-rows: 92px minmax(0, 1fr) 76px; gap: 12px; padding: 0 18px 14px; }
 
-/* ---------- 顶部：品牌、流程弧线、状态 ---------- */
 .top { position: relative; min-width: 0; }
 .brand { position: absolute; left: 0; top: 14px; display: flex; gap: 11px; align-items: center; }
 .logo { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--text-2); position: relative; flex: none; }
@@ -99,7 +97,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .pill.metric.stale { opacity: .55; }
 .pill.rtc { color: var(--mint); }
 
-/* 里程表：数字逐位滚动 */
 .odo { display: inline-flex; height: 1.2em; line-height: 1.2em; overflow: hidden; vertical-align: -0.22em; }
 .odo .c { display: inline-block; height: 1.2em; overflow: hidden; }
 .odo .strip { display: flex; flex-direction: column; transition: transform .95s var(--spring); }
@@ -109,7 +106,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .notice span { flex: 1; }
 .notice button { border: 1px solid var(--edge-2); background: transparent; border-radius: 8px; padding: 2px 10px; cursor: pointer; }
 
-/* ---------- 主网格 ---------- */
 .main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 0; }
 .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
 .card { position: relative; border-radius: 16px; background: var(--card); border: 1px solid var(--edge); overflow: hidden; min-height: 0; transition: border-color .3s; }
@@ -124,7 +120,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .seg button.on { background: #ffffff12; color: var(--text); }
 .seg button:disabled { opacity: .4; cursor: not-allowed; }
 
-/* 左列：镜头卡占满余下高度，Lens Data 固定约四分之一高、可折叠 */
 .lens { flex: 1 1 0; display: flex; flex-direction: column; min-height: 170px; }
 .lens-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 10px 8px; }
 .lens-body .layout-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -156,13 +151,12 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .pane.enter { animation: refocus .45s var(--ease); }
 @keyframes refocus { from { opacity: 0; transform: translateY(5px); } }
 
-/* 右列自上而下：通知与确认单按内容高；判定罗列与所选条目的图表；左右两栏分析卡。窗口太矮时整列滚动 */
 .side { overflow-y: auto; }
 .row { display: flex; gap: 12px; min-width: 0; }
 .row > .card { flex: 1 1 0; min-width: 0; }
 .judge-row { flex: 2 1 0; min-height: 150px; }
 .ana-row { flex: 3 1 0; min-height: 190px; }
-/* 窗口太窄放不下两栏分析卡：只留左栏 */
+
 @media (max-width: 1360px) { #c-ana-1 { display: none; } }
 .notes { flex: 0 0 auto; padding: 10px 14px 10px 18px; font-size: 12px; color: var(--text-2); }
 .notes::after { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 2px; background: var(--red); border-radius: 0 2px 2px 0; }
@@ -242,7 +236,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .verdict.stale { opacity: .55; }
 .need-body .empty { height: 100%; }
 
-/* ---------- 时间轴 ---------- */
 .timeline { position: relative; border-radius: 16px; background: var(--card); border: 1px solid var(--edge); padding: 10px 22px; display: grid; grid-template-columns: 150px 1fr 190px; gap: 22px; align-items: center; min-width: 0; }
 .timeline .lab b { display: block; font-size: 12.5px; }
 .timeline .lab span { color: var(--text-3); font-size: 11.5px; }
@@ -265,7 +258,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .readk b { display: block; font: 500 17px var(--mono); }
 .readk span { color: var(--text-3); font-size: 11.5px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ---------- 放大的分析 ---------- */
 .zoom { position: fixed; inset: 0; z-index: 50; background: #05070acc; display: grid; place-items: center; padding: 3vh 3vw; animation: fadein .3s var(--ease); }
 .zoom .card { width: 100%; height: 100%; display: flex; flex-direction: column; border-color: var(--edge-2); }
 .zoom .hd .icon { margin-left: auto; }
@@ -274,7 +266,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
   background: var(--card-2); border: 1px solid var(--edge-2); box-shadow: 0 8px 24px #0008; font-size: 12px; animation: fadein .35s var(--spring); }
 .toast.err { border-color: var(--red); }
 
-/* ---------- 渲染器共用（点列、MTF、扇形、场曲、起点、指标、窗口控制） ---------- */
 .figure { border: 1px solid var(--edge); border-radius: 12px; background: var(--card); padding: 10px 12px; }
 .figure + .foot, .figure + .figure { margin-top: 8px; }
 .fig-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; margin-bottom: 6px; }
@@ -354,14 +345,12 @@ ul.plain { margin: 0; padding-left: 18px; font-size: 12px; color: var(--text-2);
 .clash[open] { max-height: 30%; overflow: auto; }
 .gate .facts { max-height: 24vh; }
 
-/* 只看的指标、出错的指标 / view-only and failed gauges */
 .gauge.display .b { color: var(--mint); }
 .gauge.err .val { color: var(--red); }
 .need .seg { margin-left: auto; flex: none; }
 .need-table { position: absolute; inset: 0; overflow: auto; }
 .need-table td, .need-table th { white-space: nowrap; font-size: 11.5px; }
 
-/* 指标目录面板 / the metric catalog panel */
 .picker { max-width: 1100px; max-height: 82vh; }
 .picker .hd .gbtn { margin-left: auto; height: 28px; }
 .pick-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 18px; }

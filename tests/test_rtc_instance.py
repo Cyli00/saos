@@ -1,10 +1,3 @@
-"""rtc 实例（SAOS_BACKEND=rtc，需求阶段的可行性核算）的离线回归，不开 OpticStudio。
-
-对照值来自 tests/fixtures/cases/：sequential.json 处方、OpticStudio 24.1.0 用它建出并保存的 sequential.zmx（自动半口径、
-边缘光线高度求解后的厚度都在文件里），以及 reference.json 里在同一镜头上实测的 EFFL、TOTR、REAY 与点列。
-玻璃取本机 Documents/Zemax/Glasscat（与 OpticStudio 同一份 AGF），找不到 SCHOTT.AGF 时跳过用目录玻璃的测试。
-"""
-
 from __future__ import annotations
 
 import json
@@ -42,7 +35,6 @@ def _built(raw: dict) -> RtcBackend:
 
 
 def _singlet(**changes) -> dict:
-    """模型玻璃单透镜：物在 50 mm、物方 NA 0.1、物高视场，最后厚度用边缘光线高度求解对焦。不用目录玻璃，不依赖本机 AGF。"""
     raw = {"title": "finite singlet", "aperture": {"type": "object_na", "value": 0.1},
            "fields": {"type": "object_height", "y": [0, 1.0]}, "wavelengths": {"um": [0.5876]}, "ray_aiming": "off",
            "object": {"thickness": 50},
@@ -87,7 +79,6 @@ def test_saved_lens_reloads_unchanged_and_keeps_its_solve(tmp_path):
     assert not backend.needs_save()
     backend.load(tmp_path / "feasibility.zmx")
     assert compare_surfaces(before, backend.surfaces()) == []
-    # 求解随文件保存：改前面的曲率，像距跟着重算
     backend.set_param("1.radius", 60.0)
     assert backend.needs_save()
     assert backend.surfaces()[3]["thickness"] != pytest.approx(before[3]["thickness"], rel=1e-6)
@@ -100,7 +91,6 @@ def test_finite_object_solve_follows_the_paraxial_imaging_equation():
     backend = _built(_singlet())
     n = backend.operand("INDX", 1, 0, [])
     c1, c2, t, d = 1 / 30, -1 / 30, 5.0, 50.0
-    # 近轴光线逐面：物点出发，经两面折射，求像距
     y, u = 1.0, 1.0 / d
     u = (u - y * c1 * (n - 1)) / n
     y += u * t
@@ -110,7 +100,6 @@ def test_finite_object_solve_follows_the_paraxial_imaging_equation():
 
 def test_finite_object_marginal_ray_has_the_object_space_na():
     backend = _built(_singlet())
-    # 光阑在第 1 面：瞄准关时轴上边缘光线从物点射向近轴入瞳边缘，sinθ = NA（手册 §14.32）
     y1 = backend.operand("REAY", 1, 0, [0, 0, 0, 1])
     z1 = backend.operand("REAZ", 1, 0, [0, 0, 0, 1])
     assert y1 / math.hypot(y1, 50.0 + z1) == pytest.approx(0.1, rel=1e-12)
@@ -206,7 +195,6 @@ def test_live_view_says_where_the_numbers_come_from():
     assert view["backend"] == "rtc"
     assert view["unverified"] == backend.unverified()
     assert view["interference"]["crossings"] == [] and view["interference"]["overlaps"] == []
-    # 布局光线的第一个点落在第 1 面上
     first = view["layout"]["rays"][0]["points"][0]
     rotation, offset = backend.global_matrix(1)
     x, y, z = rotation.T @ (first - offset)
@@ -222,8 +210,6 @@ def test_copy_mode_replays_finite_object_na_without_aiming(tmp_path):
 
 
 def test_paraxial_conic_reads_as_opticstudio_does():
-    """近轴面没有圆锥系数：ZOS-API 读作 inf、文件存 0。rtc 若读 0，声明为环境面的近轴源面在结构指纹里与 OpticStudio
-    记下的批准记录不符，轮次门禁拒绝运行（fiber-var-zoom，2026-10-30）。"""
     from saos import model_gate
 
     backend = _built({"title": "paraxial source", "aperture": {"type": "entrance_pupil_diameter", "value": 1.0},
@@ -235,7 +221,6 @@ def test_paraxial_conic_reads_as_opticstudio_does():
     desc = backend.describe_model(None)
     assert math.isinf(desc["surfaces"][1]["conic"])
     assert model_gate.fingerprint(desc, [1])["surfaces"][1]["conic"] == "inf"
-    # kept 恢复时把读出的 inf 写回，不改镜头；其他值无处可写
     backend.set_param("1.conic", math.inf)
     with pytest.raises(SaosError) as err:
         backend.set_param("1.conic", -1.0)
@@ -320,7 +305,6 @@ def test_image_f_number_keeps_the_f_number_and_rescales_the_pupil_when_the_focal
     from rtc import zmx
     from saos import model_gate
 
-    # 与 OpticStudio 的逐条对账在 tests/rtc/test_case_truth.py 的 sequential_fno 变体；这里只看改结构后的行为与存盘
     backend = _built({**_case("sequential"), "aperture": {"type": "image_f_number", "value": 4.0}})
     before = model_gate.fingerprint(backend.describe_model(None))
     efl0 = backend.operand("EFFL", 0, 0, [])

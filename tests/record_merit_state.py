@@ -1,4 +1,3 @@
-"""用 ZOS-API 记录临时评价函数设置及跨结构单元格。"""
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory

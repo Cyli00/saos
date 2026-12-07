@@ -1,5 +1,3 @@
-"""有限采样 PSF 内的包围、方框及狭缝能量，像元内按恒定照度积分。"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -7,7 +5,6 @@ from scipy.optimize import brentq
 
 
 class ImageEnergy:
-    """相对给定中心的像元能量积分。pitch 与半径单位相同，center 是从零起算的 (列, 行) 坐标。"""
 
     def __init__(self, intensity, pitch, center):
         values = np.array(intensity, dtype=float, copy=True)
@@ -25,7 +22,6 @@ class ImageEnergy:
         self.y = (np.arange(values.shape[0]+1)-.5-center[1])*pitch
 
     def fraction(self, radius, kind="encircled"):
-        """给定半径或半宽所包围的能量占整张图的比例。"""
         if not np.isfinite(radius) or radius < 0 or kind not in ("encircled", "ensquared", "x", "y"):
             raise ValueError("invalid integration radius or aperture type")
         if radius == 0:
@@ -56,7 +52,6 @@ class ImageEnergy:
         return float(np.clip(np.sum(self.weights*np.clip(coverage, 0., 1.)), 0., 1.))
 
     def distance(self, fraction, kind="encircled"):
-        """按能量比例反求半径或半宽。"""
         if not np.isfinite(fraction) or not 0 < fraction < 1:
             raise ValueError("energy fraction must be strictly between zero and one")
         bound = np.hypot(abs(self.x).max(), abs(self.y).max())

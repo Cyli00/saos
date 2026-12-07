@@ -1,5 +1,3 @@
-"""用同一处方记录 Huygens 操作数、公开分析曲线和像面网格。"""
-
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory

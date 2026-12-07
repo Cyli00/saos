@@ -1,5 +1,3 @@
-"""从真机原生文件回放有清孔径和机械半径之别的边厚、瞳位置与 OPD 厚度解。"""
-
 import json
 from pathlib import Path
 

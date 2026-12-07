@@ -1,5 +1,3 @@
-"""在编辑器的全局三断点表示与相邻面局部断点表示间转换。"""
-
 from __future__ import annotations
 
 from itertools import groupby
@@ -71,7 +69,6 @@ def _frames(lens):
 
 
 def refresh_coordinate_returns(lens):
-    """原地更新返回参考面的断点，其 ZMX 参数及厚度随前序面位姿联动。"""
     if any("SCBD" in s.raw for s in lens.surfaces):
         _frames(lens)
 
@@ -117,7 +114,6 @@ def _install(lens, groups, generated):
 
 
 def label_surfaces(lens):
-    """为未编号的面分配原生 SLAB 标签，返回最大的标签值。"""
     highest = max((int(s.raw.get("SLAB", "SLAB 0").split()[1]) for s in lens.surfaces), default=0)
     for s in (*lens.surfaces[1:], lens.surfaces[0]):
         if "SLAB" not in s.raw:
@@ -127,7 +123,6 @@ def label_surfaces(lens):
 
 
 def local_to_global(lens, first, last, reference):
-    """将选区断点改为返回参考面、三轴位移及倾斜三个断点。面号从物面 0 起。"""
     from .tools import new_surface
 
     result, groups = _groups(lens, first, last)
@@ -169,7 +164,6 @@ def local_to_global(lens, first, last, reference):
 
 
 def global_to_local(lens, first, last, order="Forward"):
-    """将各组连续断点合并为一个局部断点，顺序取 Forward（先偏心）或 Reverse（先旋转）。"""
     result, groups = _groups(lens, first, last)
     if order.lower() not in ("forward", "reverse"):
         raise ValueError("expected Forward or Reverse order")

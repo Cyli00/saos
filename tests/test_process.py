@@ -1,5 +1,3 @@
-"""启动真正的后台子进程（假后端），检查启动、重复启动、退出和未运行时的错误。"""
-
 from __future__ import annotations
 
 import json

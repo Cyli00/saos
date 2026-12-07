@@ -1,5 +1,3 @@
-"""Fresnel 各型的基底矢高与刻面斜率。"""
-
 import numpy as np
 from numba import njit
 

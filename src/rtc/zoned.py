@@ -1,5 +1,3 @@
-"""同心分区二元面的矢高与含级次的相位（波数），以及波带片的几何厚度。"""
-
 import numpy as np
 from numba import njit
 
@@ -76,7 +74,6 @@ def sag(row, x, y):
         radius = np.sqrt(t) if t.real else t*0.
         u = radius/p[1]
         zero = u*0. + row[RADIUS]*0.
-        # 失败光线的坐标是 NaN，int(NaN) 在 Numba 里没有定义，会按越界下标读内存
         if not np.isfinite(u.real):
             return zero, zero, zero
         i = int(u.real)
@@ -99,5 +96,4 @@ def phase(row, x, y, continuous=False):
     if row[BASIS].real == ZONEPLATE:
         zero = x*0. + y*0. + row[RADIUS]*0.
         return zero, zero, zero
-    # 二元三型 break=1 时 SPHS 去掉边界常量，光线光程仍累加连续相位。
     return _profile(row, x, y, True, continuous)

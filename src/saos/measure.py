@@ -1,13 +1,3 @@
-"""本地的无状态测量：一份镜头文件进、JSON 出。在本进程新建的 rtc 实例上算，不经过后台进程的当前镜头，不占许可证、
-不存证据，所以几个 agent 或子任务可以同时测不同的镜头，不会撞上 BUSY、UNSAVED_CHANGES 或 JOB_MISMATCH。
-冷启动一次约 1.1 s（2026-11-13 本机实测：导入约 0.2 s，numba 从磁盘缓存加载追迹内核约 0.6 s，其余是追迹本身），
-都是每个进程只付一次的固定开销，所以不另设常驻服务。rtc 读不了的镜头报 BACKEND_UNSUPPORTED，交给后台进程在
-OpticStudio 上测。
-Stateless local measurement: a lens file in, JSON out, computed on a fresh rtc instance in this process, outside the
-daemon's current lens, with no licence and no evidence, so several agents can measure different lenses at once.
-A cold call takes about 1.1 s, all one-off process costs (imports, numba loading the cached kernel), so there is no
-resident service. A lens rtc cannot read is BACKEND_UNSUPPORTED: measure it through the daemon on OpticStudio."""
-
 from __future__ import annotations
 
 import tempfile
@@ -42,12 +32,6 @@ def _one(ctx, kind: str, spec: dict[str, Any]) -> Any:
 
 def run(lens: Path, checks: list[Any], *, job_root: Path | None = None, demand_ids: list[str] | None = None,
         demand: bool = False) -> dict[str, Any]:
-    """在 lens 上测 checks（需求单 check 的 operand / metric 写法），demand 为真时另测 job_root 那个任务需求单的判定
-    （demand_ids 为空测所有进 G 的项，与 check、round 同一套定义）。每项带 value、trust，用了未对账操作数的另带
-    operands_unverified；rtc 算不了的项 trust 为 refused 并带 error。
-    Measure checks (a demand check's operand / metric form) on lens and, with demand, the job's demand checks
-    (demand_ids, or every item entering G). Each item has value and trust, operands_unverified when it used any;
-    an item rtc cannot compute has trust refused and an error."""
     from saos.backend.rtc import RtcBackend
     from saos.parallel import WorkerContext
 
@@ -81,7 +65,6 @@ def run(lens: Path, checks: list[Any], *, job_root: Path | None = None, demand_i
             raw = backend.take_used()
             used = backend.unreconciled(raw)
             provenance = {"unverified": paths, "operands_unverified": used}
-            # 单个操作数按它实际依赖的路径分档（与 lens operand 同一规则）
             affecting = {"unverified_affecting": backend.affected_by(raw)} if single else {}
             return {"value": value, "trust": trust("rtc", {**provenance, **affecting}), **affecting,
                     **({"operands_unverified": used} if used else {})}
@@ -97,7 +80,6 @@ def run(lens: Path, checks: list[Any], *, job_root: Path | None = None, demand_i
             d = demand_mod.load_job(Path(job_root))
             wanted = demand_ids or [s["id"] for s in demand_mod.checked(d) if s["goal"] is not None or "direction" in s]
             rows = []
-            # 逐项单独测，才能按项分档；同一次 quick 内的缓存因此不跨项共用
             kinds = {s["id"]: next(iter(s["check"])) for s in demand_mod.checked(d)}
             for item_id in dict.fromkeys(wanted):
                 out = graded(lambda item_id=item_id: demand_mod.quick(ctx, [item_id]), single=kinds.get(item_id) == "operand")
@@ -114,7 +96,6 @@ def run(lens: Path, checks: list[Any], *, job_root: Path | None = None, demand_i
 
 
 def resolve(lens: str, job: str | None) -> tuple[Path, Path | None]:
-    """--lens 是文件路径；给了 --job 时从该任务的 lenses/ 取。/ --lens is a path, or a file in the job's lenses/ with --job."""
     if job:
         j = jobs.get_job(job)
         return j.resolve_lens(lens, must_exist=True), j.root

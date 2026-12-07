@@ -1,9 +1,3 @@
-"""当前镜头指标文件与正式判定结果的复用。
-
-rtc 目录指标由 live_worker 的完整快照副本异步计算；本模块的 measure 保留 OpticStudio
-回复后的限时测量路径。check/round 结果直接记录，带完整目录数据与测量视图版本，不再重测。
-"""
-
 from __future__ import annotations
 
 import json
@@ -57,8 +51,6 @@ def record(job: jobs.Job, evaluation: dict[str, Any], *, view: str, source: str)
 
 
 def _record(job: jobs.Job, evaluation: dict[str, Any], *, view: str, source: str) -> None:
-    """saos check（source "check"）或 saos round（"round"）刚测过当前镜头：各项的值写进来。只测了几项（--only）时不动 G。
-    saos check or saos round has just measured the current lens: store its values. A partial check (--only) leaves G as it was."""
     data = read(job)
     for item in evaluation.get("items") or []:
         entry = _entry(item.get("value"), view, source, gap=item.get("shortfall"), error=item.get("error"),
@@ -77,11 +69,6 @@ def _record(job: jobs.Job, evaluation: dict[str, Any], *, view: str, source: str
 
 
 def measure(daemon: Any, job: jobs.Job, view: str) -> dict[str, Any]:
-    """在 daemon 当前后端上测评价函数和需求各项，按预算截断，写进 metrics.json 并返回它。判定脚本改动了镜头时
-    （与 check 的 lens_modified_by_checks 同一个问题）把镜头标为未保存，并在判定代码改过之前暂停自动测量。
-    Measure the merit value and the demand items on the daemon's current backend within the budget, write metrics.json
-    and return it. When the check scripts change the lens (what check reports as lens_modified_by_checks), the lens is
-    marked unsaved and automatic measurement pauses until the check code changes."""
     backend = daemon.backend
     data = read(job)
     data.pop("error", None)
@@ -105,7 +92,6 @@ def measure(daemon: Any, job: jobs.Job, view: str) -> dict[str, Any]:
     data.pop("paused", None)
     specs = demand.checked(d)
     items = data["items"]
-    # 单项就超过预算的只等 check 和 round；其余按上次测的时间排，没测过和上次没轮到的在前
     slow = [s["id"] for s in specs if (finite((items.get(s["id"]) or {}).get("duration_s")) or 0.0) > budget]
     order = sorted((s["id"] for s in specs if s["id"] not in slow), key=lambda i: (items.get(i) or {}).get("t", 0.0))
     before = backend.surfaces()

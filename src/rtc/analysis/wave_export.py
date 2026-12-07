@@ -1,5 +1,3 @@
-"""把像面波前和 Zernike 拟合转换成逐点网格、系数和文本数值。"""
-
 from __future__ import annotations
 
 import re
@@ -178,7 +176,6 @@ def _fft(name, source, options):
 
 
 def evaluate(name, source, options):
-    """在镜头的当前结构上执行指定分析，返回可序列化的数值及文本表。"""
     if name in ("HuygensPsf", "HuygensMtf"):
         psf = name == "HuygensPsf"
         allowed = {"Field", "Wavelength", "PupilSampleSize", "ImageSampleSize", "ImageDelta", "Type", "UsePolarization"}

@@ -1,9 +1,3 @@
-"""文本解码：OpticStudio 的 .zmx / AGF 有两种编码（UTF-16LE+BOM、ASCII/UTF-8）。
-
-必须先看 BOM：ASCII 文件按 utf-16 解也会"成功"，只是解出乱码（0x4343 → '\u4343'），
-所以"能解出来"不等于"解对了"。
-"""
-
 from __future__ import annotations
 
 BOM_UTF16_LE = b"\xff\xfe"

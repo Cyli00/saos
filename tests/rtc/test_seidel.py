@@ -1,12 +1,3 @@
-"""逐面三阶像差（rtc.seidel）的核对，不启动 OpticStudio。
-
-没有 OpticStudio 的逐面 Seidel 表可回放，所以从三处独立的量核对各面之和：
-1. truth.json 里 OpticStudio 的 OPDC：轴上的四次项就是 W040，离轴的 ρ²、y² 项是场曲和像散；
-2. 与 OpticStudio 逐条对过的实光线：孔径和视场缩到 1/10 后高阶项可以忽略，近轴像面上的横向像差
-   由 S1、S2、S1 + 3·S3 + S4、S5 给出；
-3. 已有真值的 PETZ：ΣS4 = H²·Σφ/(n·n′)。
-"""
-
 from __future__ import annotations
 
 import copy
@@ -34,7 +25,6 @@ def _shrunk(lens, factor: float):
 
 
 def _transverse(system, table: sd.Seidel) -> dict[str, tuple[float, float]]:
-    """近轴像面上实光线的横向像差与三阶预计值，成对给出。最大视场在 +y 方向。"""
     k = len(system.items) - 2
     h, _, ua = table.marginal[k]
     hb, _, uba = table.chief[k]
@@ -69,7 +59,6 @@ def test_field_curvature_and_astigmatism_follow_opticstudios_off_axis_opd():
     rows = np.asarray(field["rows"], dtype=float)
     x, y = rows[:, 0], rows[:, 1]
     rho2 = x * x + y * y
-    # W = W020ρ² + W222·H²·y² + W131·H·ρ²y + 倾斜 + 高阶项；W020 这里是 (W222/2 + W220P)·H²
     basis = np.stack([rho2, y * y, rho2 * y, y, rho2 ** 2, rho2 ** 2 * y, rho2 * y * y, rho2 ** 3], axis=1)
     fit, *_ = np.linalg.lstsq(basis, rows[:, 2], rcond=None)
     h2 = field["hy"] ** 2
@@ -82,7 +71,6 @@ def test_field_curvature_and_astigmatism_follow_opticstudios_off_axis_opd():
 def test_sums_match_real_ray_transverse_aberrations_at_small_aperture_and_field(aspheric):
     lens = _sequential()
     if aspheric:
-        # 圆锥系数、偶次非球面的 α₁（改顶点曲率）和 α₂（四次项）一起改
         lens.surface(1).conic = -2.0
         lens.surface(3).type = "EVENASPH"
         lens.surface(3).params = {1: 2e-4, 2: 3e-6}
@@ -93,7 +81,7 @@ def test_sums_match_real_ray_transverse_aberrations_at_small_aperture_and_field(
     if aspheric:
         spherical = sd.seidel(OpticalSystem(_shrunk(_sequential(), 0.1))).totals()
         assert abs(table.totals()[0]) > 100 * abs(spherical[0])
-        assert table.totals()[3] != pytest.approx(spherical[3], rel=1e-6)   # α₁ 改了光焦度
+        assert table.totals()[3] != pytest.approx(spherical[3], rel=1e-6)
 
 
 def test_petzval_column_gives_the_petz_radius():
@@ -105,7 +93,6 @@ def test_petzval_column_gives_the_petz_radius():
 
 
 def test_distortion_form_agrees_with_the_textbook_ratio_where_it_is_defined():
-    # S5 = (Ā/A)(S3 + S4) 在 A = 0 的面上没有定义，实现用的是无奇点的写法；A ≠ 0 的面上两者必须相同
     system = OpticalSystem(BY_NAME["iris"].lens())
     table = sd.seidel(system)
     checked = 0
@@ -137,7 +124,6 @@ def test_colour_columns_match_the_paraxial_focus_and_height_shifts():
     slope = primary.items[k].n_after * table.marginal[k][2]
     focus_shift = image(short)[0] - image(long)[0]
     height_shift = image(short, plane)[1] - image(long, plane)[1]
-    # 一阶色差公式略去 δn 的二次项，所以只到百分之几；CL > 0 表示短波的焦点更靠近镜头
     assert table.totals()[5] == pytest.approx(-slope * table.marginal[k][2] * focus_shift, rel=0.03)
     assert table.totals()[6] == pytest.approx(slope * height_shift, rel=0.03)
     assert focus_shift != 0.0 and sd.seidel(primary).totals()[5] == 0.0
@@ -162,7 +148,6 @@ def test_backend_operands_and_table_are_the_same_numbers():
         assert backend.operand(operand, 0, 0, []) == pytest.approx(table["totals"][column], rel=1e-12)
         assert [backend.operand(operand, row["surface"], 0, []) for row in table["surfaces"]] == pytest.approx(
             [row[column] for row in table["surfaces"]], rel=1e-12)
-    # 逐面 DIST 是 W311；Int1=0 的 DIST 是最大视场的畸变百分比（同 DISG），不是 W311 之和
     assert [backend.operand("DIST", row["surface"], 0, []) for row in table["surfaces"]] == pytest.approx(
         [row["W311"] for row in table["surfaces"]], rel=1e-12)
     system = backend.optical_system(2)
@@ -174,11 +159,9 @@ def test_backend_operands_and_table_are_the_same_numbers():
     assert backend.operand("DIST", 0, 2, []) != pytest.approx(table["totals"]["W311"], rel=1e-3)
     assert table["totals"]["W020"] != 0.0 and table["totals"]["W111"] != 0.0
     assert backend.operand("PETC", 0, 0, []) == pytest.approx(1.0 / backend.operand("PETZ", 0, 0, []), rel=1e-12)
-    # 近轴边缘光线在最后一面给出后焦距，与 marginal-ray-height 求解定下的最后一段厚度一致
     last = table["surfaces"][-1]["surface"]
     back_focus = -backend.operand("PARY", last, 0, [0, 0, 0, 1]) / backend.operand("PATY", last, 0, [0, 0, 0, 1])
     assert back_focus == pytest.approx(backend.lens.thickness(last, 1), rel=1e-9)
-    # SPHA 等四个已准入；整表带 W311，DIST 与 OpticStudio 的 Seidel 表不一致，仍未对账
     unverified = set(backend.provenance()["operands_unverified"])
     assert unverified == {"SEIDEL", "DIST"}
     with pytest.raises(SaosError) as err:
@@ -187,7 +170,6 @@ def test_backend_operands_and_table_are_the_same_numbers():
 
 
 def test_paraxial_operands_use_the_field_angle_not_a_scaled_maximum_field():
-    # 0.6 × 5° 必须按 tan 3° 取，不能取 0.6 × tan 5°：后者在像面差 8.6e-3 mm（2026-11-10 与 OpticStudio 的 PARY 实测）
     backend = RtcBackend(CASES / "sequential.zmx", standalone=True)
     system = backend.optical_system(2)
     marginal, chief = sd.paraxial(system, 0.6)
@@ -207,7 +189,6 @@ def test_starting_design_prediction_has_third_order_terms_on_rtc():
     prediction = predict(backend)
     assert prediction["errors"] == {} and prediction["native_analysis"] is None
     table = backend.seidel()["totals"]
-    # 合计与 ctx.seidel 同一口径（各面之和，波数）；畸变百分比另列，不混进波数那一行
     assert [prediction["third_order"]["totals"][name] for name in ("SPHA", "COMA", "ASTI", "FCUR", "DIST")] == pytest.approx(
         [table[name] for name in ("W040", "W131", "W222", "W220P", "W311")], rel=1e-12)
     assert prediction["third_order"]["distortion_percent"] == pytest.approx(backend.operand("DIST", 0, 0, []), rel=1e-12)
@@ -218,7 +199,6 @@ def test_starting_design_prediction_has_third_order_terms_on_rtc():
 
 
 def test_paraxial_chief_ray_uses_the_same_hy_as_the_real_trace_under_rectangular_normalisation():
-    # 矩形归一化的 Hy 按 y 方向最大视场计；视场很小时近轴主光线与实际主光线在像面重合，口径不一致时差到 5/3 倍
     backend = RtcBackend(CASES / "sequential.zmx", standalone=True)
     backend.lens.fields = [(0.0, 0.0, 1.0), (0.04, 0.03, 1.0)]
     backend.lens.field_normalization = "rectangular"

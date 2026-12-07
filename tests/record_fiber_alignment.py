@@ -1,5 +1,3 @@
-"""用带完整设置向量的 ZPL FICL 函数记录非圆纤芯、横移、倾斜与主光线对齐。"""
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 

@@ -1,5 +1,3 @@
-"""rtc 实时指标：完整镜头快照、单个计算进程、一个可替换的待算帧。"""
-
 from __future__ import annotations
 
 import json
@@ -48,8 +46,6 @@ def validate_selection(data: Any) -> list[dict[str, Any]]:
 
 
 def demand_specs(job: jobs.Job) -> list[dict[str, Any]]:
-    """带判定的需求条目；还没有需求单的新任务没有条目，只有旧格式文件时仍由 load_job 报出改写提示。
-    The checked demand items; a new job without a demand has none, a legacy-only job still gets load_job's pointer."""
     if not ((job.root / demand.DEMAND_FILE).is_file() or (job.root / demand.LEGACY_FILE).is_file()):
         return []
     return demand.checked(demand.load_job(job.root))
@@ -261,7 +257,7 @@ class LiveWorker:
                         self._publish(frame, result)
                     else:
                         self._stop()
-                except Exception as exc:  # 实时链路失败写日志及错误帧，不中断主镜头优化。
+                except Exception as exc:
                     log.exception("实时指标帧计算失败")
                     self._stop()
                     try:

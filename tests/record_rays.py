@@ -1,5 +1,3 @@
-"""几何分析的真机录入；由 record_truth.py rays 调用。"""
-
 from __future__ import annotations
 
 import json

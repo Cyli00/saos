@@ -1,5 +1,3 @@
-"""原生处方上的逐面操作数、反射光线路径与衍射图。"""
-
 import gzip
 import json
 from pathlib import Path

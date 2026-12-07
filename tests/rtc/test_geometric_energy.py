@@ -1,5 +1,3 @@
-"""回放几何能量窗口及方格几何 MTF 的真机采样。"""
-
 import json
 from pathlib import Path
 

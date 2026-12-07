@@ -1,5 +1,3 @@
-"""记录边厚零高度、轴上出瞳以及各面 OPD 厚度解的原生镜头和读数。"""
-
 import json
 import math
 import tempfile

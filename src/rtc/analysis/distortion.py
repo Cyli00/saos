@@ -1,5 +1,3 @@
-"""网格畸变；参考视场附近的四条主光线给出方向斜率到局部像面的线性映射。"""
-
 from __future__ import annotations
 
 import operator
@@ -64,7 +62,6 @@ class GridDistortion:
 
 
 def grid_distortion(lens, *, wave=None, ref_field=0, grid_number=5, aspect=1., field_width=0.):
-    """返回网格的物方角度、相对参考点的预期/实际局部像高（mm）、畸变百分比和 SMIA-TV。"""
     _, systems = selection(lens, 0, lens.primary_wave if wave is None else wave)
     if len(systems) != 1:
         raise ValueError("grid distortion requires one wavelength")
@@ -98,7 +95,6 @@ def _smia(request):
         half = np.tan(np.radians(x/2))*np.array([1., y/x])
     else:
         raise ValueError("SMIA requires positive field dimensions or two zeros")
-    # 操作数把参考视场的度数直接加到斜率网格上，宽度才取半角正切。
     ref = _ref_field(s, request.int1)*scale
     return float(smia_rectangles(s, ref, half[0], half[1]/half[0])[0])
 

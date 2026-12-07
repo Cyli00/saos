@@ -1,5 +1,3 @@
-"""曲面数据和相位的 OpticStudio MFE 真值回放。"""
-
 import json
 import math
 from pathlib import Path

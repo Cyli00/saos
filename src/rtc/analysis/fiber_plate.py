@@ -1,5 +1,3 @@
-"""将原生混合处方的轴向平板展开为真实的入、出射界面，用于光纤场积分。"""
-
 from dataclasses import replace
 
 import numpy as np
@@ -16,13 +14,11 @@ class _PlateSystem(OpticalSystem):
 
 
 def require_plate_hits(system, rays):
-    """入射光线越过矩形体的边缘时，需要通用非序列追迹才能确定后续路径。"""
     if isinstance(system, _PlateSystem) and np.isin(rays.vig, system.plate_faces).any():
         raise NotImplementedError("fiber pupil rays miss the rectangular NSC plate faces")
 
 
 def fiber_system(path, wave=0):
-    """从原生文件读取当前结构与波长，保留平板玻璃的厚度、色散和吸收。"""
     system, plates = _native_system(path, wave, "SingleModeFiberCoupling")
     if not plates:
         return system

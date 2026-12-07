@@ -1,5 +1,3 @@
-"""ZTG 表玻璃的光谱、自然样条及表边端点。"""
-
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
 

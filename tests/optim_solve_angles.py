@@ -1,5 +1,3 @@
-"""从公开 ZOS-API 记录改变材料、折射方向和前一面之后的半径求解。"""
-
 import json
 import tempfile
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""第5至20阶 Forbes 自由曲面的 OpticStudio 独立项、混合光线及处方导数。"""
-
 import json
 from pathlib import Path
 

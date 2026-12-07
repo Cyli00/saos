@@ -1,5 +1,3 @@
-"""命令帮助的公共契约与编排；处方和扫描格式分别放在对应实现模块。"""
-
 from __future__ import annotations
 
 import argparse
@@ -946,7 +944,6 @@ ARGUMENT_HELP = {
 ARGUMENT_HELP.update({f"d{i}": f"operand data parameter {i} (default: %(default)s)" for i in range(1, 7)})
 
 
-# 大帮助页按段拆成主题：--help 只给概览和主题表，段标题前缀 → 主题名
 TOPICS = {
     "exec": {"params": "Parameters", "measure": "Sequential rays", "extrema": "Extrema", "checks": "Demand checks",
              "edit": "Editing the lens", "experts": "Expert search", "rtc": "The rtc instance", "fast": "The rtc copy",
@@ -958,8 +955,6 @@ TOPICS = {
 
 
 def _ctx_entries(text: str) -> str:
-    """把 “  <CTX 名字 …>” 一行换成这些 ctx 成员的条目，取自它们 docstring 的英文部分（api_help.ctx_help），说明只写在 docstring 里。
-    A line "  <CTX name ...>" becomes those ctx members' entries, made from their docstrings, which are the one copy."""
     if "<CTX " not in text:
         return text
     from saos import api_help
@@ -968,8 +963,6 @@ def _ctx_entries(text: str) -> str:
 
 
 def _operands(text: str) -> str:
-    """操作数表从 rtc 的常量生成，帮助不会和代码分叉；ctx 方法的条目从 docstring 生成（_ctx_entries）。
-    Operand lists come from rtc's constants and ctx entries from docstrings, so help cannot drift from the code."""
     text = _ctx_entries(text)
     if "<RTC_" not in text:
         return text
@@ -988,7 +981,6 @@ def _formats() -> dict[str, str]:
 
 
 def _sections(text: str) -> list[str]:
-    """按顶格行切段。/ Split at lines that start in column 0."""
     parts: list[list[str]] = []
     for line in text.strip("\n").split("\n"):
         if line and not line[0].isspace() or not parts:
@@ -998,8 +990,6 @@ def _sections(text: str) -> list[str]:
 
 
 def topic_help(key: str, topic: str | None = None) -> str:
-    """topic 为 None：概览加主题表；all：全部；否则该主题。未知主题抛 KeyError。
-    None gives the overview with the topic table, all gives everything, otherwise that topic."""
     text = _operands(_formats()[key])
     if topic == "all":
         return text
@@ -1040,7 +1030,6 @@ def configure(parser, path: str = "", *, commands=None, groups=None) -> None:
                 current.epilog = "Results and files\n  " + details + "\n\nCommon errors\n  " + errors + "."
         for action in current._actions:
             if isinstance(action, argparse._SubParsersAction):
-                # argparse 只给带 help 参数的子命令列说明行；命令行定义不写 help，这里按定义顺序补上
                 listed = {choice.dest: choice for choice in action._choices_actions}
                 action._choices_actions = [listed.get(name) or action._ChoicesPseudoAction(name, (), None) for name in action.choices]
                 for name, child in action.choices.items():

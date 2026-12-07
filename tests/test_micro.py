@@ -1,7 +1,3 @@
-"""saos.micro 里不需要后端的部分：焦点闭式解、介质里的前进距离、借池结果的解读、变焦行程扫描。
-The parts of saos.micro that need no backend: the closed-form focus, travelled distance in a medium, reading pooled
-results, and the zoom-travel sweep."""
-
 from __future__ import annotations
 
 import math
@@ -13,7 +9,6 @@ from saos import micro
 
 
 def _converging(z0: float, n: int = 9) -> list[tuple[float, ...]]:
-    """在像面上 (x, y)、方向指向 (0, 0, z0) 的直线光线：最佳焦点就在 z0。/ Straight rays aimed at (0, 0, z0)."""
     rows = []
     for k in range(n):
         x, y = 0.01 * math.cos(2 * math.pi * k / n), 0.01 * math.sin(2 * math.pi * k / n)
@@ -39,7 +34,6 @@ def _ctx_with(values: dict[str, float]):
 
 
 def test_a_folded_medium_counts_the_travelled_distance_exactly_as_negative_thicknesses():
-    # 侧视探头折转一次后厚度为负：前进距离、焦点深度与写回的厚度都要和原来的 -t、d - dz、-d 逐位相同
     values = {"7.thickness": -0.0312345678901}
     ctx = _ctx_with(values)
     tissue = micro.Medium("7.thickness", -1)
@@ -59,7 +53,6 @@ def test_pooled_results_keep_finished_items_and_raise_a_design_failure_from_any_
     failing = SimpleNamespace(spare_map=lambda fn, items, **kw: {"results": [None], "errors": {"0": "Traceback ...\nDesignFailure: no focus"}, "not_run": []})
     with pytest.raises(micro.DesignFailure, match="no focus"):
         micro.pooled(failing, "saos.x:f", [{}])
-    # 不在后台进程里（worker 内、离线）没有 spare_map：返回空，由调用方串行算
     assert micro.pooled(SimpleNamespace(), "saos.x:f", [{}]) == {}
     assert micro.pooled(SimpleNamespace(spare_map=lambda fn, items, **kw: None), "saos.x:f", [{}]) == {}
 
@@ -91,7 +84,6 @@ def test_guarded_turns_invalid_states_into_inf():
 
 
 def test_bad_sampling_and_the_image_as_front_are_caller_errors_that_guarded_does_not_hide():
-    # 采样数非法会让零件被测成 0 或除零；属调用错误，必须是 BAD_ARGS，不能经 guarded 变成 inf 或静默放行
     from saos.protocol import ErrorCode, SaosError
 
     rows = [{"index": k, "type": "STANDARD"} for k in range(3)]

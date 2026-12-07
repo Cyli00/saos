@@ -1,5 +1,3 @@
-"""用 CODE V 2026 的 FORDER 宏录下逐面五阶像差及七阶球差。"""
-
 from __future__ import annotations
 
 import json

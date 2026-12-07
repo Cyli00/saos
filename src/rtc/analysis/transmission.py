@@ -1,5 +1,3 @@
-"""偏振透过率：逐光线能流权重、各视场和波长的全瞳积分，以及 CODA。"""
-
 import numpy as np
 
 from ..polarization import polarization_system, polarization_trace
@@ -7,7 +5,6 @@ from ..registry import register
 
 
 def ray_weights(system, px, py, hx=0., hy=0., *, catalog=None, polarization=None):
-    """按光瞳输入排列的像面强度权重；被挡及追迹失败的光线贡献为零。"""
     result = polarization_trace(system, px, py, hx, hy, catalog=catalog, polarization=polarization)
     intensity = result.intensity(unpolarized=(polarization or system.lens.polarization).unpolarized)
     valid = (result.rays.error == 0) & (result.rays.vig == 0)
@@ -23,7 +20,6 @@ def _field(system, number):
 
 
 def system_transmission(lens, sampling=32, *, catalog=None, polarization=None):
-    """返回 (视场, 波长) 强度透过率。sampling 为直径上的间隔数，圆边界入样，分母包含被挡光线。"""
     if not isinstance(sampling, (int, np.integer)) or not 2 <= sampling <= 2048:
         raise ValueError("sampling must be an integer in 2..2048")
     v = np.linspace(-1., 1., sampling + 1)
@@ -60,7 +56,6 @@ def coda(request):
 
 
 def coda_value(result, k, code):
-    """从逐面结果提取第一条光线的 CODA 数据。"""
     if code < -7:
         code = abs(code)
     if code in (0, 8):

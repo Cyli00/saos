@@ -1,13 +1,3 @@
-"""优化雅可比：给 rtc.kernel 的单步播下设计变量的切向种子，一次追迹得到全部变量列。
-
-求交按隐函数定理 ``dt/dθ = −F_θ/F_t``，Newton 迭代本身不展开。发射对变量的依赖分三类：
-
-- 入瞳位置和半径：由光瞳的近轴量给出（``_pupil``）；
-- 有限物距的发射方向：朝向随变量移动的入瞳；
-- 实际瞄准：发射量 a 由 ``G(a, θ) = stop(a, θ) − target(θ) = 0`` 决定，``da/dθ = −J⁻¹·(∂stop/∂θ − ∂target/∂θ)``。
-  a 多占两个切向分量一起走完，到终点再线性组合，不用追两遍。
-"""
-
 from __future__ import annotations
 
 import copy
@@ -24,12 +14,10 @@ from .trace import aim_by_position, cone_direction, launched, lens_phase
 
 @dataclass(frozen=True)
 class Variable:
-    """一个面上的连续设计变量。``param`` 取 Par 列号；``before/after`` 的列号 1–5
-    分别是 dx、dy、tx、ty、tz（mm、度）。grid 为从左上起按行编号的格点值，首点下标为零。逆变换随面前变量一起变化。"""
 
-    item: int        # OpticalSystem.items 的下标（不是 .zmx 的面号）
-    field: str       # 曲率、圆锥、厚度、参数或光阑半口径
-    param: int = 0   # field == "param" 时的参数号
+    item: int
+    field: str
+    param: int = 0
 
     def key(self):
         return (self.item, self.field, self.param)
@@ -75,7 +63,6 @@ class Variable:
 
 
 def variables_from_lens(system: OpticalSystem) -> list[Variable]:
-    """从 ``.zmx`` 的变量标志读出变量表（``CURV`` 第 2 列 = 1、``DISZ`` 第 2 列 = 1、``VPAR n``）。"""
     out: list[Variable] = []
     for k, it in enumerate(system.items):
         s = it.surface
@@ -92,7 +79,6 @@ def variables_from_lens(system: OpticalSystem) -> list[Variable]:
 
 
 def system_with_variables(system: OpticalSystem, variables: list[Variable], theta) -> OpticalSystem:
-    """把变量写入独立的镜头与 items，供求交值、差分和优化终点共同使用。"""
     theta = np.asarray(theta, dtype=float)
     if theta.shape != (len(variables),) or not np.all(np.isfinite(theta)):
         raise ValueError("变量值须为与变量表等长的一维有限数组")
@@ -154,8 +140,6 @@ def system_with_variables(system: OpticalSystem, variables: list[Variable], thet
 
 
 def thickness_sensitivity(system: OpticalSystem, variables: list[Variable], theta) -> np.ndarray:
-    """各面厚度对变量的导数，形状 (面数, 变量数)。多重结构的 pickup 让一个面的厚度跟着另一个面走，
-    所以不一定是对角阵；厚度对变量线性，变量加 1 后重建系统读差值就是精确导数。"""
     out = np.zeros((len(system.items), len(variables)))
     thickness = [j for j, v in enumerate(variables) if v.field == "thickness"]
     if not any(row.pickup for row in system.lens.mce):
@@ -173,7 +157,6 @@ def thickness_sensitivity(system: OpticalSystem, variables: list[Variable], thet
 
 
 class _GradientTangents(geometry.Gradient):
-    """以同一个介质剖面和近轴探针传播入口折射率与传递矩阵的切向。"""
 
     def __init__(self, surface, item, variables, k):
         from .grin_paraxial import paraxial_profile
@@ -213,7 +196,6 @@ class _GradientTangents(geometry.Gradient):
 
 
 def index_derivatives(system, variables):
-    """面后有符号折射率的导数；反射与坐标断点沿用入射介质。"""
     from .material.model import dispersion
 
     result = np.zeros((len(system.items),len(variables)))
@@ -248,7 +230,6 @@ def index_derivatives(system, variables):
 
 
 def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickness: np.ndarray):
-    """面属性换成 Dual 的 items，只给近轴追迹和理想透镜相位用；原件不动。"""
     p = len(variables)
     indices = index_derivatives(system, variables)
     tang = {v.key(): D.Dual.param(float(theta[i]), i, p) for i, v in enumerate(variables)}
@@ -284,7 +265,6 @@ def _dual_items(system: OpticalSystem, variables: list[Variable], theta, thickne
 
 
 class ADBlock:
-    """AD 追迹结果：``at(面号)`` 返回各量的 ``Dual``，切向轴长 = 变量个数。"""
 
     def __init__(self, out, tangents, slot, error, vig, phases, surface_index: list[int]):
         self.out, self.tangents, self.slot, self.error, self.vig = out, tangents, slot, error, vig
@@ -309,7 +289,6 @@ def _vector(value, P: int) -> np.ndarray:
 
 
 def _pupil(system: OpticalSystem, reference, primary: OpticalSystem, P: int):
-    """入瞳半径和位置对变量的导数 (dr, dz_ep)，形状 (P,)。入瞳按主波长定（见 OpticalSystem.pupil_reference）。"""
     a, b = (D._as(v) for v in stop_transfer(reference, system.stop))
     z_ep = b / a if abs(float(np.ravel(a.v)[0])) >= 1e-12 else None
     if system.lens.telecentric_object:
@@ -332,7 +311,6 @@ def _pupil(system: OpticalSystem, reference, primary: OpticalSystem, P: int):
 
 
 def _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_aim, x0, y0, z0, reference, real_slopes):
-    """发射光线对变量的切向种子，形状 (光线, P + extra, 7)。瞄准解的那一部分由隐函数项补上。"""
     seed = np.zeros((n_ray, P + extra, kernel.TANGENT))
     dtx = np.zeros((n_ray, P))
     dty = np.zeros_like(dtx)
@@ -358,7 +336,6 @@ def _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_ai
             dv = np.stack((dtx, dty, np.zeros_like(dtx)), axis=-1)
             seed[:, :P, 3:6] = (dv - d[:, None] * (d[:, None] * dv).sum(axis=2, keepdims=True)) / length[:, None, None]
         return seed
-    # 有限物距：物点随入瞳移动（角度视场），发射方向指向入瞳上的 (qx·r, qy·r, z_ep)
     dxo, dyo = np.zeros((n_ray, P)), np.zeros((n_ray, P))
     if system.lens.field_type in ("ANGLE", "OP4", "OP2", "OP3"):
         tx, ty = system.field_slopes(hx, hy)
@@ -390,7 +367,6 @@ def _launch_seed(system, n_ray, P, extra, qx, qy, hx, hy, dr, dz_ep, position_ai
 
 
 def _seed_aim_unknowns(seed, P, position_aim, d) -> None:
-    """瞄准未知量占最后两个切向分量：发射位置 (x0, y0) 或发射斜率 (ux, uy)。"""
     if position_aim:
         seed[:, P, 0] = 1.0
         seed[:, P + 1, 1] = 1.0
@@ -403,7 +379,6 @@ def _seed_aim_unknowns(seed, P, position_aim, d) -> None:
 
 
 def _image_slope_derivatives(primary, variables, thickness, links, hx, hy, dz_ep):
-    """实像高固定，隐式微分主光线在像面处的两个截距。"""
     tx, ty = primary.field_slopes(hx, hy)
     zero = np.zeros_like(tx)
     d = np.column_stack((tx, ty, np.ones_like(tx)))
@@ -425,7 +400,6 @@ def _image_slope_derivatives(primary, variables, thickness, links, hx, hy, dz_ep
 
 
 def _target_tangent(system, primary, reference, variables, links, thickness, dr, dz):
-    """光阑半径 (Rx, Ry) 对变量的导数，形状 (P, 2)：瞄准目标是 (px·Rx, py·Ry)。"""
     P = len(variables)
     if system.aim_scale is not None:
         return np.zeros((P, 2))
@@ -465,7 +439,6 @@ def _target_tangent(system, primary, reference, variables, links, thickness, dr,
 
 
 def _links(system, variables):
-    """设计变量落到面参数行的连接表，按面排好。"""
     per_surface = [[] for _ in system.items]
     for j, v in enumerate(variables):
         for col, mult in system.items[v.item].shape.links(v.field, v.param):
@@ -508,7 +481,6 @@ def _seeded_surface(item, var):
 
 
 def _posed_pupil(primary, variables, thickness, reference):
-    """在同一局部近轴传递上播种复步；对光阑 y=0 隐式求导得到 ENPP 的切向。"""
     p = len(variables)
     slope = np.tan(np.deg2rad(0.001))
     z_ep, radius = primary.pupil_reference()
@@ -564,14 +536,12 @@ def _tangent_system(system, variables, thickness, extra):
 
 
 def _vertex_tangent(thickness: np.ndarray, extra: int) -> np.ndarray:
-    """面顶点 z 对变量的导数，形状 (面, P + extra)。"""
     out = np.zeros((thickness.shape[0], thickness.shape[1] + extra))
     out[1:, :thickness.shape[1]] = np.cumsum(thickness[:-1], axis=0)
     return out
 
 
 def _run(system, primary, reference, variables, qx, qy, hx, hy, do_aim, thickness, primary_thickness, links, wanted, pupil):
-    """追一批光线，返回 (out, 切向 (光线, 记录的面, P, 7), slot, error, vig)，切向里已含瞄准的隐函数项，没瞄准到的光线为 NaN。"""
     P = len(variables)
     n_ray = qx.size
     position_aim = do_aim and aim_by_position(system)
@@ -596,23 +566,20 @@ def _run(system, primary, reference, variables, qx, qy, hx, hy, do_aim, thicknes
     k = system.stop
     target = _target_tangent(system, primary, reference, variables, links if system is primary else _links(primary,variables), primary_thickness, dr, dz_ep)
     tx, ty = system.aim_target(qx, qy)
-    # G = 0 只看光阑面：光阑之后才丢失的光线照样瞄准成功，它在丢失之前各面的导数要带隐函数项
     solved = (np.abs(out[:, k, 0] - tx) < 1e-8) & (np.abs(out[:, k, 1] - ty) < 1e-8)
     at_stop = tangents[:, slot[k]]
-    J = np.stack([at_stop[:, P:, 0], at_stop[:, P:, 1]], axis=1)  # (光线, 交点分量, 未知量)
+    J = np.stack([at_stop[:, P:, 0], at_stop[:, P:, 1]], axis=1)
     solved &= np.abs(J[:, 0, 0] * J[:, 1, 1] - J[:, 0, 1] * J[:, 1, 0]) > 1e-300
     rhs = np.stack([at_stop[:, :P, 0] - qx[:, None] * target[:, 0], at_stop[:, :P, 1] - qy[:, None] * target[:, 1]], axis=1)
     da = np.zeros((n_ray, 2, P))
     if P and solved.any():
         da[solved] = -np.linalg.inv(J[solved]) @ rhs[solved]
     design = tangents[:, :, :P] + np.einsum("nsuc,nuj->nsjc", tangents[:, :, P:], da)
-    # 没瞄准到的光线退回近轴发射，隐函数项不成立，这里也没有传播发射方向的导数：标 NaN，不给缺项的有限值
     design[~solved] = np.nan
     return out, design, slot, error, vig
 
 
 def _phases(system, out, tangents, slot, chief_out, chief_tangents, row, reference, P):
-    """各面累计的理想透镜相位，以同视场主光线为零；公式与浮点追迹共用 trace.lens_phase。"""
     def column(values, derivatives, k, c):
         return D.Dual(values[:, k, c], np.moveaxis(derivatives[:, slot[k], :, c], 0, 1))
 
@@ -630,14 +597,11 @@ def _phases(system, out, tangents, slot, chief_out, chief_tangents, row, referen
 
 def trace_ad(system: OpticalSystem, px, py, variables: list[Variable], theta,
              hx=0.0, hy=0.0, aim: bool | None = None, surfaces: list[int] | None = None) -> ADBlock:
-    """一批光线的值和对变量的导数。``surfaces`` 是要切向的面号（默认全部）；光线多、变量多时只要像面能省内存。
-    ``phase`` 列同 ``trace``，以同视场主光线为零。"""
     system = system_with_variables(system, variables, theta)
     return trace_at(system, px, py, variables, hx, hy, aim, surfaces, configuration_pickups=True)
 
 
 def reference_at(primary, variables, *, configuration_pickups=False):
-    """同一处方与变量表共用的主波长入瞳、近轴量及其偏导。"""
     p = len(variables)
     theta = [v.value(primary) for v in variables]
     thickness = np.zeros((len(primary.items),p))
@@ -659,7 +623,6 @@ def reference_at(primary, variables, *, configuration_pickups=False):
 
 def trace_at(system: OpticalSystem, px, py, variables: list[Variable], hx=0., hy=0.,
              aim: bool | None = None, surfaces: list[int] | None = None, *, configuration_pickups=False, prepared=None) -> ADBlock:
-    """在已经应用结构与求解的处方上求局部偏导。"""
     from .trace import aiming
 
     theta = [v.value(system) for v in variables]

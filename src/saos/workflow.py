@@ -1,17 +1,3 @@
-"""通用工作流：按需求取值判定（check），记录调试轮次并给出终止判断（round）。
-Generic workflow: measure and judge the demand (check), record rounds and return the stop decision (round).
-
-    saos check --job J                 # 当前镜头逐项取值判定，不记录 / judge the current lens, no record
-    saos round --job J --tier local    # 存为 lenses/rounds/rNNN.zmx，取值判定，写 ledger.jsonl，返回终止判断
-                                       # save lenses/rounds/rNNN.zmx, judge, append ledger.jsonl, return the decision
-
-记录轮次和运行优化前的关卡 / Gates before a round is recorded or an optimisation runs:
-1. 当前需求内容有用户的确认（saos demand confirm，绑定内容哈希）/ the current demand content carries the user's confirmation;
-2. 需求里没有 blocking 的待确认问题 / the demand has no blocking open question;
-3. （仅轮次）当前镜头的结构与某份已确认的建模说明一致（saos.model_gate）/ (rounds only) the lens matches an approved model description.
-第 0 轮记录初始状态（tier 为 baseline）。/ Round 0 records the starting state (tier "baseline").
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -26,9 +12,7 @@ from saos.demand import TIERS
 from saos.backend.base import merit_or_none
 from saos.protocol import ErrorCode, SaosError, jsonable, write_json
 
-# 连续这么多轮没有明显进步，就提醒先审视需求和结构，而不是继续加码
 REVIEW_AFTER = 2
-# 一项连续这么多轮没有有效值、或硬条件这么多轮都没满足，就提出质疑
 DOUBT_AFTER = 2
 
 
@@ -40,18 +24,11 @@ def check(ctx, only: list[str] | None = None) -> dict[str, Any]:
     after, _ = lens_state(ctx)
     changed = lens_changes(before, after)
     if changed:
-        # 只取值时也提示：同样的判定在记录轮次时会被拒绝
         result["lens_modified_by_checks"] = changed[:30]
     return result
 
 
 def preflight(root: Path) -> tuple[dict[str, Any], str, str]:
-    """耗时计算之前的统一检查：需求已确认、没有 blocking 问题。返回需求、计算层哈希（记录轮次、计划和比较时用的版本）和确认原话的哈希。
-    确认只看确认层哈希（改了 source 要重新确认），版本只看计算层哈希（只改依据不使数值证据失效）。
-    The common check before any expensive computation: the demand is confirmed and has no blocking question.
-    Returns the demand, its compute-layer hash (the version rounds, plans and comparisons use) and a hash of the confirming
-    words. Confirmation is checked on the confirmation layer (a changed source needs confirming again); the version is the
-    compute layer (changing only the basis leaves the numerical evidence valid)."""
     jobs.require_zos_history(root)
     d = demand.load_job(root)
     confirmed = demand.confirmation_for(root, demand.digest(d), d)
@@ -65,10 +42,6 @@ def preflight(root: Path) -> tuple[dict[str, Any], str, str]:
 
 
 def require_optimise(job, backend) -> tuple[dict[str, Any], str]:
-    """优化要求需求已确认。第一次模型确认之前可以优化：差距门禁要看收敛后的结果才判定（2026-11-06 用户决定）；
-    确认过之后，结构变了仍要重新确认。
-    Optimising needs a confirmed demand. Before the first model approval it is allowed, since the reach gate judges converged
-    results; once a model is approved, a changed structure still needs a new approval."""
     h, sha, _ = preflight(job.root)
     problems: list[dict[str, Any]] = []
     if model_gate.approvals(job, problems=problems) or problems:
@@ -77,9 +50,6 @@ def require_optimise(job, backend) -> tuple[dict[str, Any], str]:
 
 
 def doubts(d: dict[str, Any], window: list[dict[str, Any]]) -> list[str]:
-    """由证据触发的质疑：一项连续几轮没有有效值、硬条件在本版本中从未满足、未达标的界限只是 agent 的假设。
-    Doubts raised by evidence: an item without a valid value for several rounds, a hard limit never met in this
-    version, a failing limit that rests only on an agent assumption."""
     valid = [r for r in window if ledger.valid(r)]
     if not valid:
         return []
@@ -110,9 +80,6 @@ def _source(d: dict[str, Any], item_id: str) -> str:
 
 
 def brief(d: dict[str, Any], evaluation: dict[str, Any], decision: dict[str, Any], window: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """每轮返回的需求提要：目标现状、硬条件、待确认问题，以及该停下来审视时的提醒。
-    The demand brief returned with every round: where the objectives stand, hard conditions, open questions,
-    and a prompt to stop and review when the evidence says so."""
     objectives = [{k: i.get(k) for k in ("id", "origin", "weight", "value", "goal", "direction", "ideal", "pursuit", "wish", "passed", "wish_met") if k in i}
                   for i in evaluation["items"] if i["kind"] == "objective"]
     stalled = decision.get("rounds_without_gain", 0) >= REVIEW_AFTER
@@ -125,7 +92,6 @@ def brief(d: dict[str, Any], evaluation: dict[str, Any], decision: dict[str, Any
         review = (f"{why}. Before spending more compute, reread the demand summary and your first-order analysis. If the demand, "
                   "the structure or a measurement looks wrong or unreachable, stop and ask the user, with the evidence, its impact and options.")
     far = demand.reach(d, {i["id"]: i.get("value") for i in evaluation["items"]})["blocking"]
-    # 只在新出现时提醒：用户破例后每轮都提醒，提醒就没人看了
     before = demand.reach(d, window[-2].get("values") or {})["blocking"] if window and len(window) > 1 else []
     newly_far = sorted(set(far) - set(before))
     if newly_far:
@@ -138,30 +104,21 @@ def brief(d: dict[str, Any], evaluation: dict[str, Any], decision: dict[str, Any
     if far:
         out["reach_blocking"] = far
     if found:
-        # 只在有证据时提醒质疑需求；给 agent 的文字一律英文
         out["reminder"] = demand.QUESTION_LINE["en"]
     return out
 
 
 def lens_state(ctx) -> tuple[dict[str, Any], str]:
-    """当前镜头的完整数据和内容哈希（不含文件路径和布局图），用来发现被改动的镜头和重复记录。
-    The full data of the current lens and a hash of its content (file path and pictures excluded),
-    used to catch a lens changed by a check and a round recorded twice."""
     desc = ctx.backend.describe_model(None)
     body = jsonable({k: v for k, v in desc.items() if k not in ("file", "layout")})
     return desc, hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-# 判定前后的镜头在这个容差内一致就算没改：检查把参数写回原值时，OpticStudio 舍到 15 位有效数字，末位会变
-# （2026-10-18 fiber-printed：−0.020209160377426934 → −0.0202091603774269，下游全局顶点差约 1e-17 mm）
-# 2026-11-02 起 saos 的参数写入经 backend.zos.exact_double 用往返字符串补齐末位，Fixed、Variable 单元格逐位恢复；
-# 有求解的单元格和字符串写入失败时仍是 15 位，容差保留
 LENS_RTOL = 1e-12
 LENS_ATOL = 1e-15
 
 
 def lens_changes(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
-    """判定前后镜头数据中超出写回舍入的不同之处。/ Paths where the lens data differ by more than write-back rounding."""
     return _changes(jsonable(before), jsonable(after), "")
 
 
@@ -177,8 +134,6 @@ def _changes(a: Any, b: Any, path: str) -> list[str]:
 
 
 def _set_aside(ctx, target) -> None:
-    """上一次失败的尝试留下、ledger 里没有的归档镜头挪到 rounds/orphaned/，不覆盖。
-    An archive left by a failed attempt (not in the ledger) is moved to rounds/orphaned/ instead of being overwritten."""
     lens_files.require_native(target)
     if not target.exists():
         return
@@ -194,10 +149,6 @@ REBASE_PURPOSE = "rebase"
 
 
 def export_viz(ctx, evidence_dir: str) -> dict[str, Any]:
-    """在本轮证据目录里写 viz.json（saos ui 的点列图、布局和 MTF 数据），OpticStudio 的文本导出放在 viz/。
-    轮次已经写进 ledger 之后才做：失败只记在 viz.json 和返回值里，不影响本轮。
-    Write viz.json (spot, layout and MTF data for saos ui) into the round's evidence folder, with OpticStudio's text
-    exports in viz/. Runs after the round is in the ledger: a failure is noted, never undoes the round."""
     folder = ctx.job.root / evidence_dir
     started = time.monotonic()
     try:
@@ -216,13 +167,11 @@ def record_round(ctx, tier: str | None = None, note: str = "", merit: float | No
         raise SaosError(ErrorCode.NO_LENS_LOADED, f"job {ctx.job.id} has no lens loaded")
     h, sha, confirmation = preflight(ctx.job.root)
     stop_policy = h["stop"]
-    # 结构核对只读数据、不画布局图
     desc, lens_sha = lens_state(ctx)
     approved = model_gate.require_approved(ctx.job, desc)
     scripts = demand.prepare_scripts(ctx.job.root, h)
     method_sha = demand.method_digest(scripts)
     path = ctx.path(ledger.LEDGER_FILE)
-    # 编号按存下的每一行（含复测记录），比较和判定按 effective 之后的轮次
     number = len(ledger.load(path, h, raw=True))
     history = ledger.load(path, h)
     ruled = ledger.ruled_out_for(ctx.job.root, sha, h)
@@ -230,7 +179,6 @@ def record_round(ctx, tier: str | None = None, note: str = "", merit: float | No
     if not history:
         tiers = ["baseline"]
     else:
-        # 一轮可以同时用几个层级，例如 "variables,materials"
         tiers = list(dict.fromkeys(t.strip() for t in str(tier or "").split(",") if t.strip()))
         if not tiers or any(t not in h["stop"]["tiers"] for t in tiers):
             raise SaosError(ErrorCode.BAD_ARGS, f"tier must be one or more (comma-separated) of {h['stop']['tiers']} (ladder: {', '.join(TIERS)})")
@@ -240,37 +188,30 @@ def record_round(ctx, tier: str | None = None, note: str = "", merit: float | No
             if status != "continue":
                 raise SaosError(ErrorCode.BAD_ARGS, f"rounds already stopped ({status}); review the demand with the user to continue", {"status": status})
             if last.get("lens_sha") == lens_sha:
-                # 同一镜头、同一需求和判定版本再记一次没有意义；多半是超时后的重试，返回已有的那一轮
                 raise SaosError(ErrorCode.DUPLICATE_ROUND, f"round {last['round']} already recorded this lens under the same demand and checks",
                                 {"round": last["round"], "file": last.get("file"), "evaluation": last.get("evaluation")})
         elif ledger.version(last)[0] == sha:
             if status in ("limit", "stopped"):
-                # 轮次上限和用户的停止决定按需求版本算，改判定解除不了
                 raise SaosError(ErrorCode.BAD_ARGS, f"rounds already stopped ({status}) under this demand version, and changed checks do not lift that; "
                                 "review the demand with the user to continue", {"status": status})
-            # 同一需求下判定代码改了：先用新判定重测此前最好的一轮，之后的比较都对着它
             window = [r for r in ledger.current_window(history) if ledger.valid(r) and r.get("file")]
             best = min(window, key=lambda r: r["shortfall"]) if window else None
     merit_from_agent = merit is not None
     if merit is not None:
-        # agent 在 OpticStudio 评价函数之外优化时，记录它实际优化的目标值
         if isinstance(merit, bool) or not isinstance(merit, (int, float)) or not math.isfinite(merit):
             raise SaosError(ErrorCode.BAD_ARGS, f"--merit must be a finite number (got {merit!r})")
         merit = float(merit)
     else:
         merit = merit_or_none(ctx.backend)
         if merit is not None and not math.isfinite(merit):
-            # rtc 的评价函数有行算不出时为 inf
             merit = None
     evaluation = demand.evaluate(ctx, h, scripts)
-    # 判定不能改动镜头：否则归档的镜头和测得的数值对不上，本轮不记录
     desc_after, _ = lens_state(ctx)
     changed = lens_changes(desc, desc_after)
     if changed:
         raise SaosError(ErrorCode.LENS_MODIFIED_BY_CHECK, "a check changed the lens while measuring; make the checks read-only (work on a copy or restore the lens), then record again",
                         {"changed": changed[:30], "evaluation": evaluation["evidence_dir"]})
     clash = evaluation.get("parts_clash")
-    # 存一份本轮的归档镜头，然后回到原来的工作文件，避免之后的 lens save 改写归档
     working = ctx.lens
     rebase_number, number = (number, number + 1) if best is not None else (None, number)
     _set_aside(ctx, ctx.job.resolve_lens(f"rounds/r{number:03d}.zmx", must_exist=False))
@@ -281,33 +222,27 @@ def record_round(ctx, tier: str | None = None, note: str = "", merit: float | No
     rebase = None
     if best is not None:
         rebase = _rebase(ctx, h, scripts, best, rebase_number, sha, method_sha, confirmation)
-        # 旧记录没有判定版本，不算同一版本内的终止
         if rebase["equivalent"] and status != "continue" and best.get("method_sha"):
             raise SaosError(ErrorCode.BAD_ARGS, f"rounds already stopped ({status}) and the new checks give the same numbers; review the demand with the user to continue",
                             {"status": status, "evaluation": rebase["evaluation"]})
     measured_by = evaluation.get("environment") or {}
     record = {
         "round": number,
-        # stage 只标明不是旧的双后端任务；算这一轮的后端记在 backend（rtc 轮次交付前要在 OpticStudio 上复测）
         "stage": "zos",
         "backend": measured_by.get("backend", "zos"),
         **({"provenance": measured_by["provenance"]} if measured_by.get("provenance") else {}),
         "trust": evaluation.get("trust"),
-        # tier 留第一个层级，兼容旧记录；tiers 是本轮用到的全部层级
         "tier": tiers[0],
         "tiers": tiers,
         "note": str(note),
         "file": rel,
         "lens_sha": lens_sha,
-        # 完整判定只存一份：evaluations/NNN/result.json 是权威记录
         "evaluation": evaluation["evidence_file"],
         "shortfall": evaluation["shortfall"],
-        # 零件交叠的镜头物理上不成立：demand.evaluate 已判为未达成并计入 hard_failing，不能交付
         "achieved": evaluation["achieved"],
         **({"parts_clash": clash} if clash else {}),
         **({"pursuing": True} if evaluation.get("pursuing") else {}),
         "measurement_errors": evaluation["measurement_errors"],
-        # 常量或变量范围不满足的轮次不能交付
         "hard_failing": evaluation["hard_failing"],
         "values": {i["id"]: i["value"] for i in evaluation["items"]},
         "failing": {i["id"]: i["shortfall"] for i in evaluation["items"] if i.get("shortfall", 0) > 0},
@@ -317,20 +252,15 @@ def record_round(ctx, tier: str | None = None, note: str = "", merit: float | No
         "method_sha": method_sha,
         "confirmation": confirmation,
         "model": approved["model"],
-        # 所用材料逐轮留档；含模型玻璃的轮次只是探索，不能交付
         "materials": model_gate.materials(desc),
-        # 本设计要做的面的膜层是设计变量，逐轮留档
         "coatings": model_gate.coatings(desc),
-        # 环境面和外购件（建模说明中声明）不受模型玻璃限制
         "model_glass": [i for i in model_gate.model_glass_surfaces(desc) if i not in approved["environment"]],
         "environment": approved["environment"],
         "time": jobs.now_iso(),
     }
-    # 封存这一轮实际写出的全部镜头文件（快照，以及有的话 .zmx）；一个都没有就不能记录这一轮
     if not lens_files.files(archived):
         raise SaosError(ErrorCode.FILE_NOT_FOUND, f"the archived lens of round {number} was not written; nothing is recorded")
     ctx.job.seal(*lens_files.files(archived))
-    # 写进 ledger 是本轮完成的标志；之前任何一步失败都不留下轮次
     added = [rebase, record] if rebase is not None else [record]
     for row in added:
         ledger.append(path, row)
@@ -350,12 +280,6 @@ CONFIRM_PURPOSE = "confirm"
 
 
 def confirm_round(ctx, of: int | None = None, viz: bool = True) -> dict[str, Any]:
-    """在 OpticStudio 上复测一个 rtc 轮次的归档镜头，记一条 tier 为 confirm 的记录；读 ledger 时它的数值换进那一轮。
-    不给 of 时复测报告要交付的那一轮。判定结论（达成、硬条件、可交付）与 rtc 不同时 agrees 为 False，回到设计阶段。
-    换镜头前的未保存修改与复测后重载原镜头由 daemon.op_confirm 负责（同 lens load）。
-    Re-measure the archived lens of an rtc round on OpticStudio and record a confirmation; reading the ledger puts its
-    numbers into that round. Without of, the round a report would deliver. agrees is False when the verdict (achieved,
-    hard limits, deliverable) differs from rtc's, which sends the job back to design. daemon.op_confirm handles unsaved changes and reloads the lens."""
     if ctx.backend.identity().get("backend") == "rtc":
         raise SaosError(ErrorCode.BACKEND_UNSUPPORTED, "round --confirm re-measures on OpticStudio; this daemon runs rtc only, so restart it with saos daemon start")
     h, sha, confirmation = preflight(ctx.job.root)
@@ -425,7 +349,6 @@ def confirm_round(ctx, of: int | None = None, viz: bool = True) -> dict[str, Any
     return out
 
 
-# 判定代码改了以后，重测的数值与原记录在这个相对容差内一致，就算口径没变
 EQUAL_RTOL = 1e-9
 
 
@@ -438,9 +361,6 @@ def _same(a: Any, b: Any) -> bool:
 
 def _rebase(ctx, h: dict[str, Any], scripts: dict[str, Any], best: dict[str, Any], number: int, sha: str, method_sha: str,
             confirmation: str) -> dict[str, Any]:
-    """用新判定重测此前最好一轮的归档镜头，返回要写进 ledger 的记录；之后重新加载当前镜头（调用前已保存）。
-    Re-measure the archived lens of the best earlier round with the new checks and return its ledger record; the current
-    lens (saved before this call) is reloaded afterwards."""
     current = ctx.lens
     try:
         ctx.job.write_progress(stage=f"rebase r{int(best['round']):03d}")
@@ -460,7 +380,6 @@ def _rebase(ctx, h: dict[str, Any], scripts: dict[str, Any], best: dict[str, Any
     return {
         "round": number, "tier": ledger.REBASE, "tiers": [ledger.REBASE], "note": f"r{int(best['round']):03d} re-measured with the new checks",
         "file": best["file"], "lens_sha": before, "rebase_of": best["round"],
-        # 数值不变说明只是换了写法，比较窗口延续；否则从这条开始新窗口
         "equivalent": not diffs and not ev["measurement_errors"], "diffs": diffs,
         "evaluation": ev["evidence_file"], "shortfall": ev["shortfall"], "achieved": ev["achieved"],
         **({"parts_clash": clash} if clash else {}),

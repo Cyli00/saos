@@ -1,5 +1,3 @@
-"""优化命令的预算、取消与结果判定。"""
-
 from __future__ import annotations
 
 import math
@@ -11,7 +9,7 @@ from saos.protocol import ErrorCode, SaosError
 
 
 class Stop(BaseException):
-    """穿过第三方的计算错误捕获，到优化调用边界退出。"""
+    pass
 
 
 class Budget:
@@ -48,8 +46,6 @@ class Budget:
 
     @contextmanager
     def interruptible(self):
-        # 只在第三方计算的 Python 检查点打断，避免异步异常落入快照提交或 finally。
-        # 原生调用需返回到 Python 才能中断；不承诺硬实时期限。
         previous = sys.gettrace()
         def trace(frame, event, arg):
             filename = frame.f_code.co_filename.replace("\\", "/").lower()
@@ -76,10 +72,8 @@ def outcome(initial, final, *, converged, stopped_by, admissible=True):
 
 
 def checkpoint_interval(max_seconds: float) -> float:
-    """Hammer / 全局搜索两个检查点之间的秒数：预算的 1/10，限在 1–60 s。/ Seconds between search checkpoints."""
     return min(max(float(max_seconds) / 10.0, 1.0), 60.0)
 
 
 def stalled(previous: float | None, current: float | None, rel: float | None) -> bool:
-    """从上一个检查点到这一个，最好的 merit 相对下降不到 rel。/ The best merit fell by less than rel since the last checkpoint."""
     return rel is not None and previous is not None and current is not None and previous - current < rel * abs(previous)

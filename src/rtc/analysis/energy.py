@@ -1,5 +1,3 @@
-"""几何包围能量与基于方格光线的几何 MTF。"""
-
 from __future__ import annotations
 
 import math
@@ -52,9 +50,6 @@ def _energy_nodes(distances, mass, limit):
 def geometric_encircled_energy(lens, *, field=0, wave=0, sample_size=64, shape="encircled",
                                reference="centroid", max_radius_um=0., max_angle=0., diffraction_limit=True,
                                experimental=False):
-    """返回距离（有焦用 µm，无焦用系统角度单位）和各视场能量比例，支持 encircled、ensquared、x、y 以及 chief、centroid、vertex。
-    有焦圆形衍射修正在质心参考、显式物理半径下支持单色或非等权多色；这两类的自动量程及其他参考点需 experimental=True。
-    """
     if lens.afocal_unit and (diffraction_limit or reference != "centroid" or shape != "encircled"):
         raise NotImplementedError("afocal energy requires encircled centroid sampling without diffraction scaling")
     if (lens.afocal_unit and max_radius_um) or (not lens.afocal_unit and max_angle):
@@ -126,7 +121,6 @@ def _pupil_grids(systems, size):
 
 
 def geometric_cutoff(system, hx, hy):
-    """几何 MTF 在两个局部像面方向上的衍射截止频率。"""
     if system.lens.afocal_unit:
         return system.angular_frequency_cutoff()
     c = trace(system, 0., 0., hx, hy)
@@ -165,7 +159,6 @@ def _field_mtf(systems, grids, hx, hy, frequency, diffraction, freeze=False):
 
 
 def geometric_mtf(lens, frequency, *, field=0, wave=0, sample_size=64, diffraction_limit=True):
-    """在指定频率（有焦为 cycles/mm，无焦为每系统角度单位的周期数）追迹，按场点返回 (S, T)。默认乘各波长的圆孔衍射 MTF。"""
     if lens.afocal_unit and diffraction_limit:
         raise NotImplementedError("afocal geometric MTF diffraction scaling")
     if not np.isfinite(frequency) or frequency < 0:
@@ -177,7 +170,6 @@ def geometric_mtf(lens, frequency, *, field=0, wave=0, sample_size=64, diffracti
 
 
 def _display_mtf(nodes, values, axis):
-    # 窗口右端等价于接回 (0, 0) 的自然样条，即 y''(L) = 3/L * (y'(L) - y(L)/L)。
     natural = CubicSpline(nodes, values, axis=0, bc_type="natural")
     unit = CubicSpline(nodes, np.zeros(len(nodes)), bc_type=("natural", (2, 1.)))
     limit = nodes[-1]
@@ -187,7 +179,6 @@ def _display_mtf(nodes, values, axis):
 
 
 def geometric_mtf_curve(lens, *, field=0, wave=0, sample_size=64, max_frequency=0., diffraction_limit=True):
-    """返回频率轴（有焦为 cycles/mm，无焦为每系统角度单位的周期数）和每个视场的 (S, T) 曲线，默认将 60 个物理节点插值到 300 点。"""
     if lens.afocal_unit and diffraction_limit:
         raise NotImplementedError("afocal geometric MTF diffraction scaling")
     if not np.isfinite(max_frequency) or max_frequency < 0:
@@ -216,7 +207,6 @@ def geometric_mtf_curve(lens, *, field=0, wave=0, sample_size=64, max_frequency=
 
 def geometric_mtf_vs_field(lens, frequencies=(10., 20., 30., 40., 50., 60.), *, wave=0, sample_size=64,
                            field_density=10, scan="+y", diffraction_limit=True, remove_vignetting=True):
-    """返回归一化视场和每个频率的 (S, T) 曲线，默认沿 +Y 扫描十个视场节点。"""
     require_focal(lens)
     density = operator.index(field_density)
     frequencies = np.asarray(frequencies, dtype=float)
@@ -317,7 +307,6 @@ def _energy_operand(request, name):
             low = middle
         else:
             high = middle
-        # 半径大到相邻浮点数相差超过 1e-4 时区间缩不到 1e-4
         if high-low <= max(.0001, 2*math.ulp(middle)):
             return middle
 

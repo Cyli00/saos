@@ -1,5 +1,3 @@
-"""相对照度、等效 F 数和窄光阑的 OpticStudio 24.1 离线回放。"""
-
 import json
 from pathlib import Path
 
@@ -42,7 +40,6 @@ def test_illumination_curves_and_operands(name, tolerance, tmp_path):
     for op, n, w, data, expected in truth["operands"]:
         if op in ("RELI", "EFNO"):
             actual = backend.operand(op, n, w, data)
-            # 后端载入时会重算自动半径，iris_vignetting 面 5 从 2.88831 变为 2.95326 mm。
             operand_tolerance = 3.4e-4 if name == "iris_vignetting" else tolerance
             assert actual == pytest.approx(expected, rel=operand_tolerance), (op, n, w, data)
     assert all(not OPERANDS.table()[op].reconciled for op in ("RELI", "EFNO"))

@@ -1,5 +1,3 @@
-"""目录 TD 的绝对折射率温度增量；不包含几何热膨胀。"""
-
 import numpy as np
 
 from .types import MaterialUnsupported

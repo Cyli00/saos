@@ -1,5 +1,3 @@
-"""用原生梯度介质的三波长逐面近轴操作数、焦距及双主光线光瞳回放。"""
-
 import json
 from pathlib import Path
 

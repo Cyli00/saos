@@ -1,5 +1,3 @@
-"""顺序镜头编辑器工具。公开变换返回深副本，面号、单位和求解按原生编辑器定义。"""
-
 from __future__ import annotations
 
 import copy
@@ -96,7 +94,6 @@ def _update_before_component(lens):
 
 
 def update_editor(lens):
-    """在调用方持有的副本上按编辑器列序更新拾取、求解及自动口径。"""
     if any(s.type == "NONSEQCO" for s in lens.surfaces):
         return _update_before_component(lens)
     cells = [(s, col) for s in lens.surfaces for col in sorted(s.solves, key=solves.column_order)]
@@ -132,7 +129,6 @@ def update_editor(lens):
 
 
 def convert_semi_diameters(lens, kind="circular"):
-    """将无孔径的物理面转为圆形、浮动或跨结构最大半口径。"""
     result = _copy(lens, groups=True)
     if kind not in ("circular", "floating", "maximum"):
         raise ValueError("expected circular, floating or maximum")
@@ -159,7 +155,6 @@ def convert_semi_diameters(lens, kind="circular"):
 
 
 def remove_all_apertures(lens):
-    """移除面孔径并重算受影响的自动半口径。"""
     result = _copy(lens, groups=True)
     changed = False
     for s in result.surfaces:
@@ -174,7 +169,6 @@ def remove_all_apertures(lens):
 
 
 def replace_vignetting(lens):
-    """按当前视场渐晕设置固定各面通光孔径，然后清除视场渐晕。"""
     result = _copy(lens, groups=True)
     if not any(any(v) for v in lens.vignetting):
         return result
@@ -247,7 +241,6 @@ def _scale_component(surface, factor):
 
 
 def scale_lens(lens, factor=None, *, focal_length=None):
-    """按正倍率缩放镜头长度，保留工作波长、角度和无量纲数据。"""
     if focal_length is not None:
         if factor is not None:
             raise ValueError("specify one scale factor or target focal length")
@@ -315,7 +308,6 @@ def scale_lens(lens, factor=None, *, focal_length=None):
 
 
 def effective_focal_length(lens):
-    """求编辑器用于整镜缩放的主波长有效焦距。"""
     view = lens
     if any(s.type == "NONSEQCO" for s in lens.surfaces):
         group = lens.surfaces[-2]
@@ -337,7 +329,6 @@ def effective_focal_length(lens):
 
 
 def make_focal(lens, focal_length):
-    """以当前主波长的有效焦距求倍率，整体缩放至指定焦距。"""
     for s in lens.surfaces:
         _require_transform(s, _SCALABLE_TYPES, "make focal")
     return scale_lens(lens, focal_length / effective_focal_length(lens))
@@ -381,7 +372,6 @@ def remap_surface_references(lens, mapping):
 
 
 def new_surface(lens, kind="STANDARD", comment=""):
-    """分配原生 SSID，生成尚未插入编辑器的面。"""
     uid = int(lens.raw.get("LUID", f"LUID {len(lens.surfaces)-1}").split()[1]) + 1
     lens.raw["LUID"] = f"LUID {uid}"
     raw = {k: lens.surfaces[0].raw[k] for k in ("FIMP", "HIDE", "MIRR", "POPS") if k in lens.surfaces[0].raw}
@@ -405,7 +395,6 @@ def transfer_gap(source, dest):
 
 def tilt_decenter_elements(lens, first, last, decenter_x=0., decenter_y=0.,
                            tilt_x=0., tilt_y=0., tilt_z=0., *, pivot=None, global_coordinates=False):
-    """在所选面前后插入相互拾取的坐标断点和承接尾部间隔的虚拟面。"""
     _range(lens, first, last)
     pose = zmx.TiltDecenter(decenter_x, decenter_y, tilt_x, tilt_y, tilt_z)
     if pivot is not None or global_coordinates:
@@ -465,7 +454,6 @@ def _flip_z(row):
 
 
 def add_fold_mirror(lens, surface, axis, angle):
-    """在平面插入折叠反射镜，以下游坐标断点拾取半折转角。"""
     _range(lens, surface, surface)
     if axis not in ("XTilt", "YTilt") or not math.isfinite(angle):
         raise ValueError("expected XTilt or YTilt and a finite fold angle")
@@ -499,7 +487,6 @@ def add_fold_mirror(lens, surface, axis, angle):
 
 
 def reverse_elements(lens, first, last):
-    """反转所选面段的顺序和曲率，把两面间介质与间隔移至反向传播的一侧。"""
     _range(lens, first, last)
     result = _copy(lens, groups=True)
     block = result.surfaces[first:last + 1]
@@ -520,7 +507,6 @@ def reverse_elements(lens, first, last):
         s = copy.deepcopy(original)
         if sign < 0:
             _flip_z(s)
-        # 真机 Reverse Elements 只交换面前后的倾斜偏心，不改倾斜符号（tools_folded.json）
         s.before, s.after = original.after, original.before
         gap = block[-1] if j == first else result.surfaces[j - 1]
         if not s.mirror:
@@ -546,7 +532,6 @@ def reverse_elements(lens, first, last):
 
 
 def make_double_pass(lens, surface):
-    """在指定面反射并沿原镜组返回，以拾取约束返回段的材料、曲率、圆锥系数及间隔。"""
     _range(lens, surface, surface)
     for row in lens.surfaces[1:surface + 1]:
         _require_transform(row, ("STANDARD", "COORDBRK", "EVENASPH", "BINARY_2", "PARAXIAL", "JONESMAT"), "double pass")
@@ -606,7 +591,6 @@ def make_double_pass(lens, surface):
             for n in r.params:
                 r.solves[f"par{n}"] = solves.Solve("SurfacePickup", reference=j)
         if src.before or src.after:
-            # 真机 Make Double Pass 只把偏心取反放到返程面，倾斜丢弃（tools_folded.json）
             def offset(pose):
                 return zmx.TiltDecenter(-pose.decenter_x, -pose.decenter_y) if pose else None
             r.before, r.after = offset(src.after), offset(src.before)

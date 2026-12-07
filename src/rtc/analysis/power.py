@@ -1,5 +1,3 @@
-"""轴上光瞳中心的光焦度图数据（POWF、POWP）。"""
-
 import numpy as np
 
 from ..registry import register
@@ -8,11 +6,6 @@ from ..trace import trace
 
 
 def power_map_value(system: OpticalSystem, surface: int, hx=0., hy=0., px=0., py=0., *, data=0) -> float:
-    """返回指定面折射或反射后的光焦度（Data 0–8，D）或焦距（Data 9–17，mm）。
-
-    已对账范围是无穷远物体在同轴系统光瞳中心的轴上取样。此处各方向的焦距相等，
-    柱镜、散光项为零。实边缘光线的焦距从该面沿光线方向量到光轴，再换算到近轴主平面。
-    """
     if not np.isfinite(data) or data != int(data) or not 0 <= data <= 17:
         raise ValueError("power map data selector must be an integer in [0, 17]")
     if not np.all(np.isfinite([hx, hy, px, py])):
@@ -29,7 +22,6 @@ def power_map_value(system: OpticalSystem, surface: int, hx=0., hy=0., px=0., py
     if any(item.shape.kind not in {"STANDARD", "EVENASPH"} for item in items):
         raise NotImplementedError("power maps require supported rotationally symmetric surfaces")
     height, _, slope = paraxial_rays(items, 1., 0., system.n_before(0))[-1]
-    # 0.02 是三个处方的首个有光焦度面上反解并在后续各面回放的归一化瞳半径。
     ring = trace(system, 0., .02)
     sine, y = ring.m[0, k], ring.y[0, k]
     if not slope or not sine or not np.isfinite([height, slope, y, sine]).all():

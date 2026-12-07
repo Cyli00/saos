@@ -1,5 +1,3 @@
-"""录制曲面统计操作数的参数、原生曲面及 MFE 行。"""
-
 import tempfile
 from datetime import date
 from pathlib import Path

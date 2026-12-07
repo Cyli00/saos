@@ -1,5 +1,3 @@
-"""逐一对照六个原生案例的 POP 终面场和 FICP 操作数。"""
-
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory

@@ -1,5 +1,3 @@
-"""公差工具插入坐标断点时，按 MFE 的面号列和已生成的厚度约束重建表。"""
-
 from dataclasses import replace
 
 from ..tools import remap_surface_references
@@ -40,7 +38,6 @@ def _boundary_rows(rows, start, positions):
 
 
 def remap_references(lens, positions, gaps):
-    """就地更新引用。SAVE 中 CTVA、TTHI 等面号仍指向原物理面，组后的厚度补偿器另由 gaps 定位。"""
     if positions.keys() != gaps.keys() or len(positions) != len(lens.surfaces):
         raise ValueError("incomplete tolerance surface map")
     original = lens.mfe

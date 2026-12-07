@@ -1,10 +1,3 @@
-"""ZOS-API 分析的设置与结果导出（只供 ZosBackend 使用）。
-
-结果分四类，导出为普通 JSON：数据序列（MTF、光线扇图等曲线）、数据网格（波前图、PSF 等二维数据，
-超过 MAX_GRID 时按步长降采样）、点列图的 RMS/GEO 半径，以及分析窗口的表头文字。
-任何分析都另存一份 OpticStudio 自己的文本导出（GetTextFile），作为完整数据的依据。
-"""
-
 from __future__ import annotations
 
 import math
@@ -17,11 +10,6 @@ MAX_GRID = 256
 
 
 def net_doubles(values, ny: int, nx: int):
-    """.NET 的 double[ny, nx] 数组 → numpy（行 iy、列 ix）。钉住数组后整块复制（Ansys ZOS-API Python 示例的做法），
-    不逐个下标经 pythonnet 取值；复制的是同一块内存，数值逐位相同。取不到指针（不是 .NET 数组）时逐个取。
-    A .NET double[ny, nx] as numpy (row iy, column ix): pin it and copy the block (as Ansys' ZOS-API Python samples do)
-    instead of one pythonnet index call per element; the same memory, so the values are identical. Falls back to
-    indexing when no pointer can be had (not a .NET array)."""
     import ctypes
 
     import numpy as np
@@ -29,7 +17,6 @@ def net_doubles(values, ny: int, nx: int):
     try:
         from System.Runtime.InteropServices import GCHandle, GCHandleType
 
-        # 只有 double[,] 能按 8 字节浮点整块读；别的元素类型逐个取
         shape_ok = (str(values.GetType().GetElementType().FullName) == "System.Double" and int(values.Rank) == 2
                     and (int(values.GetLength(0)), int(values.GetLength(1))) == (ny, nx))
         handle = GCHandle.Alloc(values, GCHandleType.Pinned) if shape_ok else None
@@ -45,7 +32,6 @@ def net_doubles(values, ny: int, nx: int):
 
 
 def zernike_values(text: str, terms: tuple[int, ...]) -> dict[int, float]:
-    """读取分析导出的系数与光线积分统计；不以系数统计冒充光线统计。"""
     number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?"
     values = {}
     rays = False
@@ -81,7 +67,6 @@ def zernike_values(text: str, terms: tuple[int, ...]) -> dict[int, float]:
     if missing:
         raise SaosError(ErrorCode.ZOS_ERROR, f"Zernike Standard text export lacks finite terms {missing}; no MFE fallback was applied")
     return {term: values[term] for term in terms}
-# 这三类设置是对象而不是数值：用编号选择，"all" 表示全部（Surface 的 "image" 表示像面）
 SELECTORS = {
     "Field": ("SetFieldNumber", "UseAllFields"),
     "Wavelength": ("SetWavelengthNumber", "UseAllWavelengths"),
@@ -102,7 +87,6 @@ def analysis_names(zosapi) -> list[str]:
 
 
 def settings_of(analysis):
-    """GetSettings 返回基接口 IAS_；__implementation__ 才有 Field、SampleSize 等具体属性。"""
     settings = analysis.GetSettings()
     return getattr(settings, "__implementation__", settings)
 
@@ -132,7 +116,6 @@ def _convert(current: Any, value: Any) -> Any:
         return float(value)
     if isinstance(current, str):
         return str(value)
-    # .NET 枚举：按成员名取值
     if hasattr(kind, "GetNames") or hasattr(kind, "__members__") or str(kind).startswith("<enum"):
         member = getattr(kind, str(value), None)
         if member is None:
@@ -159,7 +142,7 @@ def apply_settings(impl, values: dict[str, Any]) -> None:
             setattr(impl, key, _convert(current, value))
         except SaosError:
             raise
-        except Exception as exc:  # 设置值被 OpticStudio 拒绝
+        except Exception as exc:
             raise SaosError(ErrorCode.BAD_ARGS, f"cannot set {key}={value!r}: {exc}") from exc
 
 
@@ -172,7 +155,6 @@ def _series(r, problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for i in range(int(r.NumberOfDataSeries)):
         try:
             s = r.GetDataSeries(i)
-            # 相对照度在模型给不出结果时 XData 为 None（实测）；记下而不是在 .Data 上抛 AttributeError
             if s is None or s.XData is None or s.YData is None:
                 problems.append({"part": f"series[{i}]", "kind": "empty_series",
                                  "message": "OpticStudio returned this data series without X or Y data",
@@ -232,8 +214,6 @@ def _spot(r, fields: int, waves: int) -> dict[str, Any] | None:
         return None
     if not any(v for row in rms for v in row):
         return None
-    # OpticStudio 忽略 GetRMSSpotSizeFor/GetGeoSpotSizeFor 的波长参数，各列都是分析设置里所选波长的值；选全部波长时，
-    # 每个波长追的光线数与其权重成正比，权重小于 1 的波长常漏掉边缘光线，GEO 偏小（2026-10-20 Cooke 样例实测）
     return {"rms_radius": rms, "geo_radius": geo, "index": "[field-1][wave-1]",
             "note": "every wave column holds the value for the analysis' Wavelength setting; with all wavelengths OpticStudio traces "
                     "rays per wavelength in proportion to its weight, so GEO can miss the rim rays of wavelengths weighted below 1"}
@@ -248,8 +228,6 @@ def _guarded(problems: list[dict[str, Any]], part: str, read, default):
 
 
 def extract(results, fields: int, waves: int) -> dict[str, Any]:
-    """导出结果的各部分，读不出的部分记在 problems 里（part、kind、message），其余照常返回。
-    Export every part of the results; parts that cannot be read go to problems (part, kind, message), the rest is returned."""
     problems: list[dict[str, Any]] = []
     header = _guarded(problems, "header",
                       lambda: [str(line) for line in results.HeaderData.Lines] if results.HeaderData is not None else [], [])
@@ -265,9 +243,6 @@ def extract(results, fields: int, waves: int) -> dict[str, Any]:
 
 
 def outcome(out: dict[str, Any]) -> str:
-    """ok：全部读出；partial：读出了一部分；empty：没有任何数值（模型给不出结果、接口限制或提取缺陷，看 problems、messages 和文本导出）。
-    ok: everything was read; partial: some of it; empty: no numbers at all (no result for this model, an interface
-    limit or an extractor defect; see problems, messages and the text export)."""
     has_data = bool(out.get("series") or out.get("grids") or out.get("spot"))
     if not out.get("problems"):
         return "ok" if has_data else "empty"

@@ -1,5 +1,3 @@
-"""用 CODE V AUT 的原生误差函数优化，再用起型自带的 OpticStudio 向导行复评同一终点。"""
-
 from __future__ import annotations
 
 import json

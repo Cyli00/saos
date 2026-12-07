@@ -1,5 +1,3 @@
-"""中心加权横向误差函数的数值交叉核对。"""
-
 import json
 from pathlib import Path
 

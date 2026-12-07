@@ -1,5 +1,3 @@
-"""偏斜高斯束。沿视场主光线在两个随动截面传递基模，面上足迹和垂轴束腰分别给出。"""
-
 from __future__ import annotations
 
 import math
@@ -22,7 +20,6 @@ from .sampling import field_xy, require_homogeneous_media
 
 @dataclass(frozen=True)
 class SkewBeam:
-    """逐面 x、y 光束参数及其在本面局部坐标系内的垂轴单位方向。"""
 
     surface: int
     x: GaussianBeam
@@ -59,7 +56,6 @@ def _pencil(local, point, direction, axes, curvature, beam, plate):
 
 
 def skew_gaussian(system, waist_x=.05, waist_y=.05, waist_distance=0., *, field=1, start=1, end=None, wave=0):
-    """用当前波长计算起始面至结束面的偏斜基模。腰半径及起始面向右到腰的距离用 mm，发散半角用弧度。"""
     plates = {}
     if isinstance(system, (Path, str)):
         system, plates = _native_system(system, wave, "SkewGaussianBeam")
@@ -116,7 +112,6 @@ def skew_gaussian(system, waist_x=.05, waist_y=.05, waist_distance=0., *, field=
         width = scale * beam
         inverse = it.sign * power - 1j * wavelength / (np.pi * abs(it.n_after) * width**2)
         if it.reflect and it.type == "STANDARD" and it.surface.curvature == 0:
-            # 同顶点平面镜严格反转实部；用约 1e-7 弧度的试探光线角差相减会损失有效位。
             inverse = -np.conj(before)
             width = beam
         _, dx, dy = it.shape.sag(*point[:2])

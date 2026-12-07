@@ -1,5 +1,3 @@
-"""选型交接中的篡改、并发与失效探针的仓库回归。"""
-
 from __future__ import annotations
 
 import json
@@ -19,14 +17,6 @@ def compared(explore, **extra):
     out = call(daemon, "scan.run", job=job.id, plan=spec)
     assert out["ok"], out
     return daemon, job, job.root / out["result"]["folder"]
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize("attack", ["structure", "candidate", "delete"])
@@ -52,14 +42,6 @@ def test_tampering_before_final_seal_is_rejected(explore, monkeypatch, attack):
     assert not (job.root / "scans/001/result.json").exists()
 
 
-
-
-
-
-
-
-
-
 @pytest.mark.parametrize("remove_all", [False, True])
 def test_changed_model_cannot_be_approved_as_a_legacy_model(explore, fake_lens_file, remove_all):
     daemon, job = explore
@@ -76,8 +58,6 @@ def test_changed_model_cannot_be_approved_as_a_legacy_model(explore, fake_lens_f
     with pytest.raises(SaosError) as refused:
         model_gate.approve(job, result["folder"], "确认")
     assert refused.value.code == ErrorCode.EVIDENCE_TAMPERED
-
-
 
 
 def _seal_process(root, worker):

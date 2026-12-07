@@ -1,5 +1,3 @@
-"""B0/B2 交接里 R1–R11 的定向用例：旧指纹、历史确认、时间排序、错误分类、快照别名与零候选归档。"""
-
 from __future__ import annotations
 
 import copy
@@ -28,7 +26,6 @@ def demand_doc():
 
 
 def desc(**overrides):
-    """一份带后加指纹项的结构描述，用来检查旧确认的对齐规则。"""
     d = {
         "lens_units": "Millimeters",
         "aperture": {"type": "ObjectSpaceNA", "value": 0.5, "telecentric_object": False,
@@ -181,7 +178,6 @@ def test_r2_modern_bad_json_is_reported(saos_home):
 
 
 def test_r2_corrupt_earliest_approval_keeps_round_and_opt_working(saos_home, fake_lens_file):
-    """最早确认损坏、最新确认完整：round、opt 和窗口仍使用最新完整确认，同时保留坏路径提示。"""
     backend = FakeBackend()
     daemon = Daemon(backend, backend.start())
     job = jobs.create_job("r2-integration")

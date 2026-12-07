@@ -1,6 +1,6 @@
 """专利镜头库（library/patents）：从 CODE V .seq 原文件建索引、按规格检索、转成处方或作为 starts.generate 的候选。
 
-索引里的数值是用 nd 算的近轴量（seq.paraxial），只作检索与预筛；标签由这些数值按 README 写明的阈值导出，不是原专利的分类。
+索引里的数值是用 nd 算的近轴量（seq.paraxial），只作检索与预筛；标签由这些数值按模块常量阈值导出，不是原专利的分类。
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from saos.starts import seq
 SCHEMA = 1
 COUNTRIES = {"JAPAN": "JP", "USA": "US", "US": "US", "U.S.A": "US", "USSR": "SU"}
 ID_RE = re.compile(r"^(or\d{5})(?:-p(\d+))?$")
-# 标签阈值（README 同步）：远摄比 TTL/EFL < 1，反远摄 BFL/EFL > 1
 TELEPHOTO_RATIO = 1.0
 RETROFOCUS_RATIO = 1.0
 
@@ -172,7 +171,7 @@ def search(*, half_field_deg: float | None = None, f_number: float | None = None
            ttl_over_efl_max: float | None = None, bfl_over_efl_min: float | None = None, signs: str | None = None,
            country: str | None = None, allow_extrapolation: bool = False, limit: int = 20,
            root: Path | None = None) -> dict[str, Any]:
-    """Search 2456 patent examples by specification; library/patents/README.md lists filters, tags and conversion rules.
+    """Search 2456 patent examples by specification using indexed paraxial features, filters, tags and conversion rules.
 
     signs is a regular expression over the power signs (^\\+-\\+$ for a positive-negative-positive triplet). Pass chosen ids to generate(..., patents=[...]). Zoom lenses are taken one position at a time (or01401-p2), and _SPECIAL or
     private glasses need an explicit materials mapping, never a substitute. Glass codes (nnnnnn.vvvvvv) become model glasses.

@@ -1,10 +1,3 @@
-"""命令行入口：``rtc sag`` / ``rtc trace`` / ``rtc psf``。
-
-只做"把库里的东西拿出来看一眼"，不实现任何射计算，方便没有 Python 环境的使用方。
-所有子命令都接受 ``--wave``（波长 µm，缺省用文件主波长）与 ``--config``（缺省用文件
-保存时选中的结构，即 ``MNUM`` 第 2 个数）。
-"""
-
 from __future__ import annotations
 
 import argparse

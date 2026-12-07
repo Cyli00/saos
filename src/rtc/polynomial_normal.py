@@ -1,5 +1,3 @@
-"""Polynomial 面用于折射的法线取自迭代中间点，求交仍使用实际矢高。"""
-
 import math
 
 import numpy as np
@@ -19,7 +17,6 @@ def _axis(coeffs, start, x):
 
 @njit(cache=True, nogil=True, error_model="numpy")
 def _normal(coeffs, x, y, z, l, m, n):
-    # 每两步刷新一次坡度；收敛时保留本轮起点的坡度。与交点处梯度可明显不同。
     if n.real < 0.:
         l, m, n = -l, -m, -n
     t = -(x*l + y*m + z*n)

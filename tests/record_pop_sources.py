@@ -1,5 +1,3 @@
-"""在同一空气平面记录各类输入束、自动采样及文件输入的公开分析结果。"""
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4

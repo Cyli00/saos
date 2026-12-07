@@ -1,8 +1,3 @@
-"""PARAXIAL 面后接玻璃：与 OpticStudio 实测对照（fixtures/golden/paraxial-glass，2026-10-28 由 saos 的 ZOS 后端建镜头、
-批量追迹并读 PLEN、OPDC）。覆盖三点：出射规则 n'·tan u' = n·tan u − y/f 与面后折射率的传递；opl 与批量追迹 / PLEN 同口径，
-不含理想透镜相位（相位在 RayBlock.phase）；加上相位后的 OPD 与 OPDC 一致。
-"""
-
 from __future__ import annotations
 
 import json
@@ -48,7 +43,6 @@ def test_opl_follows_the_batch_trace_and_keeps_the_lens_phase_apart(case):
 
 
 def test_wavefront_after_a_paraxial_surface_in_glass_matches_opdc(case):
-    # 同时覆盖：出瞳（近轴追迹在 PARAXIAL 面后换成玻璃折射率）、参考球面交点、理想透镜的精确相位与 OPD 符号
     system, data = case
     ref = data["opdc"]
     opd, _, _, _ = opd_map(system, ref["px"], np.full(len(ref["px"]), ref["py"]), remove_tilt=False)

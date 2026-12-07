@@ -1,5 +1,3 @@
-"""局部坐标下的面矢高、方向斜率与相位操作数。"""
-
 from functools import partial
 
 import numpy as np

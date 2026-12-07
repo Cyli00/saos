@@ -1,5 +1,3 @@
-"""Fringe、Standard 和 Annular 波前分解，以列主元 QR 法拟合离散光瞳。"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -37,7 +35,6 @@ def _modes(fringe):
 
 @lru_cache(maxsize=128)
 def _annular_recurrence(m, epsilon):
-    # 在 r² 上按 r^(2m) 加权正交化。高斯节点对 20 阶以内的径向多项式乘积精确积分。
     nodes, weights = roots_legendre(24)
     t = (1 + epsilon**2 + nodes * (1 - epsilon**2)) / 2
     weight = weights * t**m / 2
@@ -95,7 +92,6 @@ def _statistics(chief, centroid):
 
 
 def fit(system, hx=0., hy=0., *, kind="standard", size=64, terms=37, epsilon=0., subaperture=(0., 0., 1.), vertex=False, experimental=False):
-    """拟合像面光瞳；系数单位为波。rays 为采样统计，fitted 为系数在整个圆或圆环上的积分。"""
     if kind not in ("fringe", "standard", "annular"):
         raise ValueError("unknown Zernike type")
     fringe = kind == "fringe"
@@ -132,7 +128,6 @@ def fit(system, hx=0., hy=0., *, kind="standard", size=64, terms=37, epsilon=0.,
 
 
 def group_values(request, terms):
-    """相邻且设置相同的 ZERN 行以组内最高项拟合一次。"""
     samp, field, kind, epsilon, vertex, _ = request.data
     if samp not in range(1, 8) or field not in range(1, len(request.lens.fields) + 1):
         raise ValueError("ZERN requires sampling 1–7 and a valid field number")
@@ -151,5 +146,4 @@ def group_values(request, terms):
 
 @register("ZERN", summary="Zernike coefficient or ray statistic; Term, Wave, Samp, Field, Type, Epsilon, Vertex")
 def operand(request):
-    """单独一行 ZERN 的拟合项数由该行决定。"""
     return group_values(request, [request.int1])[0]

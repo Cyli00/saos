@@ -1,5 +1,3 @@
-"""真实 ZOS standalone 测试的共用建模与确认夹具。仅由用户显式运行。"""
-
 from __future__ import annotations
 
 import subprocess
@@ -17,12 +15,10 @@ LINE = demand.QUESTION_LINE["zh"]
 
 
 def call(daemon, op, **args):
-    """同 serve 循环：回复之后做刷新（view.json、metrics.json）/ as the serve loop: refresh after the reply"""
     reply = daemon.handle({"op": op, "args": args})
     daemon.idle()
     return reply
 
-# 两片玻璃的样品：第 1 面 N-BK7 为目录玻璃，第 3 面 N-SF2 用于替换与模型玻璃测试
 TWO_GLASS = {
     "title": "two-glass sample (test fixture)",
     "aperture": {"type": "entrance_pupil_diameter", "value": 10.0},
@@ -49,7 +45,6 @@ DEMAND = {"schema": 2,
 
 
 def opticstudio_pids() -> set[int]:
-    """本机 OpticStudio 进程号。用于确认测试结束后没有残留。 / PIDs of OpticStudio processes, to confirm nothing is left over."""
     proc = subprocess.run(["tasklist", "/FI", "IMAGENAME eq OpticStudio.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True)
     pids = set()
     for line in proc.stdout.splitlines():
@@ -61,7 +56,6 @@ def opticstudio_pids() -> set[int]:
 
 @contextmanager
 def design_session(home: Path, monkeypatch, name: str = "accepted"):
-    """产出 daemon、任务和基线记录，退出时关闭本测试启动的会话。"""
     monkeypatch.setenv("SAOS_HOME", str(home))
     monkeypatch.setenv("SAOS_BACKEND", "zos")
     monkeypatch.setenv("SAOS_UI", "0")
@@ -83,7 +77,6 @@ def design_session(home: Path, monkeypatch, name: str = "accepted"):
         if daemon is not None:
             daemon.pool.close()
         backend.close()
-        # 关闭后进程退出有延迟：等待最多 30 s，仍在的才算残留
         deadline = time.monotonic() + 30
         leftover = opticstudio_pids() - before
         while leftover and time.monotonic() < deadline:

@@ -1,11 +1,3 @@
-"""交付报告第 1 页：一页总览（纸面风格，打印为 A3 横向第 1 页）。
-
-只画已经记录的数据：交付轮次的 viz.json（剖面、点列、MTF、处方）、账本里的各轮 G、逐项判定结果和确认记录；
-不重新计算任何光学量。完整记录（需求原文、材料、逐项依据、公差、证据）在第 2 页，由 report.render 生成。
-Page 1 of the delivery report: a one-page summary drawn from recorded data only (the delivered round's viz.json, the
-ledger, the judged items and the confirmations); nothing optical is recomputed. The full record is page 2.
-"""
-
 from __future__ import annotations
 
 import json
@@ -166,7 +158,6 @@ class _T:
 
 
 def load_viz(job: jobs.Job, deliver: dict[str, Any]) -> dict[str, Any] | None:
-    """交付轮次的可视化导出（记轮次时写在判定结果旁）；没有或读不了时为 None。"""
     evaluation = deliver.get("evaluation")
     if not evaluation:
         return None
@@ -179,7 +170,6 @@ def load_viz(job: jobs.Job, deliver: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _wave_inks(waves: list[dict[str, Any]]) -> list[str]:
-    # 按波长从短到长取蓝灰、绿、红（三谱线惯例），多于三个时按序插值
     order = sorted(range(len(waves)), key=lambda i: waves[i]["um"])
     base = ["#5a6f8f", "#3f7a57", "#b5432d"]
     out = [""] * len(waves)
@@ -189,9 +179,6 @@ def _wave_inks(waves: list[dict[str, Any]]) -> list[str]:
 
 
 def _section(viz: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
-    """剖面坐标下的面与子午光线，与工作流窗口的 toSection 同一做法：轴对称系统就是全局 YZ 面，
-    折转系统用 ui.section 找到的对称平面；找不到时为 None。点换成 (离面距离, 纵轴, 横轴)，之后按 (z, y) 画。
-    Surfaces and meridional rays in section coordinates, as the workflow window's toSection does."""
     from saos.ui import section
 
     system = viz.get("system") or {}
@@ -220,7 +207,6 @@ def _section(viz: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, 
 
 
 def lens_svg(viz: dict[str, Any], width: int = 560, height: int = 300) -> str | None:
-    """子午剖面：面的截线与剖面内的光线扇；非序列或找不到对称平面时返回 None。"""
     shown = _section(viz)
     if shown is None:
         return None
@@ -254,14 +240,12 @@ def lens_svg(viz: dict[str, Any], width: int = 560, height: int = 300) -> str | 
     image = surfaces[-1] if surfaces else None
     if image:
         out.append(f'<path class="img" d="{path(image["profile_y"])}"/>')
-    # 比例尺
     bar = _nice(80 / scale)
     out.append(f'<path class="ax" d="M{pad},{height - 8}h{bar * scale:.1f}"/><text x="{pad}" y="{height - 12}">{_num(bar, 3)} mm</text>')
     return f'<svg viewBox="0 0 {width} {height}" preserveAspectRatio="xMidYMid meet">{"".join(out)}</svg>'
 
 
 def spot_svg(viz: dict[str, Any], t: _T) -> tuple[str, str] | None:
-    """各视场点列，一格一个视场，共用 ±half 的方框；点用零长线段加圆头画，所有点都画。"""
     spot, system = viz.get("spot"), viz.get("system") or {}
     if not spot or not spot.get("fields"):
         return None
@@ -377,7 +361,6 @@ def _rx_table(viz: dict[str, Any], t: _T) -> str:
 
 
 def risks(data: dict[str, Any], viz: dict[str, Any] | None, t: _T) -> list[tuple[str, bool]]:
-    """第 1 页必须如实列出的未验证项与风险；(文字, 是否为未解决项)。"""
     out: list[tuple[str, bool]] = []
     decision = data["decision"]
     if data["backend"]["name"] == "fake":
@@ -411,13 +394,11 @@ def risks(data: dict[str, Any], viz: dict[str, Any] | None, t: _T) -> list[tuple
 
 
 def render_sheet(job: jobs.Job, data: dict[str, Any], lang: str, *, status_text: str, judged: list[dict[str, str]]) -> str:
-    """第 1 页。judged 由 report 按它的规则写好：{id, bound, value, verdict, cls}。"""
     t = _T(lang)
     deliver, decision, rounds = data["deliver"], data["decision"], data["rounds"]
     viz = data.get("viz")
     system = (viz or {}).get("system") or {}
     now = jobs.now_iso()
-    # 标题行：孔径、视场、波长、材料，全部取自导出与交付轮的材料记录
     lede = []
     ap = system.get("aperture") or {}
     if ap.get("type"):
@@ -432,7 +413,6 @@ def render_sheet(job: jobs.Job, data: dict[str, Any], lang: str, *, status_text:
     mats = sorted({m.get("name") for m in deliver.get("materials") or [] if m.get("name")})
     if mats:
         lede.append(t("lede.materials", items=_e(" / ".join(mats))))
-    # 签署栏
     confirmed = data.get("confirmed") or {}
     approval = data.get("approval") or {}
     via = lambda r: t("via." + (r.get("via") or "cli")) if r else t("via.none")
@@ -451,7 +431,6 @@ def render_sheet(job: jobs.Job, data: dict[str, Any], lang: str, *, status_text:
     g = deliver.get("shortfall")
     stamp_cls = "" if decision["status"] == "achieved" and not data.get("blocked") else "mid" if decision["status"] == "continue" else "no"
     stamp = f'<div class="stamp {stamp_cls}">{_e(status_text)}<small>G = {_num(g, 3)}</small></div>'
-    # 图
     lens = lens_svg(viz) if viz else None
     spot = spot_svg(viz, t) if viz else None
     mtf = mtf_svg(viz) if viz else None

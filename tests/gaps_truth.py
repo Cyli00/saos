@@ -1,5 +1,3 @@
-"""记录待对账边界在 OpticStudio 上的逐项数值。"""
-
 import json
 import math
 from pathlib import Path

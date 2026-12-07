@@ -1,5 +1,3 @@
-"""按总度排序的二维多项式及其梯度。"""
-
 from numba import njit
 
 

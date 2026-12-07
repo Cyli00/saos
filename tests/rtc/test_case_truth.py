@@ -1,10 +1,3 @@
-"""rtc 与 OpticStudio 真值逐条比对；真值由 tests/record_truth.py cases 录入，这里只回放，不启动 OpticStudio。
-
-比对的是位置、方向、错误码、渐晕码、光程、一阶量、自动半口径和波前。
-通过不代表生产放行：准入由 saos.backend.rtc 的 _file_problems 决定。
-覆盖自检断言真值本身有判别力，案例改坏了（比如视场全被挡、孔径碰不到光线）会直接报错。
-"""
-
 from __future__ import annotations
 
 from collections import Counter
@@ -21,7 +14,6 @@ from saos.backend import rtc_lens
 from saos.backend.rtc import RtcBackend
 from saos.protocol import ErrorCode, SaosError
 
-# 没有瞄准的路径，内核和 OpticStudio 在 1e-13 量级上一致；实际瞄准收敛误差大，单独放宽
 POSITION_TOL = 1e-9
 DIRECTION_TOL = 1e-9
 AIMED_POSITION_TOL = 1e-6
@@ -50,7 +42,6 @@ def _tolerances(lens) -> dict[str, float]:
 
 
 def _trace_all(systems, rows: np.ndarray, surface: int):
-    """按波长分组追迹，结果放回 rows 的顺序：错误码、渐晕码、x, y, z, l, m, n。"""
     out = np.full((len(rows), 8), np.nan)
     for wave in np.unique(rows[:, 0]).astype(int):
         chosen = rows[:, 0] == wave
@@ -64,7 +55,6 @@ def _compare(systems, truth_rows, surface: int, *, position_tol=POSITION_TOL, di
     rows = np.asarray(truth_rows, dtype=float)
     got = _trace_all(systems, rows, surface)
     want = rows[:, 5:]
-    # OpticStudio 追到 surface 为止，只报到这一面为止的错误和挡光；rtc 的是整条光线的，这里截到同一面
     error = np.where(np.abs(got[:, 0]) > surface, 0.0, got[:, 0])
     vignette = np.where(got[:, 1] > surface, 0.0, got[:, 1])
     assert error == pytest.approx(want[:, 0]), "错误码"
@@ -72,9 +62,6 @@ def _compare(systems, truth_rows, surface: int, *, position_tol=POSITION_TOL, di
     alive = want[:, 0] == 0
     assert np.abs(got[alive, 2:5] - want[alive, 2:5]).max(initial=0.0) < position_tol
     assert np.abs(got[alive, 5:8] - want[alive, 5:8]).max(initial=0.0) < direction_tol
-
-
-# ---------------------------------------------------------------- 光线、光程、一阶量
 
 
 @pytest.mark.parametrize("name", RAY_VARIANTS)
@@ -90,7 +77,6 @@ def test_rays_match_opticstudio_at_the_image_and_surface_by_surface(name):
 
 @pytest.mark.parametrize("name, case", [("iris_real", "iris"), ("reflective_real", "reflective")])
 def test_the_production_backend_reproduces_real_aiming(name, case, tmp_path):
-    """这两条路径 2026-11-05 放开：不只内核，生产后端读入的文件也要对上真值。"""
     path = tmp_path / f"{case}.zmx"
     path.write_text((CASES / f"{case}.zmx").read_text(encoding="utf-16").replace("RAIM 0 0", "RAIM 0 2", 1), encoding="utf-16")
     backend = RtcBackend(path, standalone=True)
@@ -105,9 +91,7 @@ def test_optical_path_matches_plen(name):
     system = _primary(lens)
     rows = np.asarray(_truth(name)["plen"], dtype=float)
     block = trace(system, rows[:, 2], rows[:, 3], rows[:, 0], rows[:, 1])
-    # OpticStudio 的 PLEN 对丢失的光线给 0，不比
     alive = block.error == 0
-    # PLEN 含理想透镜相位；入射光束有像差时它的积分路径未公开（见 trace._paraxial_lens_phase），实测残差 ≤ 1.3e-6 mm
     has_lens = any(it.type == "PARAXIAL" for it in system.items)
     tolerance = PARAXIAL_PATH_TOL if has_lens else _tolerances(lens)["position_tol"]
     assert (block.opl + block.phase)[alive, -1] == pytest.approx(rows[alive, 4], abs=tolerance)
@@ -135,7 +119,6 @@ def test_exit_pupil_matches_opticstudio(name):
 
 
 def test_real_aiming_changes_the_recorded_expd():
-    """光阑在次镜上时近轴和实际边缘光线高度差 0.17%：真值要能分开瞄准 off 和 real，一阶比对才有判别力。"""
     off, real = _truth("reflective_stop_on_secondary"), _truth("reflective_stop_on_secondary_real")
     assert off["operands"]["EXPD"] != pytest.approx(real["operands"]["EXPD"], rel=1e-3)
 
@@ -148,7 +131,6 @@ def test_off_table_fields_match_opticstudio(name):
 
 @pytest.mark.parametrize("case", ["iris", "reflective"])
 def test_indx_of_every_surface_matches_opticstudio(case):
-    """含反射面：OpticStudio 报入射侧介质的折射率，符号恒正。"""
     backend = RtcBackend(CASES / f"{case}.zmx")
     for surface, values in _truth(case)["index"].items():
         for wave, want in enumerate(values, 1):
@@ -161,9 +143,6 @@ def test_medium_indices_of_a_mirror_read_the_incident_side():
     um = backend.lens.active_wavelengths[0][0]
     assert backend.medium_indices(1, [um]) == pytest.approx([1.0])
     assert backend.medium_indices(3, [um]) == pytest.approx(backend.medium_indices(2, [um]))
-
-
-# ---------------------------------------------------------------- 孔径
 
 
 @pytest.mark.parametrize("variant", [v for v in ALL if v.serves == "R3"], ids=lambda v: v.name)
@@ -208,9 +187,6 @@ def test_elliptical_obscuration_includes_its_boundary():
     assert aperture_clipped(system.items[system.stop], [2.0], [0.0])[0]
 
 
-# ---------------------------------------------------------------- 自动半口径
-
-
 @pytest.mark.parametrize("name", [v.name for v in ALL if "R5" in v.serves or v.name in ("reflective_toroidal", "reflective_biconic")])
 def test_adaptive_semi_diameters_match_recorded_lde(name):
     lens = _lens(name)
@@ -236,9 +212,6 @@ def test_automatic_semi_sampling_is_bounded():
     assert sum(counts) <= len(lens.fields) * len(systems) * 256 * 20
 
 
-# ---------------------------------------------------------------- 波前
-
-
 @pytest.mark.parametrize("name", [v.name for v in ALL if v.opd])
 def test_experimental_opdc_matches_opticstudio(name):
     system = OpticalSystem(_lens(name))
@@ -255,7 +228,6 @@ def test_experimental_opdc_matches_opticstudio(name):
 
 
 def test_default_opd_matches_opticstudio_on_a_curved_first_surface():
-    # 评价函数的 OPDC/OPDX/OPDM 走默认路径；漏掉发射处到第 1 面的光程时，这个案例差 346–1092 个波
     system = OpticalSystem(_lens("sequential_opd"))
     for field in _truth("sequential_opd")["opd"]:
         rows = np.asarray(field["rows"], dtype=float)
@@ -265,7 +237,6 @@ def test_default_opd_matches_opticstudio_on_a_curved_first_surface():
 
 
 def test_backend_wavefront_rms_matches_opticstudio_within_sampling():
-    # 真值是把 fields 里的数当视场单位（度）传给 ctx.wavefront_rms 录的，这里按同样的调用回放；
     record = _truth("sequential_opd")
     backend = RtcBackend(CASES / "sequential.zmx", standalone=True)
     got = backend.wavefront_rms(record["primary_wave"], [tuple(p) for p in record["fields"]])
@@ -279,9 +250,6 @@ def test_backend_wavefront_rms_on_a_mirror_and_unknown_field():
     with pytest.raises(SaosError) as err:
         RtcBackend(CASES / "sequential.zmx", standalone=True).wavefront_rms(1, [4])
     assert err.value.code == ErrorCode.BAD_ARGS
-
-
-# ---------------------------------------------------------------- 覆盖自检
 
 
 def _first_clips(record: dict) -> Counter:
@@ -304,7 +272,6 @@ def test_iris_rays_exercise_every_aperture():
 
 
 def test_stop_semi_diameter_clips_only_with_a_floating_aperture():
-    """(0.6, 0.8) 视场的 (Px, Py) = (1, 0) 越过光阑半口径 2.5：半口径本身不挡光，加上浮动孔径才挡。"""
     ray = (0.6, 0.8, 1.0, 0.0)
     block = trace(_primary(_lens("iris")), [ray[2]], [ray[3]], [ray[0]], [ray[1]])
     k = block.surface_index.index(6)
@@ -347,7 +314,6 @@ def test_most_rays_of_every_field_get_through(name):
 @pytest.mark.parametrize("name, against", [("iris_no_apertures", "iris"), ("iris_semi_2", "iris"), ("iris_vignetting", "iris"),
                                            ("iris_set_vignetting", "iris"), ("reflective_no_obscuration", "reflective")])
 def test_variant_differs_from_its_base(name, against):
-    """变体要真的改变结果，不然它验证不了那项能力。"""
     rows = {tuple(r[:5]): r[5:] for r in _truth(name)["rays"]}
     base = {tuple(r[:5]): r[5:] for r in _truth(against)["rays"]}
     shared = rows.keys() & base.keys()

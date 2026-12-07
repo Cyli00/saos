@@ -30,7 +30,6 @@ def system_matrix(surfaces: Sequence[Surface], n_object: float = 1.0) -> tuple[f
     n_before = n_object
     for k, s in enumerate(surfaces):
         phi = _power(s.r, n_before, s.n_after)
-        # 折射：(y, nu) -> (y, nu - y*phi)
         a, b, c, dd = a, b, c - phi * a, dd - phi * b
         if k < len(surfaces) - 1:
             t = s.d / s.n_after
@@ -47,7 +46,6 @@ def effective_focal_length(surfaces: Sequence[Surface], n_object: float = 1.0) -
 def front_focal_distance(surfaces: Sequence[Surface], n_object: float = 1.0) -> float:
     """物方焦点到第一面的距离（正值表示焦点在第一面之前），即无限远物镜的工作距离。"""
     _, _, c, dd = system_matrix(surfaces, n_object)
-    # 从前焦点发出的光线出射后平行：C·y + D·(n·u) = 0，且 u = y / s
     return -n_object * dd / c
 
 

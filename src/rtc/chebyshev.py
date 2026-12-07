@@ -1,5 +1,3 @@
-"""Chebyshev 面的张量积级数，逐轴 Clenshaw 同时递推一、二阶导数。"""
-
 import math
 
 import numpy as np
@@ -9,7 +7,6 @@ _JIT = dict(cache=True, error_model="numpy", nogil=True)
 
 
 def settings(params):
-    """按 LDE 参数顺序返回 (X 阶、Y 阶、X 归一化长度、Y 归一化长度)。"""
     nx, ny = params.get(1, 1), params.get(2, 1)
     if not all(1 <= n <= 14 and int(n) == n for n in (nx, ny)):
         raise ValueError("Chebyshev X and Y orders must be integers in [1, 14]")
@@ -34,7 +31,6 @@ def _clenshaw(coefficients, u):
 
 @njit(**_JIT)
 def evaluate(coefs, order_x, order_y, norm_x, norm_y, x, y, term=-1):
-    """附加矢高、梯度、Hessian；term 从零开始，指定时返回单个系数的响应。"""
     u, v = x / norm_x, y / norm_y
     x_row = np.empty(order_x + 1)
     rows = np.empty((3, order_y + 1))
@@ -61,7 +57,6 @@ def evaluate(coefs, order_x, order_y, norm_x, norm_y, x, y, term=-1):
 
 @njit(**_JIT)
 def normalization_derivative(coefs, order_x, order_y, norm_x, norm_y, x, y, x_axis):
-    """对某一归一化长度求偏导，含长度改变对矢高尺度及归一化坐标的作用。"""
     z, gx, gy, gxx, gxy, gyy = evaluate(coefs, order_x, order_y, norm_x, norm_y, x, y)
     if x_axis:
         u = x / norm_x

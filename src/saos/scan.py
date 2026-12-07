@@ -1,58 +1,3 @@
-"""并发扫描与多起点寻优（saos scan）：不写脚本，按计划在 worker 池里逐点改参数、可选求解一个变量、补偿、按需求单实测。
-Concurrent scans and multi-start minimisation (saos scan): no script; per point the plan sets parameters, optionally
-solves one variable, compensates and measures with the demand's checks, on the daemon's worker pool.
-
-    saos scan --job J --plan plan.json
-
-plan.json（vars、points、minimize、probes、candidates、tolerance 六选一 / exactly one of vars, points, minimize, probes, candidates, tolerance）：
-    {"vars": {"lens1 back.curvature": [0, 1, 2, 3], "3.conic": {"from": -1, "to": 0, "steps": 5}},  # 网格 / grid
-     "points": [{"5.radius": 2.1, "5.conic": -0.5}, …],                                              # 或逐点 / or a list
-     "minimize": {"vars": {"5.radius": {"step": 0.01, "min": 1.5, "max": 3}, "12.par1": {"step": 0.03}},
-                  "starts": "current" | [{…}, …], "method": "nelder-mead" | "powell",
-                  "max_evals": 200, "max_seconds": 900},                                            # 每个起点一个 worker / one worker per start
-     "fixed": {"tube outer wall.thickness": -0.015},          # 每个点都先写入 / written before every point
-     "solve": {"var": "lens dome.curvature", "lo": 0, "hi": 8, "target": {"item": "working_distance"}, "value": 15},
-              # 或 {"operand": ["EFFL", 0, 1]}；每个点在 [lo, hi] 内找 target = value（先扫 scan 个点再 Brent）
-              # or {"operand": [...]}; per point find target = value in [lo, hi] (scan `scan` points, then Brent)
-     "compensate": null | "quick_focus" | {"script": "explore/refocus.py"},   # run(w)
-     "measure": ["spot", "fov"],               # 默认需求单所有带界限的项 / default every bounded item
-     "operands": {"efl": ["EFFL", 0, 1]},      # 另外报告的数 / extra numbers to report
-     "workers": 6, "keep": 3, "note": "…"}
-
-扰动诊断（probes）：在开始时的镜头上对 1–6 个变量各取 −delta、+delta，加上不扰动的基准共 2N+1 个点，补偿后实测，
-再与 agent 事先写下的预测对照（方向、阴性对照、补偿是否起作用），按对目标的归一化效应排序：
-Perturbation probes: each of 1–6 variables at −delta and +delta from the start lens, plus the unperturbed base (2N+1
-points), compensated and measured, then compared with the predictions written beforehand and ranked by the normalised
-effect on the target:
-    {"target": "spot", "mechanism": "Petzval 场曲 …", "compensate": "quick_focus",
-     "probes": [{"id": "l1_rear_r", "key": "3.radius", "delta": 0.02, "prediction": "…", "expect": {"spot": "down"}},
-                {"id": "l2_asph", "script": "explore/l2_a4.py", "delta": 1e-3, "control": true,   # run(w, delta)
-                 "prediction": "只改像散分配，不改 Petzval 和", "expect": {"spot": "none"}}]}
-
-公差（tolerance）：按公差表扰动当前镜头，用需求单的判定逐点实测。先做灵敏度（每项单独取下限、上限），再做蒙特卡洛（各项同时随机），
-给出每个判定项的分布、达标率和全部达标的比例（良率）。序列、非序列同一套；补偿（如重新调焦）用 compensate：
-Tolerance: perturb the current lens by a tolerance table and measure each point with the demand's checks: sensitivity
-(each item alone at its lower and upper limit), then Monte Carlo (all items drawn at once), giving each check's
-distribution, pass rate and the share of samples meeting every goal (yield):
-    {"tolerance": {"items": [{"key": "3.thickness", "min": -0.05, "max": 0.05, "source": "厂家公差表 …"},
-                             {"key": "4.nd", "min": -0.001, "max": 0.001, "dist": "normal", "source": "…"},
-                             {"key": "object.lens.tilt_x", "min": -0.1, "max": 0.1, "source": "…"},
-                             {"key": "2.radius", "min": -0.002, "max": 0.002, "relative": true, "source": "…"}],
-                   "samples": 200, "seed": 1, "sensitivity": true},
-     "compensate": "quick_focus", "workers": 6}
-min、max 是相对标称值的偏差（relative 时为比例）；dist 为 uniform（默认）或 normal（σ = (max−min)/4，截在 [min, max]）。
-
-结构探索（candidates）：几个结构不同的起始镜头在同样的预算、同样的判定下各优化一段再比较，格式和规则见 saos.candidates。
-Structure exploration (candidates): structurally different start lenses, each optimised on the same budget and judged by
-the same checks, then compared; format and rules in saos.candidates.
-
-结果在 scans/NNN/（计划和 result.json，封存）；按目标差距（只含所测各项）排序，最好的 keep 个点的镜头存到
-lenses/scans/NNN/pPPP.zmx，可以直接 saos lens load。当前镜头不变。minimize 与 opt local 一样要求需求已确认、没有 blocking 问题。
-Results go to scans/NNN/ (the plan and result.json, sealed), ranked by shortfall over the measured items; the lenses of
-the best `keep` points are saved as lenses/scans/NNN/pPPP.zmx, ready for saos lens load. The current lens is unchanged.
-minimize, like opt local, needs a confirmed demand without blocking questions.
-"""
-
 from __future__ import annotations
 
 import json
@@ -196,7 +141,6 @@ Common optional fields (except candidates' restrictions above):
   including user windows and daemon, and start in about 6-8 s each.
 
 
-
 Results and files
   Non-candidate modes require a loaded, saved lens of this job; it stays unchanged.
   scans/NNN/ seals plan.json, base.zmx (or candidates/<id>/ copies), result.json
@@ -218,10 +162,8 @@ Common errors
   --show: FILE_NOT_FOUND for a name not under scans/, EVIDENCE_TAMPERED for an
   unreadable result.json.
 """
-# valley / peak：±delta 两侧都比基准差（或都好）超过 NONE_BELOW，基准正在这个变量的极值上，一阶斜率看不出
 DIRECTIONS = ("up", "down", "none", "valley", "peak")
 MAX_PROBES = 6
-# 归一化变化（Δ/scale）小于这个值算"没有变化"
 NONE_BELOW = 0.05
 
 
@@ -352,8 +294,6 @@ def _validate_tolerance(plan: dict[str, Any]) -> None:
 
 
 def _tolerance_items(ctx, plan: dict[str, Any]) -> list[dict[str, Any]]:
-    """标称点、灵敏度点（每项单独取 min、max）和蒙特卡洛样本（各项同时抽取，种子固定可复现）。
-    The nominal point, the sensitivity points (each item alone at min and max) and the Monte Carlo samples (one seed)."""
     tol = plan["tolerance"]
     entries = tol["items"]
     nominal = kit.values(ctx, [it["key"] for it in entries])
@@ -368,8 +308,6 @@ def _tolerance_items(ctx, plan: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = [{"i": 0, "set": {}, "probe": "nominal"}]
     glass = [it["key"] for it in entries if _is_glass_key(it["key"])]
     if glass:
-        # 写 nd、vd 会把目录玻璃换成模型玻璃，偏差为 0 时色散也略有不同（Cooke 样例实测 EFL 偏 +0.0005 mm）；
-        # 这些项的灵敏度相对“换成模型玻璃的标称点”算，换玻璃本身的偏移另报
         out.append({"i": 1, "set": {k: float(nominal[k]) for k in glass}, "probe": "nominal_model_glass"})
     if tol.get("sensitivity", True):
         for it in entries:
@@ -408,9 +346,6 @@ def _percentile(values: list[float], q: float) -> float:
 
 
 def _tolerance_result(plan: dict[str, Any], checked: dict[str, dict[str, Any]], rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """灵敏度表（每项对每个判定值的改变，按对目标的归一化影响排序）和蒙特卡洛统计（分布、各项达标率、良率）。
-    The sensitivity table (each item's change of every checked value, ranked by normalised effect) and the Monte Carlo
-    statistics (distribution, pass rate per check, yield)."""
     measure = plan["measure"]
     nominal = next((r for r in rows if r.get("probe") == "nominal"), {})
     base = nominal.get("values") or {}
@@ -464,7 +399,6 @@ def _tolerance_result(plan: dict[str, Any], checked: dict[str, dict[str, Any]], 
                         **({f"p{int(q * 100)}": _percentile(vals, q) for q in (0.05, 0.5, 0.95)} if vals else {}),
                         "pass_rate": None if flags and flags[0] is None else sum(1 for f in flags if f) / len(samples)}
         mc.update(stats=stats, invalid=len(samples) - len(valid),
-                  # 良率：硬界限全部满足的样本比例，以及所测各项全部达标的样本比例
                   yield_hard=sum(1 for r in samples if not r.get("invalid") and not r.get("error") and not r.get("hard_failing")) / len(samples),
                   yield_all=sum(1 for r in samples if all(passes(k, (r.get("values") or {}).get(k)) is not False for k in measure)
                                 and not r.get("invalid") and not r.get("error")) / len(samples))
@@ -534,14 +468,11 @@ def _direction(change: float | None, scale: float) -> str | None:
 
 
 def _probe_result(plan: dict[str, Any], scales: dict[str, float | None], rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """把 2N+1 个点整理成预测与实测的对照、按对目标的效应排序，并给出该先处理的问题。
-    Turn the 2N+1 points into predictions next to measurements, a ranking by effect on the target, and what to fix first."""
     target = plan["target"]
     by = {(r.get("probe"), r.get("side")): r for r in rows}
     baseline = by[("base", None)]
     base_values = baseline.get("values") or {}
     if finite(base_values.get(target)) is None:
-        # 前提不成立（例如没有实焦点、零件交叠）时，扰动出的变化没有意义；先确认可行性
         return {"target": target, "baseline": baseline, "probes": [], "ranking": [],
                 "review": [f"{target} has no valid value on the base lens, so no perturbation can be read; "
                            "go through the feasibility ladder first (invariants, an on-axis point under all real constraints, then the full field)"]}
@@ -549,17 +480,14 @@ def _probe_result(plan: dict[str, Any], scales: dict[str, float | None], rows: l
     for p in plan["probes"]:
         row: dict[str, Any] = {"id": p["id"], "control": bool(p.get("control")), "prediction": p["prediction"], "delta": p["delta"],
                                "minus": by[(p["id"], "minus")], "plus": by[(p["id"], "plus")]}
-        # 斜率按 +delta 与 −delta 的差算，方向相对 +delta
         observed, effect, one_sided = {}, {}, {}
         for k in plan["measure"]:
-            # inf、NaN 与缺失一样算没有有效值
             lo, hi = (finite((row[side].get("values") or {}).get(k)) for side in ("minus", "plus"))
             b = finite(base_values.get(k))
             scale = scales.get(k) or (abs(b) if b else None) or 1.0
             if lo is not None and hi is not None:
                 change = (hi - lo) / 2
             elif b is not None and (lo is None) != (hi is None):
-                # 一侧没有有效值（例如越过全反射）时用另一侧对基准的差，不把整个扰动丢掉
                 change = hi - b if hi is not None else b - lo
                 one_sided[k] = "plus" if hi is not None else "minus"
             else:
@@ -584,17 +512,14 @@ def _probe_result(plan: dict[str, Any], scales: dict[str, float | None], rows: l
     extrema = [r["id"] for r in results if not r["control"] and r["observed"].get(target) in ("valley", "peak")]
     unreadable = [r["id"] for r in results if not r["control"] and r["observed"].get(target) is None]
     if not movers and unreadable:
-        # 两侧都没有有效值时读不出任何效应，不能据此说结构到顶
         review.append(f"probes {unreadable} gave no valid {target} at -delta or +delta, so their effect cannot be read; "
                       "use a smaller delta or fix the compensation before calling it a structure question")
     if not movers and extrema:
-        # 两侧都变差说明这些变量已在极值上，不说明结构到顶
         review.append(f"no probed variable moves {target} at first order, but {extrema} sit at an extremum of it (both sides move the same way): "
                       "they are already optimal here, so optimising them gains nothing; probe other variables before calling it a structure question")
     elif not movers and not unreadable:
         review.append(f"no probed variable moves {target}; if the first-order reasoning agrees, this is a structure question: ask the user")
     if not any(r["control"] for r in results):
-        # 阴性对照：原理上不该动目标的变量；没有它，排名里的小效应无法和测量噪声区分
         review.append(f"no control probe: small effects on {target} in the ranking have no null to compare with; add a control when the ranking decides what to optimise")
     if controls_moving:
         review.append(f"control probes {controls_moving} move {target}; recheck the model or the measurement before trusting the ranking")
@@ -603,15 +528,12 @@ def _probe_result(plan: dict[str, Any], scales: dict[str, float | None], rows: l
     if plan.get("compensate") == "quick_focus":
         comps = [r.get("compensation") or {} for r in rows]
         if all(c.get("thickness_after") == c.get("thickness_before") for c in comps):
-            # 实测：fiber 起点镜头上 Quick Focus 从任何厚度出发都不动，Cooke 样例上正常；不能默认补偿生效
             review.append(f"quick_focus never moved surface {comps[0].get('surface')} in any point, so nothing was compensated; "
                           "write a compensate script for this system (for example re-solve the working distance) and probe again")
     ranking = sorted((r for r in results if not r["control"]), key=lambda r: -(r["normalised_effect"].get(target) or 0))
     return {"target": target, "baseline": baseline, "probes": results,
             "ranking": [{"id": r["id"], "effect": r["normalised_effect"].get(target)} for r in ranking], "review": review}
 
-
-# ---------- worker 侧
 
 def _script_run(w, rel: str):
     def load():
@@ -624,9 +546,6 @@ def _script_run(w, rel: str):
 
 
 def _prepare(w, plan: dict[str, Any], values: dict[str, Any], change: dict[str, Any] | None = None) -> dict[str, Any]:
-    """写入 fixed 和这个点的参数（扰动脚本在这之后运行），再求解、补偿。返回求解与补偿的记录；求解失败时带 invalid。
-    Write fixed and the point's parameters (then a probe's change script), solve and compensate. Returns their records,
-    with invalid when the solve fails."""
     out: dict[str, Any] = {}
     w.set(plan.get("fixed") or {})
     w.set(values)
@@ -685,7 +604,6 @@ def _save(w, item: dict[str, Any], row: dict[str, Any]) -> None:
 
 
 def point(w, item: dict[str, Any]) -> dict[str, Any]:
-    """一个网格点或列表点。/ One grid or list point."""
     plan = w.args["plan"]
     row: dict[str, Any] = {k: item[k] for k in ("i", "set", "probe", "side", "deviation", "sample", "deviations") if k in item}
     row.update(_prepare(w, plan, item["set"], item.get("change")))
@@ -698,7 +616,6 @@ def point(w, item: dict[str, Any]) -> dict[str, Any]:
 
 
 def descend(w, item: dict[str, Any]) -> dict[str, Any]:
-    """从一个起点做无导数寻优，目标是所测各项的目标差距（需求单的定义）。/ Minimise the demand's shortfall from one start."""
     plan = w.args["plan"]
     m = plan["minimize"]
     specs = m["vars"]
@@ -729,19 +646,13 @@ def descend(w, item: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-# ---------- 后台进程侧
-
 def run(ctx, plan: dict[str, Any], workers: int | None = None, detach: bool = False) -> dict[str, Any]:
-    """准备（校验、目录、镜头快照）在本请求里完成；detach 时其余放进后台线程，立即返回，后台进程继续处理其他命令。
-    Preparation (validation, folder, lens snapshot) happens in this request; with detach the rest runs in a background
-    thread and the call returns at once, so the daemon keeps serving other commands."""
     from saos import config, parallel, workflow
 
     jobs.require_zos_history(ctx.job.root)
     d = demand.load_job(ctx.job.root)
     plan = validate(plan, d, ctx.job.root)
     exploring = plan["mode"] == "candidates"
-    # 结构探索的候选是各自的文件，不用当前镜头
     if not exploring and ctx.lens is None:
         raise SaosError(ErrorCode.NO_LENS_LOADED, f"job {ctx.job.id} has no lens loaded")
     if not exploring and ctx.dirty:
@@ -756,10 +667,8 @@ def run(ctx, plan: dict[str, Any], workers: int | None = None, detach: bool = Fa
         checked = {i["id"]: i for i in demand.checked(d)}
         post = lambda rows: _tolerance_result(plan, checked, rows)
     if plan["mode"] == "minimize":
-        # 与 opt local 同一判定：需求已确认、结构有资格、当前模型已认可
         _, demand_sha = workflow.require_optimise(ctx.job, ctx.backend)
     elif plan["mode"] in ("candidates", "tolerance"):
-        # 结构探索和公差：公差按确认过的判定算，所以只要求需求已确认
         _, demand_sha, _ = workflow.preflight(ctx.job.root)
     if plan["mode"] == "vars":
         items = [{"i": k, "set": p} for k, p in enumerate(search.grid(plan["vars"]))]
@@ -799,20 +708,15 @@ def run(ctx, plan: dict[str, Any], workers: int | None = None, detach: bool = Fa
                 prepare_sha = jobs.sha256_file(prepared)
                 input_files.append(prepared.relative_to(ctx.job.root).as_posix())
                 args["plan"] = {**plan, "prepare": prepared.relative_to(ctx.job.root).as_posix()}
-            # 每个候选自己加载或搭建，worker 不先加载公共镜头
             base = None
-            # 几个优化器同时跑时分掉可用核，不互相抢
             args["cores"] = max(1, config.compute_cores() // count)
-            # 版本用于页面显示已有证据的适用范围，不作为深度优化资格。
             write_json(folder / "plan.json", {**plan, "workers": count, "cores_per_worker": args["cores"],
                                               "input_files": input_files, "prepare_sha": prepare_sha,
                                               "budget_s": candidates.budget_s(plan, count), "demand_sha": demand_sha,
                                               "method_sha": demand.method_digest(demand.prepare_scripts(ctx.job.root, d))})
-            # 计划和候选副本在初筛开始前封存；结束时用 candidates.unchanged_since_start 核对
             ctx.job.seal(folder / "plan.json", *(ctx.job.root / p for p in input_files))
         else:
             write_json(folder / "plan.json", {**plan, "lens": ctx.job.relative_lens(ctx.lens), "workers": count})
-            # 镜头快照：分离运行期间改动或保存工作镜头不影响扫描
             base = folder / f"base{ctx.lens.suffix}"
             from saos.lens_files import copy_lens
 
@@ -843,7 +747,7 @@ def run(ctx, plan: dict[str, Any], workers: int | None = None, detach: bool = Fa
             summary = _execute(job, folder, plan, items, pool, base, count, args, progress=lambda stage: report(stage=stage),
                                cancelled=lambda: job.cancel_requested() or (folder / jobs.CANCEL_FILE).is_file(), on_done=report, post=post)
             log.info("detached scan %s finished: %s valid of %s", folder.name, summary["valid"], summary["points"])
-        except Exception as exc:  # 后台线程不能让后台进程退出
+        except Exception as exc:
             log.exception("detached scan %s failed", folder.name)
             report(status="failed", error=f"{type(exc).__name__}: {exc}"[:1000])
         finally:
@@ -900,7 +804,6 @@ def _execute(job: jobs.Job, folder, plan: dict[str, Any], items: list[dict[str, 
     if post is not None and not out["cancelled"]:
         result.update(post(rows))
     if plan["mode"] == "candidates":
-        # 计划或候选副本在运行期间被改过，这次结果不是比较
         if not candidates.unchanged_since_start(job, folder):
             raise SaosError(ErrorCode.EVIDENCE_TAMPERED, f"{folder.relative_to(job.root).as_posix()}: plan.json or a candidate copy changed during the scan; "
                             "the scan is not a comparison, run it again")
@@ -912,7 +815,6 @@ def _execute(job: jobs.Job, folder, plan: dict[str, Any], items: list[dict[str, 
         for row in ranked:
             candidates.add_reach(row, d)
         result["page"] = candidates.page(job, folder, plan, ranked, plan.get("lang")).relative_to(job.root).as_posix()
-    # 最好的那一点零件交叠时写在顶层（hard_failing 已由 demand.quick 计入）；其余各点的交叠留在各自的行里
     if (result["best"] or {}).get("parts_clash"):
         result.update(parts_clash=result["best"]["parts_clash"], hard_failing=result["best"]["hard_failing"])
     write_json(folder / "result.json", result)
@@ -927,7 +829,6 @@ def _execute(job: jobs.Job, folder, plan: dict[str, Any], items: list[dict[str, 
 
 
 def summarize(result: dict[str, Any]) -> dict[str, Any]:
-    """返回给 agent 的摘要：前 10 行，不含寻优历史。/ The summary for the agent: the top 10 rows, no search history."""
     summary = {k: v for k, v in result.items() if k != "rows"}
     if result.get("mode") == "candidates":
         keys = ("id", "verdict", "valid", "kept", "still_improving", "stopped_by", "reach_blocking", "start_shortfall", "shortfall", "problems", "hard_failing", "values", "lens", "error",
@@ -937,21 +838,17 @@ def summarize(result: dict[str, Any]) -> dict[str, Any]:
     summary["top"] = [{**{k: r.get(k) for k in keys}, **({"parts_clash": r["parts_clash"]} if r.get("parts_clash") else {})}
                       for r in result["rows"][:10]]
     if summary["best"] is not None:
-        # 寻优历史和逐段记录只在 result.json 里
         summary["best"] = {k: v for k, v in summary["best"].items() if k not in ("history", "stages", "start")}
     summary["rows_in"] = f"{result['folder']}/result.json"
     return summary
 
 
 def show(job: jobs.Job, scan: str | None = None) -> dict[str, Any]:
-    """一次扫描的状态或结果，只读文件，后台进程忙时也能用。/ The state or result of a scan from its files; works while the daemon is busy."""
     root = job.root / SCANS_DIR
     names = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
     if not names:
         raise SaosError(ErrorCode.FILE_NOT_FOUND, f"job {job.id} has no scans")
-    # 编号按字符串补零，不转 int：超长数字串会让 int() 抛 ValueError
     name = (str(scan).lstrip("0") or "0").zfill(3) if scan is not None and str(scan).isdigit() else (scan or names[-1])
-    # 只认 scans/ 下已有的目录名：绝对路径或 .. 会让 pathlib 拼到 scans/ 之外
     folder = root / str(name)
     if name not in names or not folder.is_dir():
         raise SaosError(ErrorCode.FILE_NOT_FOUND, f"no scan {str(name)[:64]}", {"scans": names})
@@ -964,13 +861,11 @@ def show(job: jobs.Job, scan: str | None = None) -> dict[str, Any]:
                 raise ValueError("unexpected structure")
             return {"finished": True, **summarize(result)}
         except (ValueError, RecursionError) as e:
-            # result.json 是封存的证据，读不出就是被改过或写坏了
             raise SaosError(ErrorCode.EVIDENCE_TAMPERED, f"{SCANS_DIR}/{name}/result.json is unreadable ({type(e).__name__}); "
                             f"uv run saos job verify {job.id} lists sealed-file problems") from e
     try:
         progress = json.loads((folder / jobs.PROGRESS_FILE).read_text(encoding="utf-8")) if (folder / jobs.PROGRESS_FILE).is_file() else None
     except (OSError, ValueError, RecursionError):
-        # 进度文件可能正被写入
         progress = None
     if not isinstance(progress, dict):
         progress = None

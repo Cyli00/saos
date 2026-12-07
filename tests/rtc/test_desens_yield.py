@@ -1,5 +1,3 @@
-"""高制造良率向导和 HYLD 在基准及加强面光焦度的镜头上同原生结果对账。"""
-
 import json
 import math
 from itertools import groupby

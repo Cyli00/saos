@@ -1,5 +1,3 @@
-"""用同一镀膜双胶合镜记录 GPRT 和独立展开镜头的 CODA 通量。"""
-
 import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory

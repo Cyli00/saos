@@ -1,5 +1,3 @@
-"""按光学面、玻璃间隔及元件的实际范围生成公差编辑器行。"""
-
 import math
 from dataclasses import dataclass, replace
 
@@ -132,10 +130,6 @@ def _surface_rows(s, settings):
 
 
 def wizard(lens, settings=None, **overrides) -> list[Row]:
-    """生成完整的 TDE 行表。设置键沿用 ZOS-API 的 ToleranceSettings 属性名。
-
-    焦距落在 1、2.5 或 5 乘以十的整数次幂的浮点舍入范围内时，原生 COMP 限值可能落在相邻台阶。
-    """
     surfaces = lens.surfaces
     image = len(surfaces) - 1
     values = dict(settings or {})

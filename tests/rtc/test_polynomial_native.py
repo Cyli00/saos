@@ -1,5 +1,3 @@
-"""回放 Polynomial 的斜入射、第二面与反射后传播，以及矢高法线选项。"""
-
 import json
 from pathlib import Path
 

@@ -1,5 +1,3 @@
-"""Buchdahl–Rimmer 五阶像差与七阶球差的 CODE V 2026 离线对照。"""
-
 import json
 from pathlib import Path
 

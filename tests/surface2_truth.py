@@ -1,5 +1,3 @@
-"""由 sequential 双胶合镜生成第二批曲面处方，并通过公开 ZOS-API 复核另存文件。"""
-
 from __future__ import annotations
 
 import json

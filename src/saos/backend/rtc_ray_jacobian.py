@@ -1,5 +1,3 @@
-"""由实光线切向计算表面几何、光程及光线扇斜率的设计导数。"""
-
 import numpy as np
 
 from rtc.analysis import ray_operands as ray

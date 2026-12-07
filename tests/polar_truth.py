@@ -1,5 +1,3 @@
-"""从公开 ZOS-API 录制镀膜、逐面偏振与系统透过率真值。"""
-
 from __future__ import annotations
 
 import json

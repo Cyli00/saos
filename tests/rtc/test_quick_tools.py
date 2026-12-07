@@ -1,5 +1,3 @@
-"""多场复色调焦终点与真机工具的差距，以及角度无敏感度时的结果。"""
-
 import json
 from pathlib import Path
 

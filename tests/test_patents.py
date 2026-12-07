@@ -1,4 +1,3 @@
-"""专利镜头库：CODE V .seq 的受控解析与转换、近轴预筛、索引检索，以及作为 starts.generate 的候选。只用合成的小文件。"""
 from __future__ import annotations
 
 import copy
@@ -207,8 +206,6 @@ GO
 
 @pytest.mark.parametrize("text,position", [(SINGLET, None), (ZOOM, 1), (ZOOM, 2), (MANGIN, None)], ids=["singlet", "zoom-1", "zoom-2", "mangin"])
 def test_converted_lens_matches_the_paraxial_prescreen(text, position):
-    """转换后的合成 .seq 在 rtc 上建出：波长取 d 线，模型玻璃的折射率就是 nd，EFFL 与 seq.paraxial 一致，PIM 求解后的像距与
-    近轴像距一致（含反射面和变焦位置）。rtc 的 EFFL 与 OpticStudio 对过账（tests/rtc/test_case_truth.py）。"""
     from saos import prescription as rx
     from saos.backend.rtc import RtcBackend
 

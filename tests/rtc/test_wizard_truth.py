@@ -1,5 +1,3 @@
-"""用 OpticStudio 保存的行和逐行数值回放序列向导。"""
-
 import json
 from pathlib import Path
 

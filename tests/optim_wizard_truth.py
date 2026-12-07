@@ -1,5 +1,3 @@
-"""从 OpticStudio 24.1 的评价函数文件记录向导设置、完整行与评价值。"""
-
 import json
 import math
 import tempfile
@@ -104,7 +102,6 @@ def record(zos):
             for settings in _settings(case):
                 _apply(zos, case, settings)
                 if case == "configurations":
-                    # CalculateMeritFunction 会在首行插入 CONF 并截断末行；尾部加空行，保存后取回向导原来的全部行。
                     zos.system.MFE.AddOperand()
                 merit = zos.merit_value()
                 zos.system.MFE.SaveMeritFunction(str(native))

@@ -1,5 +1,3 @@
-"""一阶系统量、成对基准面的基点位置以及逐面近轴光线。"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -15,7 +13,6 @@ from ..trace import trace
 
 @dataclass(frozen=True)
 class CardinalPoints:
-    """每对数依次为物方、像方量，位置相对首、末面顶点（mm）。"""
 
     focal_length: tuple
     focal_plane: tuple
@@ -26,7 +23,6 @@ class CardinalPoints:
 
 
 def cardinal_points(system, first=1, last=None, axis="y"):
-    """由两条独立近轴光线组成传递矩阵，求一组面的六对物像方基点数据。"""
     ids = [it.index for it in system.items]
     k = ids.index(first)
     end = len(ids) if last is None else ids.index(last)+1
@@ -62,7 +58,6 @@ def _system_values(s):
 
 
 def first_order_data(system):
-    """返回当前波长的一阶量；WFNO、ISFN、OBSN、ISNA 按主波长定义。"""
     data = _system_values(system)
     primary = system.primary_system()
     if primary is not system:
@@ -73,7 +68,6 @@ def first_order_data(system):
 
 
 def paraxial_ray(system, surface, hx, hy, px, py):
-    """指定面上的近轴交点、折射后方向、局部法向和斜率。瞳偏心不进入近轴光线。"""
     k = [it.index for it in system.items].index(surface)
     it = system.items[k]
     z, r = system.pupil_reference()

@@ -1,5 +1,3 @@
-"""通光孔径内的矢高、斜率、曲率和相位统计，参数顺序依照 OpticStudio 的 MFE。"""
-
 from __future__ import annotations
 
 from functools import partial
@@ -143,7 +141,6 @@ def _surface_data(request, name):
                 return sag(x, y)
             r = np.hypot(x, y)
             ux, uy = _direction(x, y, r, orientation)
-            # 实测切向与弧矢差分步长随局部半径变化，直角坐标方向则用通光半径。
             h = (np.where(r == 0, radius, r) if orientation < 2 else radius) * 0.001
             return (sag(x + h*ux, y + h*uy) - sag(x - h*ux, y - h*uy)) / (2*h)
 

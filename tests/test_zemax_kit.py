@@ -1,9 +1,3 @@
-"""kit、worker 池和 saos scan 在真实 OpticStudio 2024 R1 上的回归。默认跳过：SAOS_RUN_ZEMAX=1 uv run pytest tests/test_zemax_kit.py -s
-
-kit.trace 的落点与 REAX/REAY 操作数逐条一致；kit.spot 的 RMS 半径与 RSCE（高斯求积）相差不到 1%；
-扫描在两个 standalone worker 上逐点求解 EFFL，并按需求单的判定实测。
-"""
-
 from __future__ import annotations
 
 import os
@@ -56,15 +50,14 @@ def test_kit_matches_operands_and_scan_runs_on_workers(daemon):
     spots = ctx.spot([(0, 0), (0, 0.7), (0, 1)], wave=2, grid=81)
     for row, hy in zip(spots, (0, 0.7, 1)):
         assert row["pass_rate"] == 100.0 and row["rms_radius"] == pytest.approx(ctx.op("RSCE", 10, 2, 0, hy), rel=0.01)
-    # 最后一面半径由求解锁住 F 数：写不进去时报错，不静默留下别的值
     with pytest.raises(Exception, match="did not take"):
         ctx.set({"6.radius": -20.0})
     r5 = ctx.get("5.radius")
     with ctx.kept(["5.radius"]):
         ctx.set({"5.curvature": 1 / (r5 * 1.1)})
         assert ctx.get("5.radius") == pytest.approx(r5 * 1.1)
-    assert ctx.get("5.radius") == pytest.approx(r5, rel=1e-14)  # 内部按曲率存，末位可能变
-    daemon.loaded.dirty = False  # kept 写回的是原值
+    assert ctx.get("5.radius") == pytest.approx(r5, rel=1e-14)
+    daemon.loaded.dirty = False
 
     (job.root / "checks").mkdir(exist_ok=True)
     (job.root / "checks" / "spot.py").write_text(SPOT_CHECK, encoding="utf-8")
@@ -124,7 +117,6 @@ def test_detached_scan_on_opticstudio_while_the_main_instance_answers(daemon):
 
 
 def test_parameter_writes_and_kept_restore_every_bit(daemon):
-    # OpticStudio 的数值 setter 舍成 15 位有效数字（2026-11-02 实测）；saos 写参数与 kept 恢复须逐位保留，变量状态不变
     import math
 
     from saos import kit
@@ -140,7 +132,7 @@ def test_parameter_writes_and_kept_restore_every_bit(daemon):
     key = f"{free[0]}.thickness"
     solve = str(lde.GetSurfaceAt(free[0]).ThicknessCell.GetSolveData().Type)
     x = kit.get(ctx, key)
-    while float(f"{x:.15g}") == x:          # 一个 15 位表示不了的值
+    while float(f"{x:.15g}") == x:
         x = math.nextafter(x, math.inf)
     kit.set(ctx, {key: x})
     assert kit.get(ctx, key) == x
@@ -148,7 +140,6 @@ def test_parameter_writes_and_kept_restore_every_bit(daemon):
         kit.set(ctx, {key: x * 1.01})
     assert kit.get(ctx, key) == x
     assert str(lde.GetSurfaceAt(free[0]).ThicknessCell.GetSolveData().Type) == solve
-    # -inf 会被读回成 +inf：报错，且原值逐位留在镜头里
     with pytest.raises(Exception, match="did not take"):
         kit.set(ctx, {key: -math.inf})
     assert kit.get(ctx, key) == x

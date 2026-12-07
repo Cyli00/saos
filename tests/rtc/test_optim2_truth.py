@@ -1,5 +1,3 @@
-"""从原生处方重放优化向导，逐终点核对 OpticStudio 实测的评价函数。"""
-
 import json
 from pathlib import Path
 

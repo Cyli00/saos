@@ -1,5 +1,3 @@
-"""横向像差、OPD、入瞳像差的子午与弧矢光线扇图。"""
-
 from __future__ import annotations
 
 import copy
@@ -17,7 +15,6 @@ from .sampling import reaches, require_focal, selection
 
 @dataclass(frozen=True)
 class Fan:
-    """一个视场、一个波长的一条曲线；被挡或追迹失败的采样为 NaN。"""
 
     field: int
     wave: int
@@ -27,7 +24,6 @@ class Fan:
 
 
 def intermediate_image(system, surface, *, refocus=True):
-    """按给定结构截取中间像面，可另加平面并放在该面的近轴焦点。"""
     ids = [it.index for it in system.items]
     k = ids.index(surface)
     it = system.items[k]
@@ -65,12 +61,6 @@ def intermediate_image(system, surface, *, refocus=True):
 
 def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y", sagittal="x",
              check_apertures=True, vignetted_pupil=True, surface=None):
-    """像面扇图；kind 为 transverse（有焦 µm、无焦用系统角度单位）、opd（波）或 pupil（%）。编号从 1 起，0 选全部视场或波长。
-
-    rays 为每半轴采样数。横向扇图可分别选 x、y 分量；渐晕光瞳选项控制横坐标。多色横向扇图
-    以主波长主光线为参考，单色以本波长为参考。OPD 的出瞳位置始终取主波长。
-    有面位姿且截至所选面的光组无有限近轴焦点时，中间面的横向和 OPD 扇图不支持。
-    """
     if kind not in ("transverse", "opd", "pupil"):
         raise ValueError("kind must be transverse, opd or pupil")
     if tangential not in ("x", "y") or sagittal not in ("x", "y"):
@@ -108,7 +98,6 @@ def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y
                     hit = getattr(block, axis)[:, system.stop]
                     values = 100 * (q - hit / primary.stop_pupil_radius())
                 elif kind == "opd":
-                    # 扇图的几何参考可穿过遮挡；孔径只遮掉曲线上的采样。
                     free = replace(block, vig=np.zeros_like(block.vig))
                     ref_chief = replace(chief, vig=np.zeros_like(chief.vig))
                     center, _, _ = psf.reference_sphere(ref, ref_chief)
@@ -126,7 +115,6 @@ def ray_fans(lens, kind="transverse", *, field=0, wave=0, rays=20, tangential="y
                         raise ValueError("chief ray does not reach the image")
                     values = (getattr(block, component)[:, -1] - getattr(chief, component)[0, -1]) * 1000
                 valid = reaches(block, surface, check_apertures)
-                # OpticStudio 的序列和文本都省略被截断区间之后的第一个有效点。
                 valid[1:] &= valid[:-1].copy()
                 fans.append(Fan(number, w, direction, q if vignetted_pupil else u, np.where(valid, values, np.nan)))
     return fans

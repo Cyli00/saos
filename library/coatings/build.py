@@ -24,7 +24,6 @@ MAX_POINTS = 120
 
 
 def table(path: Path) -> list[tuple[float, float, float]]:
-    """refractiveindex.info 文件里的 tabulated nk 表：(波长 µm, n, k)。只认这一种数据。"""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     entries = data.get("DATA") or []
     if len(entries) != 1 or entries[0].get("type") != "tabulated nk":
@@ -39,7 +38,6 @@ def table(path: Path) -> list[tuple[float, float, float]]:
 
 
 def _errors(rows, keep: list[int]) -> tuple[list[float], list[float]]:
-    """按 keep 里的点线性插值后，每个原表点的 |Δn|、|Δk|。"""
     dn, dk = [0.0] * len(rows), [0.0] * len(rows)
     for a, b in zip(keep, keep[1:]):
         (w0, n0, k0), (w1, n1, k1) = rows[a], rows[b]
@@ -51,8 +49,6 @@ def _errors(rows, keep: list[int]) -> tuple[list[float], list[float]]:
 
 
 def thin(rows, limit: int = MAX_POINTS) -> tuple[list[tuple[float, float, float]], float, float]:
-    """从原表挑至多 limit 个点：先留两端，每次补上线性插值偏差最大的那个点。返回挑出的点和最大 |Δn|、|Δk|。
-    偏差按 max(|Δn|, |Δk|)/λ 排：膜层相位差和吸收都随 Δ·d/λ 变，短波同样的 Δ 影响更大。"""
     keep = [0, len(rows) - 1] if len(rows) > limit else list(range(len(rows)))
     while True:
         dn, dk = _errors(rows, keep)
@@ -63,9 +59,7 @@ def thin(rows, limit: int = MAX_POINTS) -> tuple[list[tuple[float, float, float]
 
 
 def block(entry: dict, rows: list[tuple[float, float, float]]) -> tuple[str, str]:
-    """MATE 段文本和一行摘要。"""
     lo, hi = entry["window"]
-    # 先按写出的精度取整，挑点和偏差都对 OpticStudio 实际读到的数
     inside = [tuple(float(f"{v:.6g}") for v in r) for r in rows if lo <= r[0] <= hi]
     if len(inside) < 2:
         raise SystemExit(f"{entry['name']}: fewer than 2 points in {lo}-{hi} um")
@@ -101,7 +95,6 @@ def main() -> int:
     base = glasscat._decode(base_raw).replace("\r\n", "\n").replace("\n", "\r\n").rstrip("\r\n")
     text = base + "\r\n\r\n! ---- saos materials (library/coatings/build.py) ----\r\n" + "\r\n".join(blocks)
     target = args.coatings / manifest["target"]
-    # 与 COATING.DAT 一样用带 BOM 的 UTF-16、CRLF / UTF-16 with a BOM and CRLF, like COATING.DAT
     target.write_bytes(text.encode("utf-16"))
     print(f"{target}: {len(blocks)} materials appended to {manifest['base']['file']}")
     return 0

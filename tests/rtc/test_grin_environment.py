@@ -1,5 +1,3 @@
-"""环境修正后 GRIN 入射、体内传播、出口与近轴折射的真机分段回放。"""
-
 import json
 from pathlib import Path
 

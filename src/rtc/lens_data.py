@@ -1,5 +1,3 @@
-"""镜头数据操作数；范围边界逐面返回，便于优化器分别约束各面。"""
-
 from __future__ import annotations
 
 import math
@@ -142,7 +140,6 @@ def _radial_volume(a, b, mode):
             return a.thickness - _sag(a, h, AXES[0])
         return a.thickness + _sag(b, h, AXES[0]) - _sag(a, small, AXES[0])
 
-    # 真机异径时另对外环作 32 段 Simpson 积分，机械平边按净口径处的周长计。
     area_thickness += ring(small, large, 32, outer)
     mechanical = max(_radius(it, 0) for it in (a, b))
     area_thickness += 2 * large * (mechanical - large) * abs(outer(large))
@@ -252,7 +249,6 @@ def _range_value(system, name, i, data):
 
 
 def mechanical_components(lens, name, first, last):
-    """机械半口径。原生区间约束把像面号钳到像前面；单面 OMSD 可读取像面。"""
     image = lens.surfaces[-1].index
     if not 0 <= first <= image or (name != "OMSD" and not first <= last <= image):
         raise ValueError(f"{name}: invalid surface range")
@@ -270,7 +266,6 @@ def mechanical_components(lens, name, first, last):
 
 
 def components(system, name, first, last, data):
-    """逐面约束实际值，范围内没有符合介质类型的面时返回空表。"""
     bound = len(system.items) - 1
     if name in MECHANICAL_LIMITS:
         return mechanical_components(system.lens, name, first, last)

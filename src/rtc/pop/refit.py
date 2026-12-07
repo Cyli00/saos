@@ -1,5 +1,3 @@
-"""用采样束宽与半峰值区域的相位曲率，重新计算导引束及其相位参考。"""
-
 import math
 from dataclasses import replace
 
@@ -9,7 +7,6 @@ from .beam import Pilot
 
 
 def refit(beam):
-    """在原坐标上拟合两个高斯导引束，保留变换参考后复场的绝对相位。"""
     f = beam.field
     ny, nx = f.ex.shape
     x, y = np.meshgrid(f.x_min+np.arange(nx)*f.dx, f.y_min+np.arange(ny)*f.dy)
@@ -37,7 +34,6 @@ def refit(beam):
         q = 1/complex(curvature, -f.wavelength_mm/(np.pi*size2))
         new = Pilot(q.real, q.imag, math.sqrt(f.wavelength_mm*q.imag/np.pi))
         delta = delta + .5*(math.atan2(new.position, new.rayleigh)-math.atan2(old.position, old.rayleigh))
-        # 真机用介质波长拟合曲率，随后按真空波长转换复场的相位参考。
         delta += np.pi*coord**2/(f.wavelength_mm*beam.index)*(1/new.reference_radius-1/old.reference_radius)
         pilots.append(new)
     scale = np.exp(1j*delta)

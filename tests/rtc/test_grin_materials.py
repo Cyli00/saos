@@ -1,5 +1,3 @@
-"""重放真机保存的 iris 材料变体，覆盖局部空气基准、热结构和 ZTG 小表。"""
-
 import json
 import shutil
 from pathlib import Path

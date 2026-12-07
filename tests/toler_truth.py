@@ -1,5 +1,3 @@
-"""用 OpticStudio 的公差向导、SAVE 和独立的像面光线记录扰动处方。"""
-
 from __future__ import annotations
 
 import json
@@ -204,7 +202,6 @@ def _perturb(zos, base, directory):
 
 
 def record(zos, names=()):
-    """默认录四个顺序基模、两例其他模式的向导，及顺序镜头的扰动。"""
     groups = [k for k in names if k in ("wizard", "perturb")] or ["wizard", "perturb"]
     cases = [k for k in names if k not in groups] or (*BASES, *VARIANTS)
     for base in cases:

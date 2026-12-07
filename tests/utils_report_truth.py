@@ -1,5 +1,3 @@
-"""录制公开 ZOS-API 的处方、系统摘要与一维、二维通用图文本。"""
-
 import json
 import math
 import os
@@ -78,7 +76,6 @@ def _surface_references(zos):
 
 
 def record(zos, directory, name):
-    """每个案例都从原生输入开始，使用当前会话录制报告和通用图。"""
     if name not in NAMES:
         raise ValueError(f"unknown report fixture {name}")
     directory = Path(directory)
@@ -113,7 +110,6 @@ def record(zos, directory, name):
 
 
 def record_scan_variables(zos, directory):
-    """以 sequential 的两个结构和固定评价函数录入系统/MCE/Merit 扫描。"""
     from rtc.zmx import decode_zmx_bytes, parse
     from saos import prescription
 
@@ -145,7 +141,6 @@ def record_scan_variables(zos, directory):
 
 
 def record_volume_apertures(zos, directory):
-    """对 iris 末片单独改变孔径，记录体积、质量及原生 ZMX。"""
     from rtc.zmx import decode_zmx_bytes
 
     original = decode_zmx_bytes((CASES / "iris.zmx").read_bytes()).splitlines()
@@ -167,7 +162,6 @@ def record_volume_apertures(zos, directory):
 
 
 def record_report_operands(zos, directory):
-    """报告中的机械半口径和范围约束，及折镜前后的出瞳读数。"""
     cases = {}
     for name in NAMES:
         zos.load(CASES / f"{name}.zmx")

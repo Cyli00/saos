@@ -1,5 +1,3 @@
-"""Universal Plot 的一维和二维等间距采样，每个取样点使用独立镜头。"""
-
 import copy
 from dataclasses import dataclass
 import math
@@ -16,7 +14,6 @@ SURFACE_OPS = {"thickness": "THIC", "radius": "CRVT", "curvature": "CRVT", "coni
 
 @dataclass(frozen=True)
 class Axis:
-    """扫描量及含首尾的网格。面号沿用 LDE；视场、波长、面参数和结构操作数行从 1 起。"""
 
     kind: str
     start: float
@@ -90,7 +87,6 @@ class Axis:
 
 
 class LensSource:
-    """为一个已求解的镜头提供注册操作数使用的各波长系统。"""
 
     def __init__(self, lens):
         self.lens = lens
@@ -160,11 +156,6 @@ def _merit(lens, source):
 
 
 def universal_plot(lens, operand, x, y=None, *, int1=0, int2=0, data=(), merit=None):
-    """含两轴端点，二维按原生文本的 [y,x] 排列，首行是 y.stop。
-
-    MERIT 默认计算已登记的独立评价行及边界；含跨行状态、算术等指令时，传入接受
-    取样镜头并返回总值的 rtc 评价函数求值器。未知操作数或无法计算的光学状态抛出异常。
-    """
     from ..tools import update_editor
 
     name = operand.upper()

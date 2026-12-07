@@ -1,5 +1,3 @@
-"""扩展面参数存放在基本参数行尾部；连续参数的 AD 链接直接使用行内偏移。"""
-
 import math
 
 from numba import njit
@@ -82,14 +80,12 @@ def _zernike(row, x, y, term):
     radius = row[RADIUS]
     basis = row[BASIS]
     if basis == FRINGE_PHASE:
-        # 真机在追迹与光程计算中把 Fringe Phase 的半径放大一百万分之一。
         radius *= 1.000001
     extrapolate = row[EXTRAPOLATE] != 0
     result = zernike_sag.evaluate(
         row[COEFF:end], x - row[OFFSET_X], y - row[OFFSET_Y], radius, basis in (FRINGE, FRINGE_PHASE), extrapolate, row[OBSCURATION], table, term
     )
     if basis == STANDARD_PHASE and not extrapolate:
-        # 圆周上的相位和偏转分开判定：偏转先乘半径倒数，(3,4)/5 与 (5,0)/5 的舍入不同。
         inv = 1.0 / radius
         u, v = x * inv, y * inv
         if u * u + v * v > 1.0:
@@ -99,7 +95,6 @@ def _zernike(row, x, y, term):
 
 @njit(**_JIT)
 def evaluate(row, x, y, term=-1):
-    """返回附加矢高、两项梯度和三项 Hessian；指定项号时求该项的系数偏导。"""
     if row[BASIS] == sampled.COSINE:
         return sampled.odd_cosine(row, x, y, -1)
     if row[BASIS] == sampled.SPLINE:

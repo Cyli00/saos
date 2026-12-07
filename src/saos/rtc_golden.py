@@ -1,13 +1,3 @@
-"""显式运行的材料 INDX 采集器与准入写入。
-
-采集：新开 standalone 会话（不连接用户桌面镜头），对每个样品材料、每个系统环境存一份 ZMX 与同源 describe_model，
-逐波长比较 OpticStudio 的 INDX 与 rtc 材料层，结果写 indx.jsonl 和 summary.json。summary 按材料计算路径
-（rtc.material.Medium.path）汇总：只统计材料 LD 范围内的点，路径上每一点都 ≤ 1e-8 才记为通过；LD 外的点单独记下
-OpticStudio 给出的值，不参与判定。
-
-准入：``--admit SUMMARY`` 把 summary 里通过的路径写进 saos/backend/rtc_admitted.json，并注明证据。
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -25,19 +15,13 @@ TEMPERATURES = (-40.0, 20.0, 25.0, 60.0)
 PRESSURES = (0.0, .5, 1.0)
 MODELS = ((1.3, 40.0, 0.0), (1.637, 57.3, -.02), (1.8, 20.0, .03), (1.5168, 0.0, 0.0))
 TOLERANCE = 1e-8
-# 有一个波长短于材料 LD 下限时，OpticStudio 不采用该材料，各波长 INDX 都是 1（2026-10-28：ORMOCLAD、ZNO、LZ_LK1、J-BAF3；
-# 只长于上限的 BASF5、QUARTZ 不受影响），所以目录玻璃只取不短于其下限的波长
-# 修正关闭时温度、压力不起作用，OpticStudio 也写不进去，只取默认的 20 °C、1 atm
 ENVIRONMENTS = [(20.0, 1.0, False)] + [(t, p, True) for t, p in itertools.product(TEMPERATURES, PRESSURES)]
 
 
 def _samples(directory, catalogs):
-    """每个 (公式, 参考温度 20/25 °C) 取一种目录玻璃，LD 覆盖采样波长最多的那种。
-    20、25 °C 都没有的公式（如只有 HIKARI 23 °C 的公式 13），从其它参考温度里取一种：准入路径的键不含参考温度。"""
     selected, other = {}, {}
     for stem in catalogs:
         for glass in directory.glasses(stem):
-            # 名字含非 ASCII 字符（如 ORMOCLEAR®30）的不取：考的是公式，不是 ZMX 文件的编码；主波长取 0.55 µm，LD 须含它
             if (glass.formula not in range(1, 14) or glass.negative_index or glass.data_error or not glass.name.isascii()
                     or glass.wavelength_range[0] > .55 * 1.001):
                 continue
@@ -106,7 +90,6 @@ def collect(output: Path, catalogs: list[str], *, max_cases: int = 20000) -> dic
                     snapshot = output / f"sample-{sample_number:02d}-environment-{env_number:02d}.zmx"
                     try:
                         env = backend.system.SystemData.Environment
-                        # 修正关闭时 OpticStudio 不接受温度、压力的写入，所以先开关、后数值
                         env.AdjustIndexToEnvironment = adjust
                         env.Temperature, env.Pressure = t, p
                         description = backend.export_rtc(snapshot)
@@ -166,7 +149,6 @@ def collect(output: Path, catalogs: list[str], *, max_cases: int = 20000) -> dic
 
 
 def admit(summary_path: Path) -> list[str]:
-    """把 summary 里通过的路径（每点 ≤ 1e-8、至少一个点、采集完整）写入准入表；返回新加的路径。"""
     from saos.backend import rtc as rtc_backend
 
     summary = json.loads(Path(summary_path).read_text(encoding="utf-8"))

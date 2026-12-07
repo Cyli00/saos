@@ -1,5 +1,3 @@
-"""从 OpticStudio 的终面复场重算 POP 接收效率和 FICP 的七列。"""
-
 import json
 import math
 import struct

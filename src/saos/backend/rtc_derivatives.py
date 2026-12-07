@@ -1,5 +1,3 @@
-"""对已应用结构与求解的处方传播切向，再按评价函数行组成残差和约束。"""
-
 from __future__ import annotations
 
 from copy import copy
@@ -232,7 +230,6 @@ class Prescription:
         return self.cells.get((index, name), self.zero)
 
     def add(self, index, name, derivative):
-        """设定一格对设计变量的导数；同一格再次设定（求解重算了被直接扰动的格）时替换先前的导数。"""
         self.cells[index, name] = derivative
         if name.startswith("par"):
             field, param = "param", int(name[3:])
@@ -1019,7 +1016,6 @@ def segment_gradients(p, segment, base, raw, components):
     except DERIVATIVE_UNAVAILABLE:
         entries, blocks = {}, {}
     groups, first_order = {}, {}
-    # TRAE 用前一个 TRAD 的 y 分量（段内没有 TRAD 时为零）；那个 TRAD 没有解析导数时 TRAE 一并改用差分
     trad_y = p.zero
     for i in range(segment.lo, segment.hi):
         r = rows[i]

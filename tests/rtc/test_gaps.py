@@ -109,7 +109,6 @@ def test_replay_tolerance_uses_the_larger_bound():
 
 
 def _spider_edge_distance(aperture, x, y):
-    """点到各臂并集边界的距离：边界是各臂两条长边和中心端边里不落在其他臂上的部分。"""
     p = np.array([x - aperture.get("x_decenter", 0.), y - aperture.get("y_decenter", 0.)])
     half = aperture["width"] / 2
     angles = np.arange(aperture["arms"]) * (2*np.pi / aperture["arms"])
@@ -129,7 +128,6 @@ def _spider_edge_distance(aperture, x, y):
 
 
 def _arm_cover(start, direction, u, v, half, slack=1e-12):
-    """直线 start + t·direction 落在一条臂（含边，放宽 slack）上的 t 区间。"""
     lo, hi = -np.inf, np.inf
     for c0, c1, low, high in ((start @ u, direction @ u, -slack, np.inf), (start @ v, direction @ v, -half - slack, half + slack)):
         if abs(c1) < 1e-15:

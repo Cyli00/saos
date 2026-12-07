@@ -1,5 +1,3 @@
-"""对账面相位及倾斜矢高，记录尚待实现行的真实返回值。"""
-
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory

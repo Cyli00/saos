@@ -1,4 +1,3 @@
-"""用公开 MFE 文件与编辑器接口记录有行依赖的数学、跳转和边界操作数。"""
 import json
 import math
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""Forbes 旋转对称基底的三项递推；随递推传播对归一化半径平方的一、二阶导。"""
-
 import math
 
 import numpy as np

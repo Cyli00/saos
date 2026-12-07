@@ -1,5 +1,3 @@
-"""梯度介质两种传播模式的真实光线、体光程和参数切向。"""
-
 import json
 from pathlib import Path
 
@@ -99,7 +97,6 @@ def test_signed_reverse_path_in_uniform_medium():
     for controlled in (False, True):
         x, y, z, l, m, n, opl = propagate(p, *start, 0., controlled)
         distance = -thickness/start[-1]
-        # 原生到平面的最后一步保留有限的轴向残差。
         tol = 5.e-5 if not controlled else 1.e-12
         np.testing.assert_allclose([x, y, z, l, m, n, opl],
                                    [start[0]+distance*l, start[1]+distance*m, 0., *start[3:], p[2]*distance],

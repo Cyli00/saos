@@ -1,9 +1,3 @@
-"""求交的两种独立解法互相核对：各面型自己的求交方式（二次曲面闭式解、非球面从闭式解起的 Newton）与通用的括号保护
-Newton，并检查交点满足矢高方程。只能抓实现错误，不替代 oracle 回归。
-
-与 OpticStudio 的对照见 tools/compare_golden.py（三件历史镜头）和 saos 的 tests/test_zemax_rtc.py（4 面双胶合）。
-"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -37,7 +31,6 @@ def test_shape_solver_matches_the_general_solver(surface):
     hit = np.isfinite(t_batch)
     assert hit.mean() > 0.9 and np.isfinite(t_general[hit]).all()
     assert np.max(np.abs(t_batch[hit] - t_general[hit])) < 1e-10
-    # 交点满足矢高方程
     x = rays[0] + t_batch * rays[3]
     y = rays[1] + t_batch * rays[4]
     z = rays[2] + t_batch * rays[5]
@@ -47,6 +40,5 @@ def test_shape_solver_matches_the_general_solver(surface):
 
 def test_conic_miss_is_nan():
     shape = geometry.make(Surface(index=1, type="STANDARD", curvature=1 / 5.0))
-    # 半径 5 的球，离轴 8 mm 平行入射：错过曲面
     t = kernel.intersect(shape.mode, shape.row(), [8.0, 1.0], [0.0, 0.0], [-10.0, -10.0], [0.0, 0.0], [0.0, 0.0], [1.0, 1.0])
     assert np.isnan(t[0]) and np.isfinite(t[1])

@@ -1,5 +1,3 @@
-"""逐面电场和全瞳透过率回放，全部来自同一 ZOS-API 顺序镜头存盘。"""
-
 import json
 from pathlib import Path
 

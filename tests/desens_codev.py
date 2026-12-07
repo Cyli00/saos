@@ -1,5 +1,3 @@
-"""在 CODE V 2026 实测 sequential 变体的 AUT、SAB 和波前微分系数。"""
-
 import json
 import re
 from pathlib import Path
@@ -103,7 +101,6 @@ def _tor(cv):
 
 
 def record(directory):
-    """交替运行两个原生优化，分别保留 AUT 秒数、终点几何和 TOR 预测。"""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     lens = zmx.parse(CASES / "sequential.zmx")

@@ -1,5 +1,3 @@
-"""逐列回放偏斜高斯束与折叠、偏心、有限物距的真机操作数。"""
-
 import json
 import math
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""快速调焦的参数计算。返回推荐值与其来源，保留输入镜头和编辑器的求解状态。"""
-
 import copy
 import operator
 from dataclasses import dataclass
@@ -20,7 +18,6 @@ _ANGULAR = {"AngularRadial", "AngularXOnly", "AngularYOnly"}
 
 @dataclass(frozen=True)
 class Adjustment:
-    """调节面、参数值（mm）、目标极小值的来源及对账状态。RMS 的单位依准则为 mm、弧度或波。"""
 
     surface: int
     value: float
@@ -212,10 +209,6 @@ def _minimum(lens, surface, parameter, target, criterion, centroid):
 
 
 def quick_focus(lens, criterion="SpotSizeRadial", *, centroid=True):
-    """复色 RMS 最小值的像前厚度（mm）；各场以质心或主波长主光线为参考。
-    四个高斯环、每环八个方位积分。返回的数值优化极小值与 OpticStudio 实际停机点有残差。
-    波前按各波长去活塞，以各自波数为单位；质心参考还拟合出共同的倾斜项。
-    """
     _check_surfaces(lens)
     if criterion not in _SPOT.keys() | {"RMSWavefront"} or not isinstance(centroid, (bool, np.bool_)):
         raise ValueError("expected a focus criterion and a boolean centroid flag")
@@ -229,9 +222,6 @@ def quick_focus(lens, criterion="SpotSizeRadial", *, centroid=True):
 
 
 def quick_adjust(lens, surface, parameter, criterion, *, evaluate_surface=None):
-    """指定后续面处复色质心 RMS 的局部极小值。半径、厚度以 mm 计；角度在评价面折射之后按双轴方向角计算。
-    搜索量为曲率或厚度，重算下游求解。除平面间隔的角度不变量之外，数值极小值尚未与商业工具的停机点对账。
-    """
     _check_surfaces(lens)
     image = lens.surfaces[-1].index
     target = image if evaluate_surface is None else operator.index(evaluate_surface)

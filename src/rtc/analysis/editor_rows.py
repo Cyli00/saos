@@ -1,5 +1,3 @@
-"""评价函数的固定参数列、扩展数据列和表面热膨胀系数。"""
-
 from functools import partial
 
 from ..registry import register

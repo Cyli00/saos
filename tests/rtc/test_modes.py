@@ -1,5 +1,3 @@
-"""用 OpticStudio 保存的 sequential 变体逐条重放系统设置的真值。"""
-
 import json
 from pathlib import Path
 

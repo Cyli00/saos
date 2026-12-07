@@ -1,5 +1,3 @@
-"""按光学量的单位逐值核对 OpticStudio 回放，包括全部压力变体。"""
-
 import numpy as np
 
 
@@ -16,7 +14,6 @@ ABSOLUTE = {
 
 
 def assert_reconciled(kind, actual, expected):
-    """对有限标量或同形数组使用绝对下限和相对容差中较大者。"""
     actual, expected = (np.asarray(value, dtype=float) for value in (actual, expected))
     if actual.shape != expected.shape:
         raise AssertionError(f"{kind}: shape {actual.shape} differs from OpticStudio {expected.shape}")

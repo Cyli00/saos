@@ -1,5 +1,3 @@
-"""无镀膜表面的非偏振菲涅耳通量与几何鬼像平均辐照度估计。"""
-
 from __future__ import annotations
 
 import operator
@@ -17,7 +15,6 @@ from .spot import _grid
 
 
 def uncoated_reflectance(n_in, n_out, cosine):
-    """两个无吸收介质界面的非偏振功率反射率，cosine 是从 n_in 侧量的入射角余弦。"""
     if not (np.isfinite(n_in) and np.isfinite(n_out) and n_in > 0 and n_out > 0):
         raise ValueError("refractive indices must be finite and positive")
     c = np.asarray(cosine, dtype=float)
@@ -34,7 +31,6 @@ def uncoated_reflectance(n_in, n_out, cosine):
 
 @dataclass(frozen=True)
 class GhostImage:
-    """归一化入瞳内等面积采样。power 为通过功率占入射通量的比例，rms 为相对几何质心的 RMS 半径。"""
 
     path: GhostPath
     rays: RayBlock
@@ -66,13 +62,6 @@ def _power(path, block, interfaces, reflectance):
 
 
 def ghost_image(system, first, second, *, hx=0., hy=0., density=12, reflectance=None, catalog=None):
-    """同一物理入瞳在名义镜头和双反射镜头上的轴外/轴上实光线。density 为单位半径上的方格数，格心等权。
-    在 RMS 等效圆盘上以通量除面积估计两像的平均辐照度比，几何点像或名义像无能量时返回 None。
-    保留往返路段的实际介质。存在镀膜或传入 CoatingFile 时按入射方向累计膜层的偏振透射、反射及玻璃吸收。
-    无镀膜的默认几何估计忽略玻璃吸收，原有反射镜视为无损。可传入函数
-    reflectance(原面号, 入射折射率, 另一侧折射率, 角余弦数组) 指定反射率。透射通过光路反向的互易反射率计算。
-    折射率跳变处若通过理想透镜或衍射偏转光线，则无法从出射角反推菲涅耳入射角。
-    """
     require_uniform_pupil(system.lens)
     if catalog is not None and reflectance is not None:
         raise ValueError("choose either a coating catalog or a scalar reflectance callback")

@@ -1,14 +1,3 @@
-"""操作数登记表：rtc 各模块按 OpticStudio 评价函数一行的参数约定（Int1、Int2、Data1…Data6）登记的操作数。
-
-求值函数收一个 :class:`Request`，返回一个数。参数不适用（面号越界、光线丢失）时抛 ``ValueError``；镜头带了
-rtc 还不会算的特征时抛 ``NotImplementedError``。saos 的 rtc 后端把这两种分别报成 BAD_ARGS 与 BACKEND_UNSUPPORTED。
-
-``reconciled`` 表示同名操作数在全部 OpticStudio 回放（含压力变体）上逐值满足 |差| ≤ max(a, 1e-6 × |真值|)。
-长度、角度、波前、无量纲分数和百分数的 a 分别为 1e-6 mm、度、波、分数和百分点，弧度及方向余弦用 1e-8。
-随像差、视场、光焦度或采样增长的系统性残差仍未对账；距机械孔径边缘 1 nm 以内的光线可归入任一侧。
-登记了操作数的模块列在 :data:`PROVIDERS`，第一次查表时按序导入。
-"""
-
 from __future__ import annotations
 
 import importlib
@@ -27,16 +16,15 @@ PROVIDERS: tuple[str, ...] = (".operands", ".lens_data", ".surface_data", ".anal
 
 
 class Source(Protocol):
-    """求值时的镜头与系统来源，例如 saos 的 rtc 后端。"""
 
     def lens_view(self) -> zmx.Lens:
-        """当前结构解析后的镜头。"""
+        pass
 
     def system(self, wave: int) -> OpticalSystem:
-        """当前结构下第 wave 个波长（从 1 起）的系统。"""
+        pass
 
     def thickness_span(self, first: int, last: int) -> float:
-        """各结构上首末面（含两端）之间的总厚度极差。"""
+        pass
 
 
 @dataclass(frozen=True)
@@ -51,7 +39,6 @@ class Request:
         return self.source.lens_view()
 
     def wave(self, number: int) -> int:
-        """OpticStudio 的波长编号：0 为主波长。"""
         lens = self.lens
         wave = int(number) or lens.primary_wave
         if not 1 <= wave <= len(lens.active_wavelengths):
@@ -77,7 +64,6 @@ class Registry:
         self._loaded = False
 
     def register(self, name: str, *, summary: str, reconciled: bool = False):
-        """装饰器：把 ``compute(request) -> float`` 登记为操作数 ``name``。重名报错。"""
         key = name.upper()
 
         def wrap(compute: Callable[[Request], float]):
@@ -109,7 +95,6 @@ register = OPERANDS.register
 
 
 def unreconciled_reason(name: str) -> str | None:
-    """返回 rtc 拒算的公开操作数已测到的原因，供评价函数在启动优化前报告。"""
     if name in {"DLTN", "GRMN", "GRMX", "LPTD"}:
         return "rtc traces gradient-index media but does not evaluate index extrema or profile checks over the lens volume"
     if name in {"MSWA", "MSWN", "MSWS", "MSWT", "MSWX"}:

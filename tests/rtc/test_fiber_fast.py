@@ -1,5 +1,3 @@
-"""对照公开 FICL 的功率和相位、有限源效率及完整光纤设置向量。"""
-
 import cmath
 import json
 from pathlib import Path

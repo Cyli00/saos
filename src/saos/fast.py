@@ -1,13 +1,3 @@
-"""脚本里的 rtc 快速副本：ctx.fast() 把当前镜头交给 rtc，在内存里高频改参数、追迹。
-The rtc fast copy for scripts: ctx.fast() hands the current lens to rtc for high-rate changes and traces.
-
-副本带 kit 的同名方法（trace、spot、set、get、values、kept、configuration、cra、profile 类），数值定义与 ctx 上的
-完全相同（同一份 kit 代码），只是追迹由 rtc 完成。它的数值只用于探索：搜索收敛后用 push 写回 OpticStudio，
-再用 ctx.measure / saos check / saos round 实测。判定脚本里不能用它。
-The copy carries kit's methods with the same definitions as ctx (the same kit code); only the tracing is done by
-rtc. Its numbers are for exploration: push the result to OpticStudio and measure it there. Checks cannot use it.
-"""
-
 from __future__ import annotations
 
 import shutil
@@ -22,60 +12,44 @@ from saos.protocol import ErrorCode, SaosError
 
 
 class FastLens(KitMethods):
-    """rtc 内存副本。changed 记录经 set 写过的参数，push 时默认写回这些。
-    An rtc in-memory copy. changed records the parameters written through set; push writes those back by default."""
 
     def __init__(self, backend):
         self.backend = backend
         self.cache: dict[Any, Any] = {}
         self.changed: dict[str, Any] = {}
-        # 建立时与 OpticStudio 的追迹对照（from_context 填写）
         self.agreement: dict[str, Any] | None = None
 
     @property
     def held(self) -> dict[str, str]:
-        """由求解控制、不能直接写入的参数。/ Parameters controlled by solves, unavailable for direct writes."""
         return dict(self.backend.held)
 
-    def set(self, changes=None, **kw):  # 与 kit.set 同名
+    def set(self, changes=None, **kw):
         changes = {**(changes or {}), **kw}
         super().set(changes)
         self.changed.update(changes)
         self.cache.clear()
 
     def select(self, n: int) -> None:
-        """切到第 n 个结构并停在那里（kit.configuration 是块内临时切换）。/ Switch to configuration n and stay there."""
         self.backend.select_configuration(n)
         self.cache.clear()
 
     def push(self, ctx, keys: Iterable[str] | None = None) -> dict[str, Any]:
-        """把副本里的参数写回 OpticStudio（ctx.set），返回写入的值。默认写回 set 改过的全部参数。
-        之后先在 OpticStudio 上局部优化收尾，再用 saos check 或 saos round 判定；收尾前 check / round 的结果会带提醒。
-        Write the copy's parameters to OpticStudio through ctx.set and return them; by default every parameter changed
-        through set. Then close with an OpticStudio local optimisation before saos check or saos round judge the lens;
-        until then their results carry a reminder."""
         names = []
         for key in (list(self.changed) if keys is None else list(keys)):
             kind, ref, param = parse_key(key)
-            # nd/vd/dpgf 合成整块模型材料写回：只写一项时 OpticStudio 会用它自己目录里的另一项补齐，可能与副本不同
             key = f"{ref}.material" if kind == "surface" and param in ("nd", "vd", "dpgf") else key
             if key not in names:
                 names.append(key)
         values = self.values(names)
         if values:
             ctx.set(values)
-            note = getattr(ctx, "_note_rtc", None)  # worker 上下文没有轮次，不记
+            note = getattr(ctx, "_note_rtc", None)
             if note is not None:
                 note(True)
         return values
 
     def compare(self, ctx, fields: Iterable[Iterable[float]] = ((0.0, 0.0),), wave: int | Iterable[int] | None = None,
                 grid: int = 7, to: int | str | None = None) -> dict[str, Any]:
-        """同一批光线在 rtc 与 OpticStudio 上的差别：只在两边参数相同（刚建立副本或 push 之后）时有意义。
-        返回逐项最大偏差（位置用镜头单位）、两边可用光线数和只在一边可用的光线数。
-        How the same rays differ between rtc and OpticStudio; meaningful only while both hold the same parameters
-        (right after the copy is made or after push). Returns the largest differences (positions in lens units), the
-        usable rays on each side and the rays usable on one side only."""
         waves = ([ctx.backend.primary_wave()] if wave is None else [int(wave)] if isinstance(wave, (int, np.integer))
                  else [int(w) for w in wave])
         rows = [(w, float(hx), float(hy), px, py) for hx, hy in fields for w in waves for px, py in [(0.0, 0.0), *pupil(grid)]]
@@ -92,8 +66,6 @@ class FastLens(KitMethods):
 
 
 def from_context(ctx, freeze_solves: bool = False) -> FastLens:
-    """用 ctx 当前的 OpticStudio 镜头（含未保存修改）建立 rtc 副本。判定脚本里调用时拒绝。
-    Build an rtc copy of ctx's current OpticStudio lens, unsaved changes included. Refused inside check scripts."""
     from saos.backend.rtc import RtcBackend
 
     if getattr(ctx, "in_check", False):
@@ -112,7 +84,6 @@ def from_context(ctx, freeze_solves: bool = False) -> FastLens:
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     fast = FastLens(backend)
-    # 参数逐项一致还不够：每个视场、每个波长追一批光线与 OpticStudio 比，超差就拒绝
     waves = list(range(1, backend.wavelength_count() + 1))
     diff = fast.compare(ctx, field_points(backend.lens), wave=waves, grid=5)
     fast.agreement = diff
@@ -121,15 +92,11 @@ def from_context(ctx, freeze_solves: bool = False) -> FastLens:
     return fast
 
 
-# 建立副本时追迹对照的容差：实际瞄准时 OpticStudio 自己的收敛误差约 6e-8 mm，留一个数量级余量
 POSITION_TOL = 1e-6
 DIRECTION_TOL = 1e-7
 
 
 def agreement(mine, ref) -> dict[str, Any]:
-    """同一批光线两次追迹（rtc 在前、OpticStudio 在后）的逐项最大偏差、两边可用光线数和只在一边可用的光线数。
-    The largest differences between two traces of the same rays (rtc first, OpticStudio second), the usable rays on
-    each side and those usable on one side only."""
     both = mine.ok & ref.ok
     out: dict[str, Any] = {"rays": int(len(mine.ok)), "ok_rtc": int(mine.ok.sum()), "ok_opticstudio": int(ref.ok.sum()),
                            "ok_one_side": int((mine.ok != ref.ok).sum())}
@@ -146,7 +113,6 @@ def within_tolerance(diff: dict[str, Any]) -> bool:
 
 
 def field_points(lens) -> list[tuple[float, float]]:
-    """镜头每个视场点的归一化坐标 (hx, hy)，按它的归一化方式。/ Each field point in normalised coordinates."""
     xs = [f[0] for f in lens.fields] or [0.0]
     ys = [f[1] for f in lens.fields] or [0.0]
     if lens.field_normalization == "rectangular":

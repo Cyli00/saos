@@ -1,5 +1,3 @@
-"""逐面回放 OpticStudio 录制的倾斜、偏心和折叠系统。"""
-
 import json
 
 import numpy as np

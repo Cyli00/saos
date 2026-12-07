@@ -1,5 +1,3 @@
-"""用 CODE V BSP 在 OpticStudio 聚焦变体的同一组像面坐标上交叉核对复场。"""
-
 import io
 import json
 import math

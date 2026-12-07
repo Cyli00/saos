@@ -1,5 +1,3 @@
-"""专家类在多结构镜头上的行为（rtc 实例），真值同 tests/rtc/test_thermal_truth.py。"""
-
 from __future__ import annotations
 
 import math
@@ -34,7 +32,6 @@ def thermal(case="sequential", temperatures=(-40.0, 65.0)) -> RtcBackend:
 
 
 class Ctx(KitMethods):
-    """工具层的脚本上下文够用：专家类只用 backend、cache 和 kit 方法。"""
 
     in_check = False
 
@@ -79,7 +76,6 @@ def test_glass_search_compares_over_every_configuration_and_rows_follow_the_new_
     name = backend.get_param("1.material")
     glss = next(o for o in backend.configurations()["operands"] if o["type"] == "GLSS" and o["params"] == [1])
     assert glss["solves"] == ["Fixed", "ConfigPickup", "ConfigPickup"] and {v.upper() for v in glss["values"]} == {str(name).upper()}
-    # 玻璃内厚度跟随的是新玻璃的膨胀系数
     alpha = backend._catalog().get(str(name), backend.lens.catalogs).tce * 1e-6
     thickness = next(o for o in backend.configurations()["operands"] if o["type"] == "THIC" and o["params"] == [1])
     assert thickness["values"][1] == pytest.approx(thickness["values"][0] * (1.0 + alpha * -60.0), rel=1e-12)
@@ -136,7 +132,6 @@ def test_experts_on_opticstudio_still_refuse_several_configurations():
 
 
 def test_converted_surface_has_the_rows_opticstudio_gives_an_asphere():
-    """seq_3 转面 1 再写同样的系数，所有行、求解码、源行号和数值都等于 OpticStudio 对 seq_asphere 跑 Make Thermal 的结果。"""
     data, ref = truth("seq_3"), zmx.parse_text(truth("seq_asphere")["zmx"])
     backend = RtcBackend(None, standalone=True)
     backend.build(prescription.normalize({**base("sequential"), "environment": {"adjust_index": True},
@@ -145,7 +140,6 @@ def test_converted_surface_has_the_rows_opticstudio_gives_an_asphere():
     backend.set_param("1.conic", -0.5)
     for key, value in (("par2", -3e-5), ("par3", 2e-7), ("par4", -1e-9)):
         backend.set_param(f"1.{key}", value)
-    # 标称半口径两边各自算；比的是跟随规则，所以用真值的标称值
     for s in (1, 2, 3):
         backend.set_param(f"{s}.semi_diameter", ref.cell("SDIA", s, 1).value)
         backend.set_param(f"{s}.mech_semi_diameter", ref.cell("MCSD", s, 1).value)
@@ -190,7 +184,6 @@ def test_rank_leaves_the_lens_unchanged(engine):
 
 
 def test_rtc_ranking_stacks_every_configuration():
-    """残差行数是每个结构的和：三结构比单结构多两倍。"""
     single = RtcBackend(None, standalone=True)
     single.build(prescription.normalize(base("sequential")))
     one = AsphereExpert(ctx_of(single), [1], terms=2, engine="rtc", max_seconds=60).rank()
@@ -212,7 +205,6 @@ def test_asphere_run_makes_terms_that_follow_the_temperature(tmp_path):
     a = 7.1e-6 * -60.0
     assert par2["values"][0] != 0.0
     assert par2["values"][1] == pytest.approx(par2["values"][0] / (1.0 + a) ** 3, rel=1e-12)
-    # 写盘再读回，变量和行都在
     path = tmp_path / "asphere.zmx"
     backend.save_as(path)
     again = RtcBackend(None, standalone=True)
@@ -235,7 +227,6 @@ def test_focus_columns_count_what_can_really_be_adjusted():
     assert {_focus_column(follow, 3, c) for c in (1, 2, 3)} == {0}
     independent = zoom().lens
     assert [_focus_column(independent, 3, c) for c in (1, 2)] == [0, 1]
-    # 变焦行在别的面：最后厚度各结构共用
     assert {_focus_column(independent, 2, c) for c in (1, 2)} == {0}
 
 

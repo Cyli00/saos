@@ -1,5 +1,3 @@
-"""按两个正交线偏振的独立传播结果，生成非相干的 POP 输出。"""
-
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -9,18 +7,15 @@ from .beam import BeamPlane
 
 @dataclass(frozen=True)
 class IncoherentPlane(BeamPlane):
-    """states 是 +45° 和 +135° 入射的两个全功率复场。field 是原生终面输出，各分量为均方根振幅、相位为零。"""
 
     states: tuple[BeamPlane, BeamPlane]
 
 
 def propagate_unpolarized(system, settings, *, end):
-    """传播两组独立的 Jones 态，逐面返回等功率非相干混合及其构成态。"""
     from .engine import advance, propagate
 
     first_path = propagate(system, replace(settings, jones=(1., 1.)), end=end)
     start = first_path[0]
-    # 真机在起始面出射后旋转第一态，形成第二态，然后独立向后传播。
     second = replace(start, field=replace(start.field, ex=-start.field.ey, ey=start.field.ex))
     planes = []
     for first in first_path:

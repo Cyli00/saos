@@ -1,5 +1,3 @@
-"""候选在同一需求、采样和预算下先初筛再短优化，记录结构、来源与未评估原因。"""
-
 from __future__ import annotations
 
 import json
@@ -18,11 +16,8 @@ MIN_CANDIDATES = 1
 MAX_CANDIDATES = 12
 STAGE_KINDS = ("local", "hammer", "global", "escape")
 CYCLES = ("auto", "1", "5", "10", "50")
-# 候选允许的附加字段：写在候选里，原样进入 plan 与结果
 EXTRA_FIELDS = ("form", "provenance", "prediction", "constraints")
-# 候选搭建后和优化后的结构描述，与 candidates/<id>/ 同目录
 STRUCTURE_FILE = "structure.json"
-# 有效或预算内无效均保留在比较中，计算与材料错误单列。
 COUNTED = ("valid", "invalid")
 
 
@@ -31,12 +26,10 @@ def _bad(message: str) -> SaosError:
 
 
 def _accounted(row: dict[str, Any]) -> bool:
-    """候选是否完成评估。"""
     return row.get("verdict") in COUNTED
 
 
 def _built(row: dict[str, Any]) -> tuple[str, Any] | None:
-    """候选搭建后的结构指纹和材料列表；没有记录时 None。 / The fingerprint and materials of the candidate as built; None when unrecorded."""
     as_built = (row.get("structure") or {}).get("as_built") or {}
     return (as_built["fingerprint"], as_built.get("materials")) if as_built.get("fingerprint") else None
 
@@ -49,8 +42,6 @@ def _same_structure(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def counted(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """计入比较的候选：结论计入的，结构指纹相同只留一个（有效的优先留下）。
-    The candidates that count: sound verdicts, one per structure fingerprint (a valid one kept in preference)."""
     out: list[dict[str, Any]] = []
     for r in sorted((r for r in rows if _accounted(r) and _built(r) is not None), key=lambda r: not r.get("valid")):
         if not any(_same_structure(k, r) for k in out):
@@ -59,14 +50,11 @@ def counted(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _scan_folders(job: jobs.Job) -> list[Path]:
-    """scans/ 下的目录，最新的在前。/ The folders under scans/, newest first."""
     scans = job.root / "scans"
     return sorted((p for p in scans.iterdir() if p.is_dir()), reverse=True) if scans.is_dir() else []
 
 
 def validate(root: Path, plan: dict[str, Any], items: dict[str, dict[str, Any]], measure: list[str]) -> dict[str, Any]:
-    """校验 candidates、stages、prepare；返回补全后的计划（measure 加上全部硬条件）。
-    Check candidates, stages and prepare; return the plan with every hard limit added to measure."""
     cands = plan["candidates"]
     if not isinstance(cands, list) or not MIN_CANDIDATES <= len(cands) <= MAX_CANDIDATES:
         raise _bad(f"candidates: {MIN_CANDIDATES}–{MAX_CANDIDATES} entries, each {{id, lens or prescription, optional hypothesis}}")
@@ -88,12 +76,10 @@ def validate(root: Path, plan: dict[str, Any], items: dict[str, dict[str, Any]],
         else:
             content = json.dumps(_read_prescription(jobs.inside(root, str(c["prescription"])), c["id"]), sort_keys=True,
                                  ensure_ascii=False, default=str)
-        # 相同输入的重复运行不增加比较信息。
         twin = next((other for other, text in contents.items() if text == content), None)
         if twin is not None:
             raise _bad(f"{c['id']}: identical to {twin}; a candidate must differ in structure, not only in its name")
         contents[c["id"]] = content
-    # stages 为空表示只做初筛：构建、有限追迹、一阶量和几何检查，不做任何优化
     stages = plan.get("stages", [])
     if not isinstance(stages, list):
         raise _bad(f'stages: a list such as [{{"local": {{"max_seconds": 60}}}}, {{"hammer": {{"max_seconds": 120}}}}], or [] to screen without optimising; kinds {STAGE_KINDS}')
@@ -124,7 +110,6 @@ def validate(root: Path, plan: dict[str, Any], items: dict[str, dict[str, Any]],
 
 
 def _read_prescription(path: Path, cid: str) -> dict[str, Any]:
-    """读出并校验一个候选的处方，错误带上候选名。/ Read and check a candidate's prescription; errors name the candidate."""
     if path.suffix.lower() != ".json" or not path.is_file():
         raise _bad(f"{cid}: prescription must be a .json file in the job, as a job-relative path")
     try:
@@ -138,16 +123,11 @@ def _read_prescription(path: Path, cid: str) -> dict[str, Any]:
 
 
 def budget_s(plan: dict[str, Any], workers: int) -> float:
-    """各段预算之和乘以轮数（候选数 ÷ worker 数，向上取整），不含加载和测量。
-    The stage budgets times the number of waves (candidates ÷ workers, rounded up), loading and measuring excluded."""
     per = sum(float(next(iter(s.values()))["max_seconds"]) for s in plan.get("stages", []))
     return per * math.ceil(len(plan["candidates"]) / max(1, workers))
 
 
 def snapshot(root: Path, plan: dict[str, Any], folder: Path) -> list[dict[str, Any]]:
-    """把每个候选连同同名的附属文件（处方只有它自己）复制到 scans/NNN/candidates/<id>/，之后改动原文件不影响比较。
-    Copy each candidate with its same-stem companion files (a prescription alone) to scans/NNN/candidates/<id>/, so later
-    edits do not reach it."""
     items = []
     for k, c in enumerate(plan["candidates"]):
         key = "lens" if c.get("lens") is not None else "prescription"
@@ -163,8 +143,6 @@ def snapshot(root: Path, plan: dict[str, Any], folder: Path) -> list[dict[str, A
 
 
 def unchanged_since_start(job: jobs.Job, folder: Path) -> bool:
-    """计划和候选副本在开始前已封存，之后没有改过（structure.json 是 worker 写的，不在其内）。
-    The plan and the candidate copies were sealed before the run and are unchanged since (structure.json is written by the workers)."""
 
     plan_file = folder / "plan.json"
     if not jobs.sealed(job.root, plan_file.relative_to(job.root).as_posix()):
@@ -177,15 +155,12 @@ def unchanged_since_start(job: jobs.Job, folder: Path) -> bool:
     return all(jobs.sealed(job.root, p.relative_to(job.root).as_posix()) for p in files)
 
 
-# ---------- worker 侧
-
 def _state(w, plan: dict[str, Any]) -> dict[str, Any]:
     w.cache.clear()
     m = w.measure(plan["measure"])
     out = {k: m[k] for k in ("values", "shortfall", "gaps", "hard_failing", "invalid", "errors")}
     if m.get("parts_clash"):
         out["parts_clash"] = m["parts_clash"]
-    # 出错的类别（material 或 computation），判定时据此归类
     out["error_kinds"] = dict(m.get("error_kinds") or {})
     out["merit"] = merit_or_none(w.backend)
     try:
@@ -196,16 +171,12 @@ def _state(w, plan: dict[str, Any]) -> dict[str, Any]:
 
 
 def _problems(state: dict[str, Any]) -> list[str]:
-    """候选无效的原因；空表示有效。G 为无穷大只因为有无效值时，原因已由 invalid 说明，不再重复。
-    Why a candidate is invalid; empty when it is valid. An infinite G that only comes from invalid values is already
-    explained by them."""
     out = []
     clash = state.get("interference") or {}
     if clash.get("error"):
         out.append(f"interference check failed: {clash['error']}")
     if clash.get("crossings") or clash.get("overlaps") or state.get("parts_clash"):
         out.append("parts cross or interpenetrate")
-    # 交叠已在上一条报过，不在硬限里再报一次
     hard = [h for h in state.get("hard_failing") or [] if h != "parts_clash"]
     if hard:
         out.append(f"hard limits fail: {', '.join(hard)}")
@@ -219,15 +190,12 @@ def _problems(state: dict[str, Any]) -> list[str]:
 
 
 def add_reach(row: dict[str, Any], d: dict[str, Any]) -> None:
-    """候选离需求多远、最后一段是不是超时停下的：valid 只说明能追迹、不交叠，不说明能做到；超时的结果也不能互相比较。
-    How far a candidate is from the demand and whether its last stage timed out: valid only says it traces and fits; timed-out results do not compare."""
     reach = demand.reach(d, row.get("values"))
     row["reach_blocking"] = [{"id": i["id"], "multiple": i["multiple"]} for i in reach["items"] if i["blocking"]]
     row["stopped_by"] = (row.get("stages") or [{}])[-1].get("stopped_by")
 
 
 def _verdict(row: dict[str, Any], state: dict[str, Any]) -> str:
-    """材料和计算错误先单列，其余分为有效或预算内无效。"""
     if "material" in (state.get("error_kinds") or {}).values():
         return "material"
     clash = state.get("interference") or {}
@@ -239,9 +207,6 @@ def _verdict(row: dict[str, Any], state: dict[str, Any]) -> str:
 
 
 class _Numeric:
-    """数过运行期间的 RuntimeWarning，只留第一条：逐光线的警告可能有很多。其他类别的警告原样交给 passthrough（原来的输出），
-    不被吞掉。Counts the RuntimeWarnings of a run and keeps the first (per-ray warnings can be very many); every other
-    warning goes unchanged to passthrough, the original output, so it is not swallowed."""
 
     def __init__(self, passthrough) -> None:
         self.count = 0
@@ -257,17 +222,14 @@ class _Numeric:
 
 
 def _structure(desc: dict[str, Any]) -> dict[str, Any]:
-    """结构指纹和材料列表：比较去重和选择都用它。/ The structure fingerprint and materials: used by duplicate removal and by selection."""
     return {"fingerprint": model_gate.digest(model_gate.fingerprint(desc)), "materials": jsonable(model_gate.materials(desc))}
 
 
 def _saved(desc: dict[str, Any]) -> dict[str, Any]:
-    """存进结构文件的描述：去掉文件路径和布局图，与 lens_state 的口径一致。 / The description as saved: without file path and layout, as lens_state."""
     return jsonable({k: v for k, v in desc.items() if k not in ("file", "layout")})
 
 
 def _obsolete(w) -> list[dict[str, Any]] | None:
-    """用到停产牌号的面；后端没有玻璃目录时为 None。/ Surfaces with an obsolete glass; None when the backend has no catalogs."""
     b = w.backend
     try:
         catalogs = b.catalogs_in_use()
@@ -297,15 +259,11 @@ def _run_stage(w, kind: str, spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _evaluate(w, item: dict[str, Any], row: dict[str, Any], temp: Path) -> None:
-    """加载副本或按处方搭建、记下搭建后的结构、prepare、起点、逐段优化与实测、终点检查、存镜头，定出结论。
-    Load a copy or build the prescription, record the structure as built, prepare, record the start, optimise and measure
-    stage by stage, check the end, save the lens, and set the verdict."""
     from saos.scan import _script_run
 
     plan = w.args["plan"]
     if item.get("prescription"):
         w.backend.build(_read_prescription(w.path(item["prescription"]), item["id"]))
-        # 存成文件：Hammer 和全局搜索在镜头旁写中间文件，reload 也要它
         w.base = temp / f"{item['id']}{jobs.LENS_SUFFIX}"
         w.backend.save_as(w.base)
     else:
@@ -315,7 +273,6 @@ def _evaluate(w, item: dict[str, Any], row: dict[str, Any], temp: Path) -> None:
                 shutil.copy2(p, temp / p.name)
         w.backend.load(temp / src.name)
         w.base = temp / src.name
-    # 结构描述放在候选自己的目录里，与结果一起封存
     folder = w.path(item.get("prescription") or item["lens"]).parent
     as_built = w.backend.describe_model(None)
     row["structure"] = {"as_built": _structure(as_built)}
@@ -369,7 +326,6 @@ def _evaluate(w, item: dict[str, Any], row: dict[str, Any], temp: Path) -> None:
     before = (stages[-2] if len(stages) > 1 else start)["shortfall"]
     after = final["shortfall"]
     rel = float(plan.get("rel", 0.01))
-    # 最后一段还在明显下降：短预算低估了它，排名靠后也保留
     row["still_improving"] = bool(stages) and math.isfinite(after) and (
         not math.isfinite(before) or before - after > rel * max(abs(before), 1e-12))
     row["obsolete"] = _obsolete(w)
@@ -388,7 +344,6 @@ def _evaluate(w, item: dict[str, Any], row: dict[str, Any], temp: Path) -> None:
 
 
 def _failed(row: dict[str, Any], exc: Exception) -> None:
-    """区分候选配置、材料与计算失败，配置错误交给扫描入口返回。"""
     from saos.protocol import MaterialError
 
     row["error"] = f"{type(exc).__name__}: {exc}"[:300]
@@ -402,14 +357,8 @@ def _failed(row: dict[str, Any], exc: Exception) -> None:
 
 
 def candidate(w, item: dict[str, Any]) -> dict[str, Any]:
-    """一个候选：加载副本或按处方搭建、记下结构、prepare、起点、逐段优化与实测、终点检查、存镜头，定出结论。
-    运行期间的数值 RuntimeWarning 一并记下；有效的候选仍有效，其余的记为 computation。
-    One candidate: load a copy or build the prescription, record the structure, prepare, record the start, optimise and
-    measure stage by stage, check the end, save the lens, and set the verdict. Numeric RuntimeWarnings of the run are
-    recorded: a valid candidate stays valid, any other becomes computation."""
     row: dict[str, Any] = {k: item[k] for k in ("i", "id", "hypothesis", "source", *EXTRA_FIELDS) if k in item}
     temp = Path(tempfile.mkdtemp(prefix="saos-candidate-"))
-    # 原来的输出函数要在替换前取到
     numeric = _Numeric(warnings.showwarning)
     try:
         with warnings.catch_warnings():
@@ -417,7 +366,7 @@ def candidate(w, item: dict[str, Any]) -> dict[str, Any]:
             warnings.showwarning = numeric
             try:
                 _evaluate(w, item, row, temp)
-            except Exception as exc:  # 一个候选的失败记为结论，不让 worker 退出；连接和界面阻塞交给后台进程
+            except Exception as exc:
                 if isinstance(exc, SaosError) and exc.code in (ErrorCode.ZOS_CONNECTION_LOST, ErrorCode.CANCELLED):
                     raise
                 _failed(row, exc)
@@ -431,17 +380,12 @@ def candidate(w, item: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-# ---------- 后台进程侧
-
 def rank(rows: list[dict[str, Any]], keep: int) -> tuple[list[dict[str, Any]], list[str]]:
-    """先有效后无效，各自按目标差距；保留前 keep 个有效的和所有预算受限的。返回 (排序后的行, 保留的 id)。
-    Valid before invalid, each by shortfall; keep the first `keep` valid ones and every budget-limited one."""
     def key(r: dict[str, Any]):
         g = r.get("shortfall")
         return (0 if r.get("valid") else 1, g if isinstance(g, (int, float)) and math.isfinite(g) else math.inf, r["i"])
 
     for r in rows:
-        # 没跑完的候选只有回退行，补上名字
         r.setdefault("id", str(r["i"]))
     ordered = sorted(rows, key=key)
     kept = [r["id"] for r in ordered if r.get("valid")][:max(0, keep)]
@@ -458,7 +402,6 @@ def _num(x: Any) -> str:
 
 
 def page(job: jobs.Job, folder: Path, plan: dict[str, Any], rows: list[dict[str, Any]], lang: str | None) -> Path:
-    """给用户看的对比页 scans/NNN/index.html。/ The comparison page for the user, scans/NNN/index.html."""
     from saos.report import CSS, e, header_row
 
     chosen = i18n.resolve(None, lang)

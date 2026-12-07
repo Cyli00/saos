@@ -1,5 +1,3 @@
-"""OpticStudio POPD 的整面统计、POPI 的单像元值，及 POP 光纤重叠。"""
-
 import math
 import operator
 from dataclasses import replace
@@ -16,7 +14,6 @@ from .unpolarized import IncoherentPlane
 
 
 def pop_pixel(plane, code, pixel):
-    """按从零起算的行优先像素号读取 POPI。强度单位 W/mm²，复振幅分量单位 √W。"""
     field = plane.field
     pixel, code = operator.index(pixel), operator.index(code)
     if pixel < 0 or pixel >= field.ex.size or not 0 <= code <= 8:
@@ -44,7 +41,6 @@ def _m_squared(plane, axis, components):
         x = (np.arange(count)-count//2)*delta
         if axis == 0:
             x = x[:, None]
-        # 真机的远场评估距离是十万个导引瑞利长度，仍包含有限距离的二次相位。
         phase = np.exp(-1j*math.pi*x*x/(field.wavelength_mm*pilot.rayleigh*1e5))
         waist.append(values)
         far.append(np.fft.fftshift(np.fft.fft(values*phase, axis=axis), axes=axis))
@@ -105,7 +101,6 @@ def _encircled_radius(radius, weights, width, fraction):
     first = np.r_[0., np.cumsum(distances*mass)]
     low = previous = low_power = 0.
     high_power = 1.
-    # 真机固定两端能量为 0、1，假位法最多 1000 步；半径零处的半像元能量只在中间求值时计入。
     for _ in range(1000):
         current = low+(high-low)*(fraction-low_power)/(high_power-low_power)
         if current == 0.:
@@ -134,7 +129,6 @@ def _fiber(plane, receiver):
 
 
 def pop_data(plane, code, extra=0., *, receiver_waists=None, beam_center=(0., 0., 0.)):
-    """从一个 POP 采样面读取 POPD；束心是主光线的局部交点，接收腰与坐标均以 mm 计。"""
     code = operator.index(code)
     if not math.isfinite(extra):
         raise ValueError("POPD requires a finite auxiliary value")
@@ -230,7 +224,6 @@ def _requested_plane(request, field):
 
 
 def propagated_ficp(request, field, column):
-    """按处方传播至接收面，提供 FICP 的七个数据列。"""
     if getattr(request.source, "pop_settings", None) is None:
         raise NotImplementedError("FICP requires the saved POP receiver settings or explicit pop_settings")
     plane, settings, _ = _requested_plane(request, field)

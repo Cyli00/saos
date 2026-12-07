@@ -1,5 +1,3 @@
-"""以 sequential 双胶合镜为母本，记录梯度介质两端的光线、光程及两轴近轴量。"""
-
 from __future__ import annotations
 
 import json
@@ -143,7 +141,6 @@ def _environment(zos, native, folder):
 
 
 def record(zos, name, directory=FIXTURES, *, steps=None):
-    """从公开 ZOS-API 保存的镜头重载采样，各步长使用同一母本和相同的归一化光线。"""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as temp:

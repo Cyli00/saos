@@ -1,5 +1,3 @@
-"""记录非偏振 POP 的两份正交入射态与同面操作数。"""
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4

@@ -1,5 +1,3 @@
-"""单模耦合操作数的边界输入及非序列平板与顺序等效镜头的公开接口对照。"""
-
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory

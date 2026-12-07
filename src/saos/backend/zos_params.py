@@ -1,12 +1,3 @@
-"""OpticStudio 上按参数键读写镜头（ZosBackend.get_param / set_param）与非序列物体的定位。原先在 saos.kit 里，
-测量库因此直接摸 ZOS-API 单元格、后端又反过来导入 kit；现在归后端所有，kit 只经 Backend 协议调用。
-Reading and writing the lens by parameter key on OpticStudio (ZosBackend.get_param / set_param) and locating
-non-sequential objects. This used to live in saos.kit, which made the measurement library touch ZOS-API cells and the
-backend import kit back; it now belongs to the backend, and kit goes through the Backend protocol only.
-
-b 是 ZosBackend：b.system 为系统对象，b.root 为 OpticStudio 安装目录。/ b is the ZosBackend.
-"""
-
 from __future__ import annotations
 
 import math
@@ -26,13 +17,10 @@ _FACE_KEY_RE = re.compile(r"^face(\d+)\.(is|coating|fraction|sigma|rays)$", re.I
 
 
 def _same(actual: float, target: float) -> bool:
-    """回读核对：相等，或都有限且相对差在 1e-12 内；-inf 读回 +inf 不算写进去（inf - -inf 的差也是 inf，原式会放过）。
-    Read-back check: equal, or both finite within 1e-12 relative; -inf read back as +inf did not take."""
     return actual == target or (math.isfinite(actual) and math.isfinite(target) and abs(actual - target) <= 1e-12 * max(1.0, abs(target)))
 
 
 def _config_cell(sysm, param: str):
-    """多重结构第 r 行在结构 c 的单元格。/ The cell of row r in configuration c."""
     c, r = (int(x) for x in param.split("."))
     mce = sysm.MCE
     count, rows = int(mce.NumberOfConfigurations), int(mce.NumberOfOperands)
@@ -42,10 +30,6 @@ def _config_cell(sysm, param: str):
 
 
 def object_index(b, ref: int | str) -> int:
-    """非序列物体的序号：整数原样，字符串按注释查找（重名时取第一个）。混合模式里写 <物体>@<NonSequential 面号> 选组，
-    只有一个组时可以省略；查找前把该组设为当前组（NCE.SetActiveSurface）。
-    An object number, or the first object with this comment. In mixed mode <object>@<NonSequential surface> picks the
-    group (optional when there is only one); the group is made current before the lookup."""
     sysm = b.system
     group = None
     if isinstance(ref, str) and "@" in ref:
@@ -96,8 +80,6 @@ def _vp_param(impl, name: str, number: int) -> int:
 
 
 def _glass(sysm, cell, material: str, label: str) -> dict[str, float]:
-    """一种材料的 nd、vd、ΔPgF：模型玻璃读求解数据，目录玻璃查在用目录（ΔPgF 记 0）。空气、MIRROR、ABSORB 没有。
-    nd, vd and ΔPgF of a material: a model glass from its solve, a catalog glass from the catalogs in use (ΔPgF 0)."""
     solve = cell.GetSolveData()
     if str(solve.Type) == "MaterialModel":
         d = solve._S_MaterialModel
@@ -110,8 +92,6 @@ def _glass(sysm, cell, material: str, label: str) -> dict[str, float]:
 
 
 def _material_value(cell, material) -> str | dict[str, float]:
-    """材料参数的读数：模型玻璃为 {nd, vd, dpgf}（可原样写回 material），其余为牌号文字。
-    The material value: {nd, vd, dpgf} for a model glass (writable back as material), else the name."""
     solve = cell.GetSolveData()
     if str(solve.Type) == "MaterialModel":
         d = solve._S_MaterialModel
@@ -120,9 +100,6 @@ def _material_value(cell, material) -> str | dict[str, float]:
 
 
 def _set_glass(zosapi, sysm, cell, material: str, param: str, value: Any, label: str) -> None:
-    """改 nd、vd 或 dpgf：把材料换成模型玻璃（其余两项取当前值；目录玻璃的 ΔPgF 记 0），用于折射率、阿贝数公差。
-    Set nd, vd or dpgf by turning the material into a model glass (the other two keep their current values; a catalog
-    glass's ΔPgF counts as 0): for index and Abbe tolerances."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise SaosError(ErrorCode.BAD_ARGS, f"{label}.{param} needs a number, got {value!r}")
     now = _glass(sysm, cell, material, label)
@@ -131,7 +108,6 @@ def _set_glass(zosapi, sysm, cell, material: str, param: str, value: Any, label:
 
 
 def set_model_material(zosapi, cell, value: dict, label: str) -> None:
-    """把材料单元格设为模型玻璃求解（nd、vd，可选 dpgf）并回读核对。/ Make a material cell a model-glass solve and read it back."""
     if not {"nd", "vd"} <= value.keys() or value.keys() - {"nd", "vd", "dpgf"}:
         raise SaosError(ErrorCode.BAD_ARGS, f"{label}: model material needs nd/vd and optional dpgf")
     values = {"nd": value["nd"], "vd": value["vd"], "dpgf": value.get("dpgf", 0.0)}
@@ -168,7 +144,6 @@ def _get_face(o, number: int, n: int, what: str) -> Any:
 
 
 def _set_face(zosapi, o, number: int, n: int, what: str, value: Any) -> None:
-    """改一个面的一项：is、coating 直接写；fraction、sigma、rays 在当前散射模型上改这一项，其余字段照旧。"""
     from saos.prescription import FACE_IS
 
     face = _face(o, number, n)
@@ -257,7 +232,6 @@ def _set_object(b, ref: Any, param: str, value: Any) -> None:
 
 
 def _names(b, kind: str, ref: Any) -> dict[str, int] | None:
-    # 按注释找面时先读一次注释表；序号不用读
     return b.surface_comments() if kind == "surface" and not str(ref).lstrip("-").isdigit() else {}
 
 
@@ -306,7 +280,6 @@ def put(b, key: str, value: Any) -> None:
                 value = b._check_material(value)
             set_cell(cell, value, f"config.{param}")
             if c == int(mce.CurrentConfiguration):
-                # 改的是当前结构：重新套用，镜头才跟着变
                 mce.SetCurrentConfiguration(c)
             return
         if ref == "aperture":
@@ -323,7 +296,6 @@ def put(b, key: str, value: Any) -> None:
         if isinstance(value, dict):
             set_model_material(_load_zosapi(b.root), row.MaterialCell, value, f"surface {index}")
             return
-        # 材料走后端的目录校验
         b.set_surface(index, "material", value)
         return
     if param == "comment":
@@ -353,6 +325,6 @@ def put(b, key: str, value: Any) -> None:
     actual = write(target)
     if not _same(actual, target):
         if actual != before:
-            write(before)   # 没写进去的值（如 -inf 读回 +inf）不留在镜头里
+            write(before)
         raise SaosError(ErrorCode.VALUE_NOT_APPLIED, f"surface {index} {param} did not take {target}; a solve or pickup may override it",
                         {"requested": target, "actual": actual, "previous": before})

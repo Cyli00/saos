@@ -1,5 +1,3 @@
-"""在新面型处方上检查光束传递、折返追迹及可计算范围。"""
-
 import json
 import math
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""OpticStudio 膜系文件、缩放薄膜特征矩阵和功率归一化的 s/p 场系数。波长、物理膜厚用 µm，角度用度。"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -15,7 +13,6 @@ from .textio import decode_text
 
 @dataclass(frozen=True)
 class Coefficients:
-    """以界面切向一致的方向报告反射相位，模平方直接给出能流比。"""
 
     rs: np.ndarray
     rp: np.ndarray
@@ -25,7 +22,6 @@ class Coefficients:
     transmission_phase: tuple | None = None
 
     def curves(self):
-        """镀膜分析的强度、场相位、二向衰减及延迟；角度用度。"""
         rs, rp, ts, tp, a_s, a_p = self.intensities()
         ps, pp = self.transmission_phase if self.transmission_phase is not None else np.angle((self.ts, self.tp))
         pts, ptp = np.rad2deg(ps), np.rad2deg(pp)
@@ -40,7 +36,6 @@ class Coefficients:
                 "Retard-T": (ptp - pts + 180) % 360 - 180, "Retard-R": (prp - prs) % 360 - 180}
 
     def intensities(self):
-        """按 Rs、Rp、Ts、Tp、As、Ap 排列。"""
         rs, rp, ts, tp = (np.abs(a) ** 2 for a in (self.rs, self.rp, self.ts, self.tp))
         return rs, rp, ts, tp, 1 - rs - ts, 1 - rp - tp
 
@@ -237,7 +232,6 @@ class CoatingFile:
 
     def coefficients(self, name, wavelength, primary, n_in, n_out, angle_deg, *, mirror=False, reverse=False,
                      x=0., y=0., curvature=0., ray_phase=False, modifiers=None):
-        """给定入射角求场系数。玻璃出空气时 reverse=True；镜面最后一层作半无限基底。"""
         a = np.asarray(angle_deg, dtype=float)
         if not np.all(np.isfinite(a) & (a >= 0) & (a <= 90)) or not all(np.isfinite(v) and v > 0 for v in (wavelength, primary, n_in, n_out)):
             raise ValueError("invalid wavelength, incident angle or refractive index")
@@ -275,7 +269,6 @@ class CoatingFile:
             indices.append(index)
             d = layer.thickness * multiplier
             if not layer.absolute:
-                # 主波长的相对厚度用偏置后的折射率，其他波长取主波长表值。
                 reference = index.real if wavelength == primary else self.index(layer.material, primary).real
                 d *= primary / reference
             if layer.taper:
@@ -303,7 +296,6 @@ class CoatingFile:
             delay = total * bulk_index ** 2 / kz_ref
             for index, d in zip(indices[1:], optical_distances):
                 axial = np.sqrt(np.maximum(0., index.real ** 2 - tangential ** 2))
-                # 倏逝膜计入几何厚度，真机相位换算中它的横向位移为零。
                 shift = np.divide(tangential ** 2, axial, out=np.zeros_like(axial), where=axial > 0.)
                 delay -= d * shift
         phase = np.exp(2j * np.pi * delay / wavelength)
@@ -322,7 +314,6 @@ def _stack(indices, distances, wavelength, tangential, cos_in):
             length = 2 * np.pi * distances[i - 1] / wavelength
             exponent = -1j * length * kz[i]
             multiplier = np.exp(exponent)
-            # 特征矩阵乘以单程传播因子，吸收厚层不溢出；临界角用 sin(δ)/导纳的解析极限。
             sine = -0.5 * np.expm1(2 * exponent)
             cosine = 1. - sine
             y = admittance[i]
@@ -353,7 +344,6 @@ def _cached_catalog(path, mtime_ns, size):
 
 
 def lens_catalog(lens):
-    """按镜头 COFN 查找镀膜文件，可用 RTC_COATINGS 指定目录。"""
     if not any(s.coating for s in lens.surfaces):
         return CoatingFile()
     name = lens.coating_file

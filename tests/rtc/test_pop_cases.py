@@ -1,5 +1,3 @@
-"""六个标准镜头的 POP 适用性与已保存终面场的 FICP 真值。"""
-
 import json
 from pathlib import Path
 

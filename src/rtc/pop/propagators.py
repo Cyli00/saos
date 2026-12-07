@@ -1,5 +1,3 @@
-"""沿导引束的单轴平面角谱与束腰/球面 Fresnel 传递。两轴可选不同的相位参考。"""
-
 import math
 
 import numpy as np
@@ -37,7 +35,6 @@ def _fresnel(values, axis, pitch, wavelength, distance, *, to_waist):
 
 
 def propagate_axis(values, axis, pitch, wavelength, pilot, distance):
-    """按起止点相对瑞利区的位置传递一个复场分量，返回复场与新像元宽度。"""
     if distance == 0.:
         return values, pitch
     begin, end = pilot.position, pilot.position + distance

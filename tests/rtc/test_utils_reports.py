@@ -1,5 +1,3 @@
-"""用原生系统报告、通用图文本、ZOS-API 双精度结果核对线性单位与数字排列。"""
-
 import json
 import re
 from pathlib import Path

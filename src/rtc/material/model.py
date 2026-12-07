@@ -1,5 +1,3 @@
-"""模型玻璃 n(λ; nd, Vd, dPgF)：由 ZOS-API 实测 INDX 结合公开的 Laurent 型色散式反推；Vd <= 0 时为常量 nd。"""
-
 import numpy as np
 
 from .formulas import wavelengths
@@ -18,7 +16,6 @@ def model_index(wavelength_um, nd, vd, dpgf=0.0):
 
 
 def dispersion(w, nd, vd, dpgf):
-    """模型玻璃色散多项式，支持连续参数切向。"""
     p = (0.6438 - 0.001682 * vd) + dpgf
     q = (nd - 1.0) / vd
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):

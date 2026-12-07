@@ -1,5 +1,3 @@
-"""把鬼像展开系统各次经过同一原面的局部偏导投影回设计变量。"""
-
 from copy import copy
 from dataclasses import replace
 

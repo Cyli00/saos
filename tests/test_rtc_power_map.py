@@ -1,5 +1,3 @@
-"""回放功率场图、瞳图在轴上瞳心的 18 个数据项。"""
-
 import json
 from pathlib import Path
 

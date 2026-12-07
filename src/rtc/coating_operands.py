@@ -1,5 +1,3 @@
-"""镀膜属性操作数：每个被选中层的厚度倍率、折射率偏置或消光偏置。"""
-
 from functools import partial
 
 from .coating import lens_catalog
@@ -10,7 +8,6 @@ BOUNDARIES = {family + op: direction for family in FAMILIES for op, direction in
 
 
 def components(lens, name, surface, layer):
-    """返回目标值截断前的各层实际值。边界操作数的零面号/层号表示所有面/层。"""
     if not (0 <= surface < len(lens.surfaces)) or layer < 0:
         raise ValueError(f"{name}: invalid coating surface or layer")
     single = name.endswith("VA")

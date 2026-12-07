@@ -1,5 +1,4 @@
 "use strict";
-// saos ui：流程图 + 右侧面板。数据全部来自本机服务（任务目录与每轮的 viz.json），这里只负责画。
 
 const Q = new URLSearchParams(location.search);
 const JOB = Q.get("job");
@@ -172,9 +171,7 @@ const TEXT = {
     gate_ok: "Confirm", gate_note_short: "Note (required to ask for changes)", ld_objects: "Non-sequential objects", no_ld: "waiting for lens data",
   },
 };
-// 每轮 viz.json 里的分析图：一处登记，标签、取数和画法都从这里来（借鉴 Optiland GUI 的 registry.py）。
-// key 是 viz.json 里的字段；某一轮没有这个字段时页面显示缺口，不在界面里补算
-// one registry for the per-round plots in viz.json (after the Optiland GUI's registry.py); a missing key is shown as a gap
+
 const ROUND_PLOTS = [
   { id: "spot", key: "spot", render: (v) => renderSpot(v) },
   { id: "fan", key: "ray_fan", render: (v) => renderFan(v) },
@@ -184,17 +181,16 @@ const ROUND_PLOTS = [
 const NSC_PLOTS = [{ id: "detectors", key: "detectors", gapless: true, render: (v) => renderDetectors(v) }];
 const plotsFor = () => (isNsc() ? NSC_PLOTS : ROUND_PLOTS);
 const plotIds = () => [...ROUND_PLOTS, ...NSC_PLOTS].map((p) => p.id);
-// ayu Dark：视场依次黄、薄荷、橙，少用蓝紫 / ayu Dark: fields gold, mint, orange first; little blue or violet
+
 const FIELD_COLORS = ["#e6b450", "#95e6cb", "#f29668", "#aad94c", "#f07178", "#d9c38c", "#7fd9b0", "#ffb38a"];
 const MATERIAL_COLORS = ["#d5dae1", "#95e6cb", "#e6b450", "#f29668", "#aad94c", "#c9b38a"];
 
 let lang = "zh";
 let state = null;
 let stateText = "";
-// 时间轴选中的对象："live"（当前镜头）、轮次号，null 为跟随最新 / the timeline selection: "live", a round number, or null to follow the latest
+
 let pinnedRound = Q.get("round") === "live" ? "live" : Q.get("round") ? Number(Q.get("round")) : null;
-// 渲染器读的全局：画哪一份导出、它属于哪一轮；镜头卡与分析卡各有一份，画之前换进来
-// globals the renderers read: which export and which round; the lens card and the analysis card each keep theirs and swap it in
+
 let roundShown = null;
 let viz = null;
 let lensViz = null;
@@ -208,7 +204,7 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const t = (k, ...a) => { const v = (TEXT[lang] || TEXT.zh)[k]; return typeof v === "function" ? v(...a) : (v ?? k); };
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const $ = (id) => document.getElementById(id);
-// 分析卡分左右两栏，各选各的标签 / the analysis area is two side-by-side panes, each with its own tab
+
 const panes = [0, 1].map((i) => ({ tab: i ? null : Q.get("tab"), sig: null, card: $(`c-ana-${i}`), tabs: $(`tabs-${i}`), view: $(`view-${i}`), expand: $(`expand-${i}`) }));
 let zoomedPane = null;
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -239,14 +235,10 @@ function fmtDuration(sec) {
 const fmtG = (g) => (g == null ? "∞" : g === 0 ? "0" : Math.abs(g) >= 100 || Math.abs(g) < 0.01 ? g.toExponential(2) : g.toPrecision(3));
 const sig = (v, n = 3) => (v === 0 ? "0" : Number(v.toPrecision(n)).toString());
 
-// 图注与当前语言保持一致 / captions follow the current language
 function foot(key, ...args) {
   return t(key, ...args);
 }
 
-// ---------------- 里程表：数字逐位滚动 ----------------
-
-// 数字位换成一列 0–9 的竖条，按位平移；字形（位数、小数点位置）变了才重建 / digits roll; rebuilt only when the shape changes
 function odo(el, text) {
   text = String(text);
   if (el.dataset.v === text) return;
@@ -264,8 +256,6 @@ function odo(el, text) {
   [...text].forEach((ch, i) => { const s = el.children[i]?.querySelector(".strip"); if (s) s.style.transform = `translateY(${-Number(ch) * 1.2}em)`; });
   if (!old) requestAnimationFrame(() => el.querySelectorAll(".strip").forEach((s) => (s.style.transition = "")));
 }
-
-// ---------------- 顶部：流程弧线 ----------------
 
 function nodeSub(step) {
   const d = step.detail;
@@ -304,14 +294,13 @@ function nodeSub(step) {
 
 const GATES = new Set(["demand_confirm", "model_approve"]);
 let arcDone = 0;
-// 六个节点排在一条上拱的弧线上；走过的一段描黄，当前节点有呼吸光圈；完整说明放在悬停提示里
-// six nodes along an upward arc; the travelled part is gold, the current node breathes; full text in the hover title
+
 function renderArc() {
   const svg = $("arc"), box = svg.getBoundingClientRect(), W = box.width, H = box.height;
   if (!W) return;
   const x0 = 8, x1 = W - 8, yTop = 22, yEnd = H - 44;
   const P = (s) => [(1 - s) ** 2 * x0 + 2 * (1 - s) * s * ((x0 + x1) / 2) + s * s * x1, (1 - s) ** 2 * yEnd + 2 * (1 - s) * s * (yTop - 20) + s * s * yEnd];
-  // 分析任务只有一个节点，放在弧顶 / an analysis job has one node, at the top of the arc
+
   const steps = state.steps, n = steps.length, ts = steps.map((_, i) => (n > 1 ? 0.03 + (0.94 * i) / (n - 1) : 0.5));
   const at = steps.findIndex((s) => s.status !== "done"), doneT = at < 0 ? 1 : ts[at];
   const running = !!state.progress;
@@ -334,7 +323,7 @@ function renderArc() {
 }
 
 function renderTop() {
-  // 标题带任务号：命令行在需要用户看的时候按标题找到这个窗口并置前 / the CLI finds this window by its title to raise it
+
   document.title = `saos · ${JOB}`;
   const notice = $("notice");
   notice.hidden = !state.notice;
@@ -356,7 +345,7 @@ function renderTop() {
     const detail = state.progress.detail ? ` ${state.progress.detail}` : "";
     $("run-text").textContent = `${state.progress.op}${detail} · ${fmtDuration((Date.now() - started) / 1000)}`;
   } else run.hidden = true;
-  // 当前镜头的评价函数和目标差距，后台进程自动更新 / the live merit and shortfall, updated by the daemon
+
   const m = state.metrics, mc = $("metric-chip");
   const g = m?.shortfall ? m.shortfall.value : null;
   const show = m && (m.merit != null || m.shortfall);
@@ -366,23 +355,22 @@ function renderTop() {
     mc.querySelector(".k").textContent = t("merit");
     mc.querySelector(".mv").textContent = m.merit != null ? fmtG(m.merit) : "–";
     odo(mc.querySelector(".gv"), m.shortfall ? fmtG(g) : "–");
-    // rtc 实时帧：优化中带步数；出错时标红并把原因放进悬停提示 / live rtc frames carry the step; errors go to the title
+
     const lv = m.live || {};
     mc.querySelector(".it").textContent = lv.preview && m.iteration != null ? t("iteration", m.iteration) : "";
     mc.classList.toggle("err", lv.status === "error");
     mc.title = lv.status === "error" ? `${t("live_error")}: ${lv.error || ""}${lv.timeout_s ? ` (${lv.timeout_s} s)` : ""}` : "";
     mc.classList.toggle("ok", g === 0);
-    // 新格式按 G 自己的视图版本判断；旧格式运行中一律算旧 / schema 2 compares G's own view; older files are stale while running
+
     mc.classList.toggle("stale", m.schema === 2 ? !!(m.shortfall && m.shortfall.view !== m.view) : !!state.progress || (m.shortfall && m.shortfall.view !== m.view));
   }
 }
 
-// 阻塞问题、模型记录提示、后端提示：有才显示 / blocking questions, model evidence and backend hints, shown only when present
 function renderNotes() {
   const parts = [];
   if (state.blocking.length) parts.push(`<div class="q"><b>${esc(t("blocking"))}</b><br>${state.blocking.map((b) => esc(b.question || b)).join("<br>")}</div>`);
   if (state.model_evidence?.length) parts.push(`<div class="q"><b>${esc(t("model_evidence"))}</b><br>${state.model_evidence.map((p) => esc(`${p.path}: ${p.code}`)).join("<br>")}</div>`);
-  // 只有 rtc 的后台进程（--backend rtc）：交付要换成带 OpticStudio 的；两个后端都有时它自己切换
+
   if (state.daemon.running && state.daemon.backend === "rtc" && !state.daemon.dual && state.current === "deliver" && !state.no_design) {
     parts.push(`<div class="q">${esc(t("rtc_switch"))}</div>`);
   }
@@ -391,13 +379,11 @@ function renderNotes() {
   el.hidden = !parts.length;
 }
 
-// ---------------- 选中的轮次与导出数据 ----------------
-
 const vizRounds = () => (state?.rounds || []).filter((r) => r.viz);
 const latestRound = () => vizRounds().at(-1)?.round ?? null;
-// 跟随时：有当前镜头就看当前镜头，否则看最新一轮 / following: the live lens when there is one, else the latest round
+
 const selected = () => pinnedRound ?? (state?.live != null ? "live" : latestRound());
-// 点列图、MTF 等只有轮次有：选中当前镜头时看最新一轮 / per-round plots: the latest round while the live lens is selected
+
 const anaRound = () => (typeof selected() === "number" ? selected() : latestRound());
 const isNscOf = (v) => v?.system?.mode === "non_sequential";
 const isNsc = () => isNscOf(lensViz?.ok ? lensViz : anaViz);
@@ -427,8 +413,6 @@ function vizProblem(v, key) {
   return v.error?.includes?.("no viz.json") ? t("viz_missing") : t("viz_failed") + (v.error || "");
 }
 
-// 镜头卡：布局常驻；选中对象或数据变了才重画，免得每次轮询都清掉视角和测距
-// the lens card: the layout stays; redrawn only when the selection or its data change, keeping camera and ruler
 async function renderLens(force = false) {
   const key = selected(), host = $("lens");
   $("lens-title").textContent = t("lens");
@@ -454,15 +438,13 @@ async function renderLens(force = false) {
   if (isNscOf(v)) renderNscLayout(host); else renderLayout(host);
 }
 
-// 分析卡（以及放大层）的标签：点列图等只看轮次；指标、轮次、起点另有来源
-// tabs of the analysis card (and its enlarged copy): per-round plots, plus metrics, rounds and starts
 function tabList() {
   const list = [];
   const hasStarts = !!state?.steps?.find((s) => s.id === "modeling")?.detail?.starts;
   const hasMetrics = !!state?.metric_items?.length;
   const applies = (k) => k === "rounds" || (k === "detectors" ? isNsc() : ["spot", "fan", "field", "mtf"].includes(k) ? !isNsc()
     : k === "starts" ? hasStarts : k === "metrics" ? hasMetrics : false);
-  // agent 用 saos ui open --tabs 为这类系统选的标签页和顺序；布局已常驻在镜头卡里 / the agent's --tabs choice; the layout lives in the lens card
+
   const chosen = state?.ui?.tabs?.filter((k) => k !== "layout");
   const shown = (chosen?.length ? chosen : [...plotsFor().map((p) => p.id), "metrics", "rounds", "starts"]).filter(applies);
   list.push(...(shown.length ? shown : ["rounds"]));
@@ -472,7 +454,7 @@ function tabList() {
 function renderTabs() {
   const list = tabList(), [left, right] = panes;
   if (!list.includes(left.tab)) left.tab = list.find((k) => k !== right.tab) ?? list[0];
-  // 默认左点列右 MTF；只有一个标签可看时右栏不占位 / spot on the left, MTF on the right by default; no right pane with a single tab
+
   if (!list.includes(right.tab) || right.tab === left.tab) right.tab = (left.tab !== "mtf" && list.includes("mtf") ? "mtf" : list.find((k) => k !== left.tab)) ?? null;
   right.card.hidden = !right.tab;
   panes.forEach((p) => {
@@ -491,14 +473,12 @@ function anaSignature(tab) {
 
 function renderAna(force = false) {
   return Promise.all(panes.map(async (p) => {
-    // 右栏可能隐藏（只有一个标签，或窄窗口，见 app.css）：量不出尺寸，不画也不留旧图，变宽时 resize 会重画
-    // the right pane may be hidden: it has no size, so draw nothing and keep nothing; widening redraws through resize
+
     if (!p.card.offsetWidth) { p.view.innerHTML = ""; p.sig = null; return; }
     const sig = anaSignature(p.tab);
     if (!force && sig === p.sig) return;
     p.sig = sig;
-    // 渲染器按 id 找子元素（mtf-plot、g-plot…），同一标签同一时刻只画在一处：两栏标签互斥，放大的那栏只画放大层
-    // renderers look children up by id, so a tab draws in one place at a time: the panes never share a tab, a zoomed pane draws only in the enlarged layer
+
     const zoomed = zoomedPane === p;
     if (zoomed) $("zoom-title").textContent = t("tab_" + p.tab);
     await renderTabInto(p, zoomed ? $("zoom-view") : p.view);
@@ -530,10 +510,6 @@ async function renderTabInto(pane, view) {
   plot.render(view);
 }
 
-
-
-// ---------------- 画布工具 ----------------
-
 function canvasIn(el, w, h) {
   const c = document.createElement("canvas");
   const dpr = window.devicePixelRatio || 1;
@@ -546,7 +522,7 @@ function canvasIn(el, w, h) {
 }
 
 function waveColors(waves) {
-  // 按波长排序取色：最短蓝、最长红（三个波长时为蓝、绿、红）
+
   const order = waves.map((w, i) => [w.um, i]).sort((a, b) => a[0] - b[0]);
   const out = new Array(waves.length);
   order.forEach(([, i], k) => {
@@ -557,7 +533,7 @@ function waveColors(waves) {
 }
 
 function fieldLabel(sys, f) {
-  // 只有 y 视场时写 H y，否则写 (x, y)，免得 ±x、±y 四个视场同名
+
   const item = sys.fields.items[f];
   const angle = sys.fields.type === "Angle";
   const unit = angle ? "°" : sys.lens_units === "Millimeters" ? " mm" : "";
@@ -566,14 +542,11 @@ function fieldLabel(sys, f) {
 }
 const toUm = (sys, v) => (sys.lens_units === "Millimeters" ? v * 1000 : sys.lens_units === "Microns" ? v : sys.lens_units === "Inches" ? v * 25400 : v * 10000);
 
-// ---------------- 点列图 ----------------
-
 function renderSpot(view) {
   const sys = viz.system, spot = viz.spot;
   const colors = waveColors(sys.wavelengths);
   const cols = spot.fields.length <= 1 ? 1 : spot.fields.length <= 4 ? 2 : 3;
-  // 每格至少 CELL 宽，视图放不下就横向滚动，而不是把点列图压扁
-  // 60 = 分析页内边距 24 + 图框 26 + 纵向滚动条 9，向上取整 / 60: pane padding 24 + figure 26 + vertical scrollbar 9, rounded up
+
   const GAP = 10, CELL = view.classList.contains("wide") ? 220 : Math.max(110, Math.min(220, (view.clientWidth - 60 - (cols - 1) * GAP) / cols));
   view.innerHTML = `<div class="figure" style="min-width:${cols * CELL + (cols - 1) * GAP + 26}px">
     <div class="fig-head"><div class="legend">${sys.wavelengths.map((w, i) => `<span><i style="background:${colors[i]}"></i>${Math.round(w.um * 1000)} nm</span>`).join("")}</div></div>
@@ -586,7 +559,7 @@ function renderSpot(view) {
     const cell = document.createElement("div");
     cell.className = "spot-cell";
     const rms = spot.rms_radius?.[f]?.[pw], geo = spot.geo_radius?.[f]?.[pw];
-    // Standard Spot 的 RMS/GEO 以 µm 计；波长设为全部时各波长返回同一个综合值（2024 R1 实测）
+
     cell.innerHTML = `<div class="cap"><b>${esc(fieldLabel(sys, f))}</b>${rms != null ? `<span>RMS ${sig(rms)} µm · GEO ${sig(geo)} µm</span>` : ""}</div>`;
     grid.appendChild(cell);
     const size = Math.min(width, 290);
@@ -637,7 +610,7 @@ function renderMtf(view) {
     <div class="foot">${esc(foot(viz.backend === "rtc" ? "mtf_foot_rtc" : "mtf_foot"))} ${esc(settings)}${mtf.per_field ? `<br>${esc(t("mtf_partial") + (viz.errors?.FftMtf || ""))}` : ""}</div>`;
   const host = $("mtf-plot");
   const head = view.querySelector(".fig-head").offsetHeight;
-  // 54 = 分析页与图框的内外边距；图注在窄栏里会折行，要量 / 54: pane and figure padding; the caption wraps in a narrow pane, so measure it
+
   const W = host.clientWidth, H = Math.max(150, Math.min(520, view.clientHeight - head - view.querySelector(".foot").offsetHeight - 54));
   const [, g] = canvasIn(host, W, H);
   const pad = { l: 46, r: 14, t: 10, b: 38 };
@@ -678,10 +651,6 @@ function niceStep(raw) {
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
 }
 
-// ---------------- 通用折线图 ----------------
-
-// 一张带网格和刻度的折线图；曲线点为 null 时断开。扇形图、场曲和畸变共用
-// one gridded line plot; a null point breaks the curve. Shared by the ray fan, field curvature and distortion
 function linePlot(host, { W, H, xr, yr, curves, xLabel = "", yLabel = "", zeroX = false, zeroY = false }) {
   const [, g] = canvasIn(host, W, H);
   const pad = { l: 52, r: 12, t: yLabel ? 20 : 8, b: 36 };
@@ -723,12 +692,10 @@ function linePlot(host, { W, H, xr, yr, curves, xLabel = "", yLabel = "", zeroX 
 const unitOf = (sys) => (sys.lens_units === "Millimeters" ? "mm" : sys.lens_units);
 const extent = (vals) => { const ok = vals.filter((v) => v != null && isFinite(v)); return ok.length ? [Math.min(...ok), Math.max(...ok)] : [-1, 1]; };
 
-// ---------------- 光线扇图 ----------------
-
 function renderFan(view) {
   const sys = viz.system, fan = viz.ray_fan;
   const colors = waveColors(sys.wavelengths);
-  // 各视场共用纵轴，才能一眼比较视场之间的像差大小 / one vertical range for all fields so they compare at a glance
+
   let half = 0;
   fan.fields.forEach((f) => [f.tangential, f.sagittal].forEach((set) => (set || []).forEach((ys) => ys.forEach((v) => { if (v != null && isFinite(v)) half = Math.max(half, Math.abs(v)); }))));
   half = half > 0 ? Number((half * 1.08).toPrecision(2)) : 1e-3;
@@ -749,8 +716,6 @@ function renderFan(view) {
     }));
   });
 }
-
-// ---------------- 场曲 / 畸变 ----------------
 
 function renderField(view) {
   const sys = viz.system, fp = viz.field_plots;
@@ -778,13 +743,11 @@ function renderField(view) {
   } else $("dist-plot").innerHTML = `<div class="empty">${esc(t("gap", t("dist"), sys.backend) + (viz.errors?.distortion ? ` ${viz.errors.distortion}` : ""))}</div>`;
 }
 
-// ---------------- 指标（按轮次）----------------
-
 function renderMetrics(view) {
   const items = state.metric_items || [];
   const rounds = state.rounds || [];
   if (!items.length) { view.innerHTML = `<div class="empty">${esc(t("metrics_none"))}</div>`; return; }
-  // 当前镜头的值：镜头改过（视图版本不同）或有操作在跑时标为过时 / live values: stale after a lens change or while an op runs
+
   metricsSeen = JSON.stringify([state.metrics, state.metric_items, !!state.progress]);
   const live = state.metrics || { items: {} };
   const slow = new Set(live.slow || []);
@@ -816,8 +779,6 @@ function renderMetrics(view) {
       curves: [...lines.map((v) => ({ x: [x0, x1 === x0 ? x0 + 1 : x1], y: [v, v], color: css("--wait"), dash: [6, 4] })), { x: xs, y: ys, color: css("--accent") }] });
   });
 }
-
-// ---------------- 起点与初筛 ----------------
 
 async function renderStarts(view, pane) {
   let data;
@@ -863,13 +824,11 @@ async function renderStarts(view, pane) {
     <div class="foot">${esc(t("st_foot"))}</div></div>`;
 }
 
-// ---------------- 布局（2D / 3D）----------------
-
 const CAMERA0 = { yaw: -0.62, pitch: 0.32, zoom: 1, panX: 0, panY: 0 };
 const camera = { ...CAMERA0 };
 
 function elements(surfaces) {
-  // 相邻两面之间是玻璃（不是空气、也不是反射镜）就组成一个镜片；胶合面同时属于前后两片
+
   const out = [];
   for (let i = 0; i < surfaces.length - 1; i++) {
     const s = surfaces[i], n = surfaces[i + 1];
@@ -887,8 +846,6 @@ function clashOf(v) {
   return { lines, hit };
 }
 
-// Lens Data 卡：与镜头卡共用一个悬停状态（ldHover 由布局设置）；数值相同不重画，换轮次时数字逐位滚动
-// the Lens Data card shares one hover state with the layout (ldHover is set by it); numbers roll when the round changes
 let ldOpen = true;
 function syncLensDataFold() {
   const card = $("c-ld"), btn = $("ld-toggle");
@@ -909,7 +866,7 @@ function renderLensData(rows) {
   const num = (v) => (v == null ? "" : !isFinite(v) ? "∞" : sig(v, 6));
   const mark = (s, k) => { const v = (s.solves || {})[k]; return !v || ["Fixed", "Automatic", "None"].includes(v) ? "" : v === "Variable" ? "V" : v[0]; };
   const cells = (s) => [num(s.radius), num(s.thickness), num(s.semi_diameter), num(s.conic)];
-  // 表的结构（行、面型、材料、求解标记）不变时只滚动数字 / same structure: only roll the numbers
+
   const shape = JSON.stringify([lang, rows.map((s) => [s.index, s.is_stop, s.type, s.comment, s.material, ...["radius", "thickness", "semi_diameter", "conic", "material"].map((k) => mark(s, k))])]);
   if (host.dataset.shape !== shape) {
     host.dataset.shape = shape;
@@ -1032,7 +989,6 @@ function renderLayout(view) {
     b.hidden = b.dataset.opt === "grid" && dim !== "2d";
   });
 
-  // 所有点用于取景；起点按第一面方向往回延长一段
   const verts = surfs.filter((s) => s.vertex).map((s) => s.vertex);
   const track = verts.length > 1 ? Math.hypot(...verts[verts.length - 1].map((v, k) => v - verts[0][k])) : 10;
   const rays = shown.layout.rays.map((r) => {
@@ -1047,7 +1003,7 @@ function renderLayout(view) {
   let hover = null;
 
   function project(p, yaw, pitch) {
-    // 基准视图：z 向右、y 向上、x 朝向观察者；先绕 y 轴转 yaw，再绕屏幕横轴转 pitch（正交投影）
+
     const u = p[2] - center[2], v = p[1] - center[1], w = p[0] - center[0];
     const u1 = u * Math.cos(yaw) + w * Math.sin(yaw), w1 = -u * Math.sin(yaw) + w * Math.cos(yaw);
     const v2 = v * Math.cos(pitch) - w1 * Math.sin(pitch);
@@ -1060,7 +1016,7 @@ function renderLayout(view) {
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     const g = canvas.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // 填底色而不是清空，导出的 PNG 才有背景
+
     g.fillStyle = css("--plot-bg"); g.fillRect(0, 0, W, H);
     syncTools();
     const yaw = dim === "2d" ? 0 : camera.yaw, pitch = dim === "2d" ? 0 : camera.pitch;
@@ -1071,7 +1027,7 @@ function renderLayout(view) {
     const midU = (Math.max(...P.map((p) => p[0])) + Math.min(...P.map((p) => p[0]))) / 2;
     const midV = (Math.max(...P.map((p) => p[1])) + Math.min(...P.map((p) => p[1]))) / 2;
     const S = (p) => { const [u, v] = project(p, yaw, pitch); return [W / 2 + camera.panX + (u - midU) * scale, H / 2 + camera.panY - (v - midV) * scale]; };
-    // 2D 下屏幕点换回全局 (z, y)
+
     const inv = (x, y) => [(x - W / 2 - camera.panX) / scale + midU + center[2], -(y - H / 2 - camera.panY) / scale + midV + center[1]];
     const at = (z, y) => [center[0], y, z];
     frame = { S, inv, W, H, scale };
@@ -1081,7 +1037,6 @@ function renderLayout(view) {
     const overlaps = (box) => placed.some((b) => b.box[0] < box[2] && box[0] < b.box[2] && b.box[1] < box[3] && box[1] < b.box[3]);
     const line = (pts, close = false) => { g.beginPath(); pts.forEach((p, i) => { const [x, y] = S(p); i ? g.lineTo(x, y) : g.moveTo(x, y); }); if (close) g.closePath(); };
 
-    // 网格（2D）：主格约 90 px，次格 4 或 5 等分；刻度是全局 z、y
     if (dim === "2d" && layoutOpts.grid) {
       const major = niceStep(90 / scale);
       const mant = Math.round(major / Math.pow(10, Math.floor(Math.log10(major) + 1e-9)));
@@ -1103,13 +1058,13 @@ function renderLayout(view) {
       g.textAlign = "right"; g.textBaseline = "bottom"; g.fillText(`${axisH} (${unit})`, W - 6, H - 3);
       g.textAlign = "left"; g.textBaseline = "top"; g.fillText(`${axisV} (${unit})`, 4, 4);
     }
-    // 光轴
+
     if (verts.length > 1) {
       g.strokeStyle = css("--text-3"); g.setLineDash([6, 4]); g.lineWidth = 0.8;
       line([verts[0].map((v, k) => v - (verts[verts.length - 1][k] - verts[0][k]) * 0.3), verts[verts.length - 1].map((v, k) => v + (verts[verts.length - 1][k] - verts[0][k]) * 0.06)]);
       g.stroke(); g.setLineDash([]);
     }
-    // 像面
+
     if (image?.rim) {
       g.strokeStyle = "#e0705f"; g.fillStyle = "#e0705f22"; g.lineWidth = 1.4;
       if (dim === "2d") { line(image.profile_y); g.stroke(); }
@@ -1120,7 +1075,7 @@ function renderLayout(view) {
         line(sq, true); g.fill(); g.stroke();
       }
     }
-    // 光阑等空气中的孔径：画成两段挡光片
+
     surfs.forEach((s) => {
       if (!s.is_stop || !s.profile_y || s === image) return;
       const top = s.profile_y[s.profile_y.length - 1], bot = s.profile_y[0];
@@ -1128,7 +1083,7 @@ function renderLayout(view) {
       g.strokeStyle = css("--text-2"); g.lineWidth = 2;
       line([top, out(top, 1)]); g.stroke(); line([bot, out(bot, -1)]); g.stroke();
     });
-    // 光线（2D 只画子午扇）
+
     g.lineWidth = 1;
     rays.forEach((r) => {
       if (dim === "2d" && r.px !== 0) return;
@@ -1136,7 +1091,7 @@ function renderLayout(view) {
       line(r.pts); g.stroke();
     });
     g.globalAlpha = 1;
-    // 镜片
+
     els.forEach((e, k) => {
       const col = matColor(e.material);
       g.strokeStyle = col; g.fillStyle = col + "33"; g.lineWidth = 1.3;
@@ -1150,19 +1105,19 @@ function renderLayout(view) {
         [e.front, e.back].forEach((s) => { line(s.profile_y); g.stroke(); line(s.profile_x); g.stroke(); });
         g.globalAlpha = 1;
       }
-      // 标签 L1, L2 …（胶合件按片计）
+
       const topF = e.front.profile_y[e.front.profile_y.length - 1], topB = e.back.profile_y[e.back.profile_y.length - 1];
       const [x1, y1] = S(topF), [x2, y2] = S(topB);
-      // 挤在一起的镜片只标不重叠的标签，免得 L3–L6 叠成一团；标签最后统一画，不被后面镜片的填充盖住
+
       const lx = (x1 + x2) / 2, ly = Math.min(y1, y2) - 8, box = [lx - 11, ly - 14, lx + 11, ly];
       if (overlaps(box)) return;
       placed.push({ box, text: `L${k + 1}`, x: lx, y: ly, baseline: "bottom" });
     });
-    // 面号：标在每面下端
+
     if (layoutOpts.labels) {
       surfs.forEach((s) => {
         if (!s.profile_y) return;
-        // 下端出了画布就贴着画布底部（让开刻度和比例尺）
+
         const [x, y0] = S(s.profile_y[0]), y = Math.min(y0 + 4, H - 48);
         const text = `${s.index}`, w = 4 + 6.5 * text.length, box = [x - w / 2, y, x + w / 2, y + 13];
         if (x < 0 || x > W || y < 0 || overlaps(box)) return;
@@ -1175,7 +1130,7 @@ function renderLayout(view) {
       g.fillStyle = p.small ? css("--text-3") : css("--text-2"); g.textBaseline = p.baseline;
       g.strokeText(p.text, p.x, p.y); g.fillText(p.text, p.x, p.y);
     });
-    // 交叠的面描红 / surfaces involved in interference drawn red
+
     if (clash.hit.size) {
       g.strokeStyle = "#e5484d"; g.lineWidth = 2.2;
       surfs.forEach((s) => {
@@ -1184,25 +1139,25 @@ function renderLayout(view) {
         else { line(s.rim, true); g.stroke(); line(s.profile_y); g.stroke(); }
       });
     }
-    // 反射镜
+
     surfs.forEach((s) => {
       if ((s.material || "").toUpperCase() !== "MIRROR" || !s.profile_y) return;
       g.strokeStyle = "#c8ccd4"; g.lineWidth = 2.4; line(s.profile_y); g.stroke();
       if (dim === "3d" && s.rim) { g.lineWidth = 1; line(s.rim, true); g.stroke(); }
     });
-    // 遮挡只标出挡光区域，零件外缘和实体截线保持完整。
+
     g.save();
     g.strokeStyle = css("--accent"); g.lineWidth = 3; g.setLineDash([3, 2]);
     surfs.forEach((s) => (s.obscuration?.[dim === "2d" ? "profile_y" : "rim"] || []).forEach((pts) => { line(pts); g.stroke(); }));
     g.restore();
-    // 悬停的面
+
     const hs = hover != null && surfs.find((s) => s.index === hover);
     if (hs?.profile_y) {
       g.strokeStyle = css("--accent"); g.lineWidth = 2.6;
       line(hs.profile_y); g.stroke();
       if (dim === "3d" && hs.rim) { line(hs.rim, true); g.stroke(); }
     }
-    // 测距（2D）
+
     if (dim === "2d" && ruler) {
       const [ax, ay] = S(at(...ruler.a)), [bx, by] = S(at(...ruler.b));
       g.strokeStyle = css("--accent"); g.fillStyle = css("--accent"); g.lineWidth = 1.5;
@@ -1214,7 +1169,7 @@ function renderLayout(view) {
       const tx = Math.min(Math.max((ax + bx) / 2 + 8, 4), W - g.measureText(text).width - 6), ty = Math.max((ay + by) / 2 - 6, 16);
       g.lineWidth = 3; g.strokeStyle = css("--plot-bg"); g.strokeText(text, tx, ty); g.fillText(text, tx, ty);
     }
-    // 比例尺：正交投影，3D 下表示屏幕平面内的长度
+
     {
       const len = niceStep(110 / scale), px = len * scale, x0 = 46, y0 = H - (dim === "2d" && layoutOpts.grid ? 30 : 18);
       g.strokeStyle = css("--text-2"); g.fillStyle = css("--text-2"); g.lineWidth = 1.5;
@@ -1224,7 +1179,7 @@ function renderLayout(view) {
       const label = `${fmtLen(len, len)} ${unit}`;
       g.strokeText(label, x0 + px / 2, y0 - 3); g.fillText(label, x0 + px / 2, y0 - 3);
     }
-    // 坐标轴小图标
+
     if (dim === "3d") {
       const ox = W - 46, oy = H - 44, L = 22;
       [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]].forEach(([name, d]) => {
@@ -1237,7 +1192,6 @@ function renderLayout(view) {
     }
   }
 
-  // 离光标 8 px 内最近的面（按子午截线，3D 加边缘一圈）
   function surfaceAt(mx, my) {
     let best = null, bestD = 8;
     surfs.forEach((s) => {
@@ -1251,7 +1205,6 @@ function renderLayout(view) {
     return best;
   }
 
-  // 测距端点吸附到 8 px 内的面顶点或截线采样点
   function snapAt(mx, my) {
     let best = null, bestD = 8;
     surfs.forEach((s) => (s.profile_y || []).forEach((p) => {
@@ -1284,15 +1237,10 @@ function renderLayout(view) {
     tip.style.top = `${my + 16 + h > frame.H ? my - h - 10 : my + 16}px`;
   }
 
-  // 布局与 Lens Data 表共用一个悬停状态：指向布局里的面标出表格行，指向表格行高亮布局里的面（借鉴 Optiland GUI 的 SurfaceInteractionState）
-  // the layout and the Lens Data table share one hover state, after the Optiland GUI's SurfaceInteractionState
-  // Lens Data 表在另一张卡里，经 ldHover 接进来 / the table lives in its own card and calls in through ldHover
   const markRow = (index) => $("ld").querySelectorAll("tr[data-surf]").forEach((tr) => tr.classList.toggle("hl", Number(tr.dataset.surf) === index));
   const setHover = (index) => { if (index === hover) return; hover = index; markRow(index); draw(); };
   ldHover = (index) => { if (!drag) setHover(index); };
 
-  // 结构不变（面、截线点数、光线条数都一样）时，镜片与光线从上次画的位置过渡到新位置；只是动画，终点就是导出的坐标
-  // with the same structure, lenses and rays glide from where they were drawn to the new export; animation only, it ends on the export
   const GEO = ["vertex", "profile_y", "profile_x", "rim"];
   const geomKey = JSON.stringify([dim, surfs.map((s) => [s.index, ...GEO.map((k) => (!s[k] ? 0 : k === "vertex" ? 1 : s[k].length))]), rays.map((r) => [r.field, r.px, r.pts.length])]);
   const target = { surfs: surfs.map((s) => Object.fromEntries(GEO.map((k) => [k, s[k]]))), rays: rays.map((r) => r.pts) };
@@ -1310,7 +1258,7 @@ function renderLayout(view) {
   if (prev && prev.key === geomKey && !reduceMotion && !surfs.some((s) => s.obscuration)) {
     blend(prev, 0);
     const t0 = performance.now();
-    // rAF 的时间戳可能早于 t0：进度夹到 [0, 1]，否则缓动会外推 / rAF stamps can precede t0: clamp the progress
+
     const step = (now) => {
       const k = Math.min(1, Math.max(0, (now - t0) / 700));
       blend(prev, 1 - Math.pow(1 - k, 4));
@@ -1327,7 +1275,7 @@ function renderLayout(view) {
   const pos = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   canvas.oncontextmenu = (e) => e.preventDefault();
   canvas.onpointerdown = (e) => {
-    // 2D：左键平移，Shift 或右键测距；3D：左键旋转，Shift 或右键平移
+
     const alt = e.shiftKey || e.button === 2;
     const measure = dim === "2d" && alt;
     drag = { x: e.clientX, y: e.clientY, moved: false, measure, pan: !measure && (dim === "2d" || alt) };
@@ -1361,7 +1309,7 @@ function renderLayout(view) {
     draw();
   };
   canvas.onpointerup = () => {
-    // 不拖动的单击清掉测距线
+
     if (drag && !drag.moved && !drag.measure && ruler) { ruler = null; draw(); }
     if (drag?.measure && !drag.moved) { ruler = null; draw(); }
     drag = null; canvas.classList.remove("panning", "measuring");
@@ -1369,7 +1317,7 @@ function renderLayout(view) {
   canvas.onpointerleave = () => { if (drag) return; readout.textContent = ""; tip.hidden = true; setHover(null); };
   canvas.onwheel = (e) => {
     e.preventDefault();
-    // 以光标为中心缩放：光标下的点缩放前后不动
+
     const old = camera.zoom;
     camera.zoom = Math.max(0.3, Math.min(200, old * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
     const f = camera.zoom / old, [mx, my] = pos(e), cx = mx - frame.W / 2, cy = my - frame.H / 2;
@@ -1398,9 +1346,6 @@ function renderLayout(view) {
   renderLayout.ro.observe(stage);
 }
 
-
-// ---------------- 非序列 ----------------
-
 function nscColor(o, mats) {
   if (o.kind === "source") return "#e5a00d";
   if (o.kind === "detector") return "#e0705f";
@@ -1417,7 +1362,7 @@ function renderNscLayout(view) {
   const data = new Map((viz.object_data || []).map((o) => [o.index, o]));
   const vpText = (vp) => (!vp || vp.model === "None" ? "—" : [vp.dll || vp.model, vp.mean_path != null ? `mfp ${sig(vp.mean_path, 4)}` : "", ...Object.entries(vp.params || {}).map(([k, v]) => `${k} ${sig(v, 4)}`)].filter(Boolean).join(" · "));
   const title = roundShown === "live" ? `${t("live")} · ${viz.lens || ""}${viz.dirty ? ` · ${t("live_unsaved")}` : ""}` : t("select_round", roundShown);
-  // 只列改过默认设置的面：反射/吸收、膜层、面散射
+
   const faceText = (d) => (d?.faces || []).filter((f) => f.is !== "default" || f.coating || f.profile || f.scatter?.model !== "none").map((f) => `${t("face_word")} ${f.face}: ${[
     f.is !== "default" ? t("face_is")[f.is] || f.is : "", f.coating || "", f.profile ? `profile ${f.profile}` : "",
     f.scatter && f.scatter.model !== "none" ? [f.scatter.model, f.scatter.fraction != null ? sig(f.scatter.fraction, 3) : "", f.scatter.reflect || f.scatter.transmit || f.scatter.dll || ""].filter(Boolean).join(" ") : ""].filter(Boolean).join(" · ")}`).join("; ") || "—";
@@ -1470,7 +1415,7 @@ function renderNscLayout(view) {
       });
       if (o.point) { const [x, y] = S(o.point); g.fillStyle = col; g.beginPath(); g.arc(x, y, 4, 0, 2 * Math.PI); g.fill(); }
     });
-    // 物体注释标在轮廓右上角 / comments at each outline's top right
+
     g.font = `11px ${css("--mono")}`; g.fillStyle = css("--text-2"); g.textAlign = "left"; g.textBaseline = "bottom";
     objs.forEach((o) => {
       const pts = lines(o).flat().concat(o.point ? [o.point] : []);
@@ -1524,9 +1469,6 @@ function renderDetectors(view) {
   });
 }
 
-// ---------------- 轮次 ----------------
-
-// 这一轮谁算的：rtc 轮次标 rtc，复测过的再标 OpticStudio 复测（数值已换成 OpticStudio 的）/ who computed a round
 function roundSource(r) {
   if (r.backend !== "rtc") return "";
   if (r.confirmed_by == null) return `<span class="tag">${esc(t("tag_rtc"))}</span>`;
@@ -1605,11 +1547,11 @@ function renderGate() {
   const open = GATES.has(state.current) && ["waiting", "blocked"].includes(step?.status);
   const g = state.gate || { demand: null, model: null };
   if (!open || (!g.demand && !g.model)) {
-    // 刚确认过的卡收成两行、转绿，停留片刻再收起 / a just-confirmed card stays folded and green for a moment
+
     if (el.classList.contains("signed") && Date.now() - signedAt < 4000) return;
     el.hidden = true; el.innerHTML = ""; el.className = "card gate"; gateKey = null; return;
   }
-  // 内容没变就不重画：重画会清掉用户正在打的备注 / redraw only on a change, or the note being typed is lost
+
   const key = JSON.stringify([g, state.revisions, lang]);
   if (key === gateKey) return;
   gateKey = key;
@@ -1619,7 +1561,7 @@ function renderGate() {
   if (g.demand) {
     const d = g.demand;
     fact("fk_demand", esc(d.summary));
-    // 判定的真实含义在脚本里：列出每个脚本的说明，没写说明的标出来 / what each script check measures, missing ones marked
+
     if (d.check_scripts?.length) fact("fk_checks", d.check_scripts.map((c) => `<code>${esc(c.id)}</code> ${c.doc ? esc(c.doc) : `<i class="pend"></i>${esc(t("gate_no_doc"))}`}`).join("<br>"));
     if (d.weak_basis.length) fact("fk_weak", d.weak_basis.map((w) => `<i class="pend"></i><code>${esc(w.id)}</code> ${esc(JSON.stringify(w.bound))} · ${esc(w.source || "—")}`).join("<br>"));
     if (d.missing_source.length) { ready = false; fact("fk_missing", esc(t("gate_missing", d.missing_source.join(", "))), "bad"); }
@@ -1631,7 +1573,7 @@ function renderGate() {
     if (m.reach_blocking?.length) fact("fk_reach", esc(t("gate_reach", m.reach_blocking.map((b) => `${b.id} ×${b.multiple === "inf" ? "∞" : sig(b.multiple, 3)}`).join(", "))), "bad");
     const todo = [];
     if (!m.rebuild_reason && m.rebuild_required) { ready = false; todo.push(t("gate_no_rebuild")); }
-    // 没有起型检索记录只提示、不禁用确认：用户可以接受一个没有比较过的起点 / shown, not blocking: the user may accept an uncompared start
+
     if (m.exploration_missing) fact("fk_search", esc(t("gate_no_search")), "bad");
     if (!m.shown_sha) { ready = false; todo.push(t("gate_old")); }
     if (todo.length) fact("fk_todo", todo.map(esc).join("<br>"), "bad");
@@ -1672,22 +1614,17 @@ function renderGate() {
   });
 }
 
-// ---------------- 判定圆环 ----------------
-
 const boundText = (b) => (!b ? "" : "equals" in b ? `= ${sig(b.equals, 4)}${b.tol ? ` ± ${sig(b.tol, 3)}` : ""}`
   : [b.min != null ? `≥ ${sig(b.min, 4)}` : "", b.max != null ? `≤ ${sig(b.max, 4)}` : ""].filter(Boolean).join(" · "));
 const fmtVal = (v) => (v == null ? "–" : Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(2) : sig(v, 4));
 const liveItems = () => state?.metrics?.items || {};
-// 一项的单位：目录条目由后端写好 pick 与所选标量的单位，其余用需求单写的单位
-// a catalog entry carries its pick and that scalar's unit from the backend; other items use the demand's unit
+
 const unitOfItem = (m) => {
   const e = liveItems()[m.id];
   if (!e?.metric_id) return m.unit;
   return e.pick ? e.unit : (e.scalar_units?.value ?? e.unit ?? m.unit);
 };
 
-// 圆环与需求卡的条目：需求里带判定的条目在前，用户追加的只看不判定的目录指标在后
-// gauges and the need card: checked demand items first, then the display-only catalog metrics the user added
 function judgeItems() {
   const items = (state?.metric_items || []).map((m) => ({ ...m, display: false }));
   const known = new Set(items.map((m) => m.id));
@@ -1698,8 +1635,6 @@ function judgeItems() {
   return items;
 }
 
-// 实时帧里的条目是否过时：每项带自己的视图版本，与这一帧的版本不同就是旧值；旧格式在运行中一律算旧
-// an entry is stale when its own view differs from the frame's; older files count everything stale while running
 function staleEntry(e) {
   const live = state.metrics || {};
   if (!e) return true;
@@ -1707,8 +1642,6 @@ function staleEntry(e) {
   return e.view !== live.view || !!state.progress;
 }
 
-// 一条在选中对象上的值与未达量：当前镜头取后台测的值（metrics.json），轮次取账本记录；未达量都是后台算好的
-// an item's value and shortfall for the selection: live from metrics.json, a round from the ledger; shortfalls come from the daemon
 function itemAt(id, key) {
   if (key === "live") {
     const e = liveItems()[id];
@@ -1737,8 +1670,7 @@ function renderJudge() {
   }
   host.querySelectorAll(".gauge").forEach((el) => {
     const it = itemAt(el.dataset.id, key), display = el.classList.contains("display");
-    // 圆环填充 1/(1+3·未达量)：达成为满圈；只看的条目和没有未达量（旧账本、未测）时画一半、用主色
-    // fill 1/(1+3·shortfall); half and gold for display-only items and when the shortfall is unknown
+
     const frac = display || it.gap == null ? 0.5 : 1 / (1 + 3 * it.gap);
     const fill = el.querySelector(".fill");
     fill.setAttribute("stroke-dashoffset", 213.6 * (1 - frac));
@@ -1752,9 +1684,6 @@ function renderJudge() {
   });
 }
 
-// ---------------- 需求卡：曲线、表格或各轮趋势 ----------------
-
-// 没点选时取当前未达最多的一条 / without a pick, the item furthest from its bound now
 function needItem() {
   const items = judgeItems();
   if (!items.length) return null;
@@ -1764,7 +1693,6 @@ function needItem() {
   return items.slice().sort((a, b) => (itemAt(b.id, key).gap ?? -1) - (itemAt(a.id, key).gap ?? -1))[0];
 }
 
-// 曲线与表格只有当前镜头的目录结果里有；轮次的完整结果在证据目录，窗口只画各轮的标量 / curves exist for the live lens only
 let needMode = null;
 function needViews(m) {
   const e = selected() === "live" ? liveItems()[m.id] : null;
@@ -1825,19 +1753,14 @@ function needCanvas() {
   return [g, W, H];
 }
 
-// 界限线：需求的界限（equals 带容差时画两条）/ the demand's bound lines
 const boundLines = (b) => (!b ? [] : "equals" in b ? [b.equals - (b.tol || 0), b.equals + (b.tol || 0)].filter((v, k, a) => a.indexOf(v) === k) : [b.min, b.max].filter((v) => v != null));
 
-// 目录指标的曲线组（curve 形态）：每组 x 与若干条 y；scatter 画点；判定标量与 y 同单位时画界限线，
-// MTF 判定频率画竖线。窗口只画导出的数据
-// a catalog curve result: series of x with named y arrays; scatter as dots; bound lines when the judged scalar shares
-// the y unit; a vertical line at the MTF judging frequency. The window draws exported data only
 function drawCurve(m, e) {
   const [g, W, H] = needCanvas();
   if (!g) return;
   const series = e.series || [];
   const curves = [];
-  // 衍射极限不占颜色序号，第一条视场曲线用主色 / the diffraction limit takes no colour slot
+
   let slot = -1;
   series.forEach((s) => { const isDiff = /diff/i.test(s.description || s.name || ""); if (!isDiff) slot += 1; const si = slot; Object.entries(s.y || {}).forEach(([name, ys]) => {
     curves.push({ x: s.x || [], y: ys || [], scatter: s.render === "scatter", label: [s.name || s.description, Object.keys(s.y).length > 1 ? name : ""].filter(Boolean).join(" · "),
@@ -1877,7 +1800,7 @@ function drawCurve(m, e) {
     g.stroke(); g.setLineDash([]);
   });
   g.restore();
-  // 图例：曲线不多时写在左上 / a legend at the top left when there are few curves
+
   if (curves.length > 1 && curves.length <= 8) {
     g.font = `10px ${css("--font")}`; g.textAlign = "left"; let lx = ox + 6;
     curves.forEach((c) => {
@@ -1888,7 +1811,6 @@ function drawCurve(m, e) {
   }
 }
 
-// 目录指标的表格（table 形态）：列取各行共有的简单值 / a catalog table: columns are the rows' simple values
 function drawTable(e) {
   const host = $("need").querySelector(".need-table");
   const rows = e.table?.rows || [];
@@ -1947,10 +1869,6 @@ $("need-mode").addEventListener("click", (e) => {
   renderNeed();
 });
 
-// ---------------- 指标目录与追加选择 ----------------
-
-// 目录与保存都经后台进程；优化占着它时会失败（BUSY 等），未保存的选择留在窗口里，空闲后自动再存
-// listing and saving go through the daemon; while it is busy the unsaved selection stays here and is saved once idle
 let catalog = null;
 let draft = null;
 let draftPending = false;
@@ -2094,7 +2012,7 @@ function renderTimeline() {
 function selectAt(i) {
   const items = timelineItems();
   if (!items[i]) return;
-  // 选最后一个刻度就回到跟随最新 / picking the last tick follows the latest again
+
   const next = i === items.length - 1 ? null : items[i].key;
   if (next === pinnedRound) return;
   pinnedRound = next;
@@ -2120,18 +2038,16 @@ $("gauges").addEventListener("click", (e) => {
   renderJudge(); renderNeed();
 });
 
-// ---------------- 轮询与事件 ----------------
-
 async function poll() {
   try {
-    // 最小化时浏览器会放慢定时器，告诉服务端窗口只是隐藏了，命令行不必再开一个 / hidden, not closed
+
     const next = await api("state", document.hidden ? { hidden: "1" } : {});
     const text = JSON.stringify(next);
     if (text !== stateText) {
       state = next; stateText = text;
       lang = next.lang === "en" ? "en" : "zh";
       document.documentElement.lang = lang;
-      // 选中的轮次已不在账本里（重建任务等）：回到跟随 / a pinned round gone from the ledger: follow again
+
       if (typeof pinnedRound === "number" && !roundOf(pinnedRound)) pinnedRound = null;
       if (pinnedRound === "live" && next.live == null) pinnedRound = null;
       renderArc(); renderNotes(); renderTabs(); renderTimeline(); renderJudge(); renderNeed();
@@ -2141,26 +2057,24 @@ async function poll() {
     renderGate();
     retryDraft();
   } catch (e) {
-    // 服务重启后沿用同一端口和令牌，继续轮询就能重连 / a restarted service keeps the port and token: keep polling
+
     $("mode-chip").textContent = e instanceof TypeError ? t("disconnected") : e.message;
   }
   setTimeout(poll, POLL_MS);
 }
 
-// 用户关掉窗口：告诉服务，之后的命令不再自动重开，直到需要用户看的节点；刷新时页面马上又会轮询，标记随即去掉
-// the user closed the window: later commands leave it closed until the user has to look; a reload polls again at once
 window.addEventListener("pagehide", (e) => {
   if (e.persisted || !JOB) return;
   try {
     fetch(`/api/closed?job=${encodeURIComponent(JOB)}`, { method: "POST", keepalive: true, headers: { "X-Saos-Token": TOKEN } });
-  } catch { /* 服务不在时什么也做不了 */ }
+  } catch {  }
 });
 
 panes.forEach((pane, i) => {
   pane.tabs.addEventListener("click", (e) => {
     const b = e.target.closest("[data-tab]");
     if (!b || b.dataset.tab === pane.tab) return;
-    // 选了另一栏正在看的标签：两栏互换 / picking the tab the other pane shows swaps them
+
     const other = panes[1 - i];
     if (other.tab === b.dataset.tab) other.tab = pane.tab;
     pane.tab = b.dataset.tab;
@@ -2183,18 +2097,17 @@ document.addEventListener("keydown", (e) => {
 });
 $("notice-close").addEventListener("click", async () => {
   $("notice").hidden = true;
-  try { await api("notice", {}, { message: "" }); } catch { /* 下次轮询再显示 */ }
+  try { await api("notice", {}, { message: "" }); } catch {  }
 });
 $("dim-seg").addEventListener("click", (e) => {
   const b = e.target.closest("[data-dim]");
   if (!b || b.disabled) return;
   dim = b.dataset.dim;
   $("dim-seg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-  // 2D 与 3D 用的坐标可能不同（折转系统的 2D 换到剖面平面），整体重画 / 2D may use the section frame: redraw from scratch
+
   renderLens(true);
 });
-// 卡片尺寸变了就重画画布：窗口缩放、Lens Data 折叠、确认单出现都会改尺寸，首次绘制时布局也可能还没定
-// redraw canvases when their cards resize: window resize, folding Lens Data, a gate appearing; the first draw may precede layout
+
 let anaResize = null;
 const sized = new ResizeObserver((entries) => {
   if (!state) return;
@@ -2203,7 +2116,7 @@ const sized = new ResizeObserver((entries) => {
     else if (e.target.id === "arc") renderArc();
     else if (e.target.id === "track") renderTimeline();
     else if (e.target.id === "lens") renderLayout.redraw?.();
-    // 看的是卡而不是内层 pane：滚动条的出现不改变卡的尺寸，不会反复重画 / the card, not the pane: a scrollbar appearing does not resize it
+
     else { clearTimeout(anaResize); anaResize = setTimeout(() => renderAna(true), 150); }
   });
 });

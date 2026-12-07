@@ -1,5 +1,3 @@
-"""重放 OpticStudio 折叠镜头的原生坐标断点求解和 CODE V 终点的向导评价。"""
-
 import json
 from pathlib import Path
 

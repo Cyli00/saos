@@ -77,7 +77,6 @@ def rank(residual, models, *, cumulative=True, rcond=1e-12):
             m.current_slope = _vector(m.current_slope, "current_slope")
             if len(m.current_slope) != m.slope_factor.shape[0]:
                 raise ValueError("current_slope length differs from slope_factor")
-    # 一次分解复用于所有选择轮次；不在每轮重新做 SVD。
     inverses = {m.surface: np.linalg.pinv(m.jacobian, rcond=rcond) for m in remaining}
     nominal_norm = float(np.linalg.norm(original))
     current = original.copy()
@@ -96,7 +95,6 @@ def rank(residual, models, *, cumulative=True, rcond=1e-12):
             table.append({"surface": m.surface, "unconstrained_factor": factor,
                           "usable_fraction": fraction, "improvement_factor": factor*fraction,
                           "step": (free_step*fraction).tolist()})
-        # 精确并列时选择后遇到的候选，使并列处理保持确定。
         winner = max(range(len(table)), key=lambda i: (table[i]["improvement_factor"], i))
         rounds.append(table)
         best = table[winner]

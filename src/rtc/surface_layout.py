@@ -1,4 +1,2 @@
-"""基础面参数行宽度与变长系数区的列号。"""
-
 ROW = 51
 BASIS, RADIUS, OFFSET_X, OFFSET_Y, EXTRAPOLATE, OBSCURATION, COUNT, COEFF = range(ROW, ROW + 8)

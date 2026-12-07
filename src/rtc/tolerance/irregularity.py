@@ -1,10 +1,7 @@
-"""用公差表的 Fringe/Standard Zernike 系数更新单个原生矢高面。"""
-
 import math
 
 
 def apply_zernike(surface, row, value, wave, coefficients=None):
-    """写入一组灵敏度或蒙特卡罗矢高系数。显式系数使用镜头长度单位。"""
     if row.op not in ("TEXI", "TEZI"):
         raise ValueError("expected TEXI or TEZI")
     fringe = row.op == "TEXI"
@@ -53,13 +50,11 @@ IRREGULAR = {"TSDX": 1, "TSDY": 2, "TSTX": 3, "TSTY": 4, "TIRX": 4, "TIRY": 3}
 
 
 def apply_irregular(surface, row, value, wave, angle=None, *, reset=False):
-    """写入面位姿或不规则度。灵敏度首次写入清空名义系数，蒙特卡罗保留名义系数。"""
     op = row.op
     if op not in IRREGULAR and op != "TIRR":
         raise ValueError("expected a surface tilt, decenter or irregularity operand")
     if surface.type not in ("STANDARD", "IRREGULA"):
         raise NotImplementedError(f"{op} on {surface.type} requires a composite add-on surface")
-    # 原生灵敏度的 MIN 存档在既有 Irregular 面上保留整份名义位姿。
     if reset and surface.type == "IRREGULA" and op in IRREGULAR and value == row.minimum != row.maximum:
         return
     if op in ("TIRX", "TIRY"):

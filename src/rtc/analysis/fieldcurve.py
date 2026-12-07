@@ -1,5 +1,3 @@
-"""场曲与畸变。轴向焦移和像高单位为 mm，畸变以百分数表示。"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -31,7 +29,6 @@ def _chief(system, hx, hy):
 
 
 def smia_rectangles(system, reference, half_width, aspect):
-    """在方向斜率平面上取矩形的六条主光线，返回各矩形的 SMIA-TV 百分比。"""
     x, y = np.meshgrid([-1., 0., 1.], [-1., 1.], indexing="ij")
     grid = np.stack((x, y*aspect), axis=-1)
     width = np.atleast_1d(half_width)
@@ -45,7 +42,6 @@ def smia_rectangles(system, reference, half_width, aspect):
 
 
 def differential_focus(system, hx, hy):
-    """返回每个场点沿 Px、Py 微移光线与主光线最接近平面的轴向焦移。"""
     hx, hy = np.broadcast_arrays(np.atleast_1d(hx), np.atleast_1d(hy))
     rays = trace(system, [0., .001, 0.], [0., 0., .001], hx.ravel()[:, None], hy.ravel()[:, None])
     slopes = np.column_stack((rays.l[:, -1], rays.m[:, -1])) / rays.n[:, -1, None]
@@ -60,7 +56,6 @@ def differential_focus(system, hx, hy):
 
 
 def coddington_focus(system, hx, hy):
-    """旋转对称二次曲面在主光线上的解析弧矢、子午焦移。适用于无穷远角度物场和子午截面。"""
     if system.has_pose:
         raise NotImplementedError("Coddington focus on posed systems requires transporting the principal meridians between surfaces")
     if system.finite_object or any(it.type != "STANDARD" for it in system.items):
@@ -105,11 +100,6 @@ def coddington_focus(system, hx, hy):
 
 def field_curvature_distortion(lens, *, wave=0, scan="+y", distortion="f_tan_theta", method="differential",
                                ignore_vignetting=True, aspect=1.):
-    """按场角以 101 点扫描，返回每个波长的曲线。支持 F-tanθ、F-θ 及前缀 calibrated_ 的校准形式。
-
-    smia_tv 以视场 1 为参考、aspect 为高宽比。differential 与分析窗口相同；coddington 计算无穷小光束的焦移。
-    Coddington 仅支持共轴系统，differential 支持倾斜和偏心系统。
-    """
     if scan not in ("+x", "-x", "+y", "-y") or method not in ("differential", "coddington"):
         raise ValueError("invalid scan or focus method")
     if distortion not in ("f_theta", "f_tan_theta", "calibrated_f_theta", "calibrated_f_tan_theta", "smia_tv"):

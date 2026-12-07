@@ -1,5 +1,3 @@
-"""扰动处方、调整补偿器并计算评价函数和 RSS。"""
-
 import copy
 from dataclasses import dataclass, replace
 import math
@@ -17,7 +15,6 @@ from .roll import roll_layout
 
 
 def plan(lens, rows=None):
-    """按编辑器顺序解析测试波长、分布及补偿器。保留原始行号。"""
     entries, controls = [], []
     wave = lens.active_wavelengths[lens.primary_wave-1][0]
     distribution = None
@@ -44,7 +41,6 @@ def plan(lens, rows=None):
 
 
 def focus_error(lens):
-    """近轴边缘光线在像面所需的轴向焦移，镜头单位。"""
     system = OpticalSystem(lens)
     marginal, _ = paraxial(system)
     height, slope, _ = marginal[-1]
@@ -129,7 +125,6 @@ def _setting(lens, row):
 
 def evaluate(lens, changes=(), *, criterion=None, compensation="paraxial", controls=(), reference=None, cycles=5,
              absolute_compensators=False, monte_carlo=False, optimized_nominal=None):
-    """返回已补偿的评价值、各补偿器的偏移及新处方；原处方不变。"""
     criterion = criterion or Criterion()
     changes = list(changes)
     base = lens
@@ -214,7 +209,6 @@ class Sensitivity:
 
 
 def sensitivity(lens, rows=None, *, criterion=None, compensation="paraxial", change="linear", cycles=5, save=None):
-    """逐项重置并计算两端。save 可传目录或 (编号, min/max, 镜头) 回调；缺省仅返回数值。"""
     criterion = criterion or Criterion()
     if isinstance(criterion, Criterion) and criterion.fields != "user" and criterion.kind not in ("merit", "boresight"):
         from ..tools import update_editor
@@ -253,7 +247,6 @@ def sensitivity(lens, rows=None, *, criterion=None, compensation="paraxial", cha
 
 
 def summarize_sensitivity(nominal, rows, *, higher_is_better, change):
-    """对两个端点的平方变化取平均，再按 RSS 合成。"""
     worst = [(r.index, side, e.change) for r in rows for side, e in (("min", r.minimum), ("max", r.maximum))
              if e.change is not None]
     worst.sort(key=lambda e: e[2], reverse=not higher_is_better)

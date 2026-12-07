@@ -1,5 +1,3 @@
-"""逐列回放 OpticStudio 镀膜角度与波长扫描。"""
-
 import json
 from pathlib import Path
 

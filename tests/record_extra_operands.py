@@ -1,5 +1,3 @@
-"""在两个标准案例及其非球面变体上记录扩展参数、材料和成像指标。"""
-
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory

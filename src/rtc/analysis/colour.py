@@ -1,5 +1,3 @@
-"""横向色差、纵向像差和色焦移。"""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -32,14 +30,12 @@ def _focus(system, zone):
 
 
 def longitudinal_aberration(lens):
-    """返回归一化光瞳坐标、各波长纵向像差（mm）。窗口的首个实光线采样在 Py=0.005。"""
     _, systems = selection(lens, 0, 0)
     pupil = np.arange(101)/100.
     return pupil, {w: _focus(s, np.maximum(pupil, .005)) for w, s in systems.items()}
 
 
 def chromatic_focal_shift(lens):
-    """返回 121 个波长（µm）及相对主波长的近轴焦移（mm）。"""
     primary = OpticalSystem(lens)
     waves = [um for um, _ in primary.lens.active_wavelengths]
     um = np.linspace(min(waves), max(waves), 121)
@@ -48,7 +44,6 @@ def chromatic_focal_shift(lens):
 
 
 def lateral_color(lens, *, all_wavelengths=False, real=True, show_airy=True):
-    """返回相对场高、各波长对主波长的 y 向色差（µm）或最长减最短波长的色差，以及艾里半径（µm）。"""
     require_focal(lens)
     _, systems = selection(lens, 0, 0)
     field = np.arange(101)/100.

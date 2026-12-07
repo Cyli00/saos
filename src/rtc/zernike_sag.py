@@ -1,5 +1,3 @@
-"""用笛卡尔角谐波和径向三项递推求 Zernike 面形，在瞳心也有解析梯度。"""
-
 import math
 
 import numpy as np
@@ -53,7 +51,6 @@ def _radial(k, m, t):
 
 
 def annular_recurrence(epsilon):
-    """在环带上对 t^m 权重正交化；Gauss 求积精确覆盖 80 项所需的最高多项式次数。"""
     nodes, weights = np.polynomial.legendre.leggauss(24)
     t = (1 + nodes) * (1 - epsilon**2) / 2 + epsilon**2
     table = np.zeros((13, 7, 3))

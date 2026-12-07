@@ -1,12 +1,9 @@
-"""几何能量与几何 MTF 的公开 ZOS-API 录入。"""
-
 from __future__ import annotations
 
 from record_rays import DEST, _analysis, _save
 
 
 def record_energy(zos, lens, case, text_path):
-    """在已打开的单实例中录入几何能量、MTF 的分析曲线和评价函数。"""
     results, operands = [], []
     waves = list(range(1, len(lens.active_wavelengths) + 1))
     for name in ("GeometricEncircledEnergy", "GeometricMtf", "GeometricMtfvsField"):

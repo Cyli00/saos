@@ -23,11 +23,8 @@ FIELD_KEYS = {"XAN": ("angle", "x"), "YAN": ("angle", "y"), "XOB": ("object_heig
               "XIM": ("paraxial_image_height", "x"), "YIM": ("paraxial_image_height", "y")}
 APERTURE_KEYS = {"EPD": "entrance_pupil_diameter", "FNO": "image_f_number", "NAO": "object_na", "NA": "image_na"}
 VIGNETTING = ("VUX", "VLX", "VUY", "VLY")
-# 非球面系数 A…J 依次是 r^4…r^20；偶次非球面 par2…par8 是 r^4…r^16
 ASPHERE = {"A": 2, "B": 3, "C": 4, "D": 5, "E": 6, "F": 7, "G": 8, "H": 9, "J": 10}
-# 物距不小于这个值按无穷远（库里写作 0.1e11 或 9.99e10）
 INFINITE_OBJECT = 1e9
-# 认识、但转换时不带过去的命令：优化控制（CCY/THC/KC）与 CODE V 的渐晕系数、通光口径
 CONTROLS = {"CCY", "THC", "KC"}
 
 
@@ -160,13 +157,11 @@ def parse(text: str, name: str = "") -> dict[str, Any]:
                     surface["pim"] = True
                 elif key == "ASP":
                     surface["asphere"] = {}
-                # CON 只表示二次曲面，系数由随后的 K 给出
             elif phase == "surfaces" and surface is not None and key == "K" and len(args) == 1:
                 surface["conic"] = float(args[0])
             elif phase == "surfaces" and surface is not None and key in ASPHERE and len(args) == 1 and surface["asphere"] is not None:
                 surface["asphere"][key] = float(args[0])
             elif phase == "surfaces" and key in ("IC", "CUF") and [a.upper() for a in args] in (["YES"], ["0.0"]):
-                # 103 个非球面都写 IC Yes; CUF 0.0；含义未核实，只认这组取值
                 data["not_converted"].append(" ".join(cmd))
             elif key in CONTROLS:
                 data["not_converted"].append(" ".join(cmd))
@@ -179,7 +174,6 @@ def parse(text: str, name: str = "") -> dict[str, Any]:
             elif key == "ZOO":
                 _zoo(data, cmd, where)
             elif key == "AFI" and len(args) == 1:
-                # 无焦像空间：CODE V 用焦距为该值的理想透镜成像（见 README）
                 data["afocal_image"] = float(args[0])
             else:
                 data["unrecognized"].append(" ".join(cmd))
@@ -210,7 +204,6 @@ def _zoo(data: dict[str, Any], cmd: list[str], where: str) -> None:
     elif key in VIGNETTING and re.fullmatch(r"F\d+", target):
         zoom["vignetting"].setdefault(key, {})[int(target[1:])] = _floats(rest[1:], where)
     elif key in ("PIM", "THC", "CCY", "RSL"):
-        # 每个位置的像距求解开关与优化控制；位置的像距已由 ZOO THI 写明
         data["not_converted"].append(" ".join(cmd))
     else:
         data["unrecognized"].append(" ".join(cmd))
@@ -253,7 +246,6 @@ def problems(data: dict[str, Any]) -> list[str]:
         out.append(f"光阑面数为 {len(stops)}")
     if data["zoom"] is not None:
         n = len(data["surfaces"])
-        # THI 的 S0 是物距、S(n+1) 是像面离焦；CUY 只用于 S1…Sn
         bad = [k for k in data["zoom"]["thickness"] if not 0 <= k <= n + 1] + [k for k in data["zoom"]["curvature"] if not 1 <= k <= n]
         if bad:
             out.append(f"ZOO 引用了不存在的面 {bad}")
@@ -344,7 +336,6 @@ def paraxial(data: dict[str, Any], position: int | None = None) -> dict[str, Any
     elif fields["type"] == "object_height":
         out["object_height"] = peak
     if obj < INFINITE_OBJECT:
-        # 物面到最后一面的矩阵 [[a, a·t0 + b], [c, c·t0 + d]]；再走约化距离 t1 后 B = 0 处成像，此时 A 是横向放大率
         t1 = -(a * obj + b) / (c * obj + d) if c * obj + d else math.inf
         out["image_distance"] = t1 * surfaces[-1].n_after
         out["magnification"] = a + t1 * c if math.isfinite(t1) else math.inf
@@ -423,14 +414,12 @@ def to_prescription(data: dict[str, Any], *, position: int | None = None, materi
         elif s["conic"]:
             item["conic"] = s["conic"]
         if s["pim"] and data["afocal_image"] is None:
-            # PIM：近轴像距求解，即像面上近轴边缘光线高度为零；无焦像空间没有近轴像，保留原厚度
             item["solves"] = {"thickness": {"type": "marginal_ray_height", "height": 0.0, "zone": 0.0}}
         surfaces.append(item)
     if missing:
         raise _bad(f"{data['name']} 有材料需要在 materials 里指定（不自动替换）：{missing}", materials=missing)
     image = g["image"]
     if image["thickness"]:
-        # SI 的厚度是相对近轴像面的离焦，与 OpticStudio 自带转换器一样用一个虚设面表示
         surfaces.append({"radius": math.inf, "thickness": image["thickness"], "comment": "CODE V SI thickness (defocus)"})
     vendors = sorted({m["vendor"] for s in g["surfaces"] for m in [material(s["token"], data["private"])] if m["kind"] == "catalog"})
     fields = g["fields"]

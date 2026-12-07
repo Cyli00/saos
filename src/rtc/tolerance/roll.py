@@ -1,5 +1,3 @@
-"""以球心为轴心、以对面通光孔径两侧轴向跳动之差为输入的滚动公差。"""
-
 import copy
 import math
 
@@ -93,10 +91,6 @@ def _rolled(lens, row, tir, aperture, azimuth):
 
 
 def roll(lens, row, value, *, angle=None):
-    """球面组的 TRLX、TRLY、TRLR；value 为 mm，径向方位角以 +X 为 0°，灵敏度取 +Y。
-
-    最大端点使用同一行最小端点求解后的读面半口径。给出 angle 表示独立的 Monte Carlo 扰动。
-    """
     first, last, pivot = row.int1, row.int2, row.int3
     if row.op not in ("TRLX", "TRLY", "TRLR") or not (1 <= first < last < len(lens.surfaces)-1 and pivot in (first, last)):
         raise ValueError("roll requires a physical surface group and an endpoint pivot")

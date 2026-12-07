@@ -1,5 +1,3 @@
-"""分区二元面、波带片和曲面 Fresnel 的真机网格、三色实光线、光程及设计变量。"""
-
 import json
 from pathlib import Path
 
@@ -75,7 +73,6 @@ def test_zoned_rays_phase_sag_and_focus(zoned_lens):
             if wave == primary.lens.primary_wave and (surface == 1 or "sphs" in data):
                 expected = np.array(data["plen"])[field[rays[:, 0] == wave]]
                 np.testing.assert_allclose(block.opl[:, -1]-block.opl[:, 0], expected, rtol=0, atol=1e-9)
-
 
 
 def test_zoned_design_variables_move_rays_and_path(zoned_lens):

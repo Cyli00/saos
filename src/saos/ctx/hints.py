@@ -48,7 +48,6 @@ def direct_api_hints(source):
                 return index.value
             return None
 
-        # 仅跟踪函数顶层、唯一赋值的别名，跳过分支、循环和闭包中的不确定绑定。
         for statement in function.body:
             if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
                 target = statement.targets[0]

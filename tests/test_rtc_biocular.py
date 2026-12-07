@@ -1,5 +1,3 @@
-"""双眼会聚、垂直偏差及不同波长、输入坐标的 OpticStudio 回放。"""
-
 import json
 from dataclasses import replace
 from pathlib import Path

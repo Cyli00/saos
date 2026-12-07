@@ -1,7 +1,3 @@
-"""材料层与 OpticStudio INDX 的回归：fixtures/golden/material-indx（2026-10-28 实测，说明见该目录 README）。
-每个 LD 内的点按当时的计算路径重算，差不超过准入标准 1e-8；路径名也要与当时一致（saos 的准入表按路径放行）。
-"""
-
 from __future__ import annotations
 
 import json
@@ -27,7 +23,6 @@ def test_material_layer_reproduces_recorded_opticstudio_indx():
         key = (row.get("catalog"), row.get("glass")) if "glass" in row else tuple(row["model"])
         if key not in media:
             spec = Catalog(row["glass"]) if "glass" in row else Model(*row["model"])
-            # 同名牌号（如 CALCITE）在多个目录里：按采集时样品所在的目录解析
             media[key] = resolve(spec, directory, [row["catalog"]] if row.get("catalog") else CATALOGS)
         e = row["environment"]
         env = Environment(e["temperature"], e["pressure"], e["adjust_index"])

@@ -1,4 +1,3 @@
-"""从已有时间戳汇总需求确认到模型确认、首次报告的耗时。"""
 from __future__ import annotations
 
 import json

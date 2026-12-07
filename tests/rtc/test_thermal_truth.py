@@ -1,5 +1,3 @@
-"""多重结构解析与热跟随对 OpticStudio 真值（tests/fixtures/cases/thermal.json，变体见 tests/thermal_variants.py）。"""
-
 from __future__ import annotations
 
 import copy
@@ -22,7 +20,6 @@ from saos.protocol import ErrorCode, SaosError
 from thermal_variants import ALL, TCE, TRUTH_FILE, base, truth
 
 pytestmark = pytest.mark.skipif(not TRUTH_FILE.exists(), reason="还没有录热结构真值")
-# OpticStudio 存盘的单元格只有 13 位有效数字
 CELL_REL = 1e-11
 RAY_TOL = 1e-7
 ACCEPTED = [v.name for v in ALL]
@@ -93,7 +90,6 @@ def test_indices_each_configuration_match_opticstudio(tmp_path, name):
 
 @pytest.mark.parametrize("name", ["seq_3", "iris_6", "seq_asphere", "reflective_3"])
 def test_configuration_equals_single_configuration_lens(name):
-    """结构 c 的结果和把同样的值写进单结构镜头完全一致：configured 是唯一入口。"""
     lens = lens_of(name)
     for config in range(1, lens.num_configs + 1):
         view = lens.configured(config)
@@ -125,7 +121,6 @@ def test_save_and_reload_keeps_every_cell(tmp_path, name):
 
 @pytest.mark.parametrize("name", ACCEPTED)
 def test_describe_rows_are_the_ones_opticstudio_describes(tmp_path, name):
-    """结构指纹比较的字段（类型、参数、求解）两边一致；交付前换后端不会误判换了模型。"""
     data = truth(name)
     mine = instance(tmp_path, data["zmx"]).configurations()
     theirs = data["configurations"]
@@ -134,18 +129,15 @@ def test_describe_rows_are_the_ones_opticstudio_describes(tmp_path, name):
 
 @pytest.mark.parametrize("name", ["seq_3", "seq_asphere", "seq_model", "iris_6", "reflective_3", "seq_air_after_air", "seq_finite_object", "reflective_air_after_mirror", "seq_curved_image"])
 def test_make_thermal_builds_what_opticstudio_builds(tmp_path, name):
-    """不启动 OpticStudio 生成的热结构：行、求解码和数值都与 Make Thermal 相同（半口径用同一份标称值）。"""
     data = truth(name)
     backend = instance(tmp_path, data["nominal_zmx"])
     ref = zmx.parse_text(data["zmx"])
-    # OpticStudio 的自动半口径与 rtc 差到 1e-5 mm 量级，这里比的是热跟随，所以先用它存盘的标称半口径
     for s, r in zip(backend.lens.surfaces, ref.surfaces):
         if s.index and s.index < len(ref.surfaces) - 1:
             s.semi_diameter, s.semi_fixed = r.semi_diameter, True
     backend.make_thermal(data["temperatures"], data["tce"])
     backend.configurations()
     assert [(r.op, r.surface, r.param, r.config, r.solve_code, r.source_config, int(r.solve[4])) for r in backend.lens.mce] ==            [(r.op, r.surface, r.param, r.config, r.solve_code, r.source_config, int(r.solve[4])) for r in ref.mce]
-    # 弯曲像面的矢高取自像面自动半口径，两边算的半口径差约 1e-5 mm，间隔差到 1e-6 mm
     tol = 2e-6 if name == "seq_curved_image" else 2e-9
     for a, b in zip(backend.lens.mce, ref.mce):
         if a.op == "GLSS":
@@ -164,7 +156,6 @@ def thermal_instance(temperatures=(-40.0, 65.0), tce=TCE) -> RtcBackend:
 
 
 def _curvature_pickup(backend: RtcBackend, source: int = 1, config: int = 2) -> None:
-    """面 1 结构 1 的曲率 0.02；结构 config 拾取它：值 = 2·源 + 0.001 = 0.041，缓存值故意留错成 0.03。"""
     lens = backend.lens
     nominal, cell = lens.cell("CRVT", 1, 1), lens.cell("CRVT", 1, config)
     nominal.value, nominal.edited = 0.02, True
@@ -229,7 +220,6 @@ def test_glass_and_thickness_pickup_rings_are_refused():
 
 
 def test_thickness_pickup_keeps_its_same_configuration_source():
-    """-1·THIC(面 1, 同结构) + 0.1。"""
     lens = thermal_instance().lens
     cell = lens.cell("THIC", 2, 2)
     row = lens.row_keys().index(("THIC", 1, 0)) + 1
@@ -264,11 +254,11 @@ def _single_instance() -> RtcBackend:
 
 
 @pytest.mark.parametrize("temperatures, tce", [
-    (None, TCE),                     # 1 + α·ΔT 恰好为 0：曲率除零
-    ([-1e12], TCE),                  # 因子为负
-    ([1e300], TCE),                  # 系数的高次方上溢
-    ([-40.0], float("nan")),         # 非有限的膨胀系数
-    ([-40.0], 1e9),                  # 镜筒因子为负
+    (None, TCE),
+    ([-1e12], TCE),
+    ([1e300], TCE),
+    ([-40.0], float("nan")),
+    ([-40.0], 1e9),
 ])
 def test_failed_make_thermal_leaves_the_instance_as_it_was(temperatures, tce):
     backend = _single_instance()
@@ -323,7 +313,7 @@ def test_prescription_declares_conditions_without_opticstudio():
     cold = backend.get_param("1.radius")
     backend.select_configuration(3)
     hot = backend.get_param("1.radius")
-    assert cold < 61.5 < hot  # 冷缩时半径变小
+    assert cold < 61.5 < hot
 
 
 def test_nominal_edit_follows_in_other_configurations():
@@ -374,7 +364,6 @@ def test_wizard_groups_each_configuration_and_optimiser_lowers_every_group():
 
 
 def test_merit_value_is_the_sum_over_configurations_of_single_lenses(tmp_path):
-    """多结构评价函数的每一段等于把那个结构单独写成镜头求的值。"""
     backend = thermal_instance()
     backend.merit_wizard({"data": "Spot Radius", "reference": "Centroid", "rings": 2, "arms": 6})
     rows = backend.merit_rows()
@@ -395,7 +384,6 @@ def test_merit_value_is_the_sum_over_configurations_of_single_lenses(tmp_path):
 
 
 def test_config_cell_variable_for_zoom_lens(tmp_path):
-    """只有厚度行的变焦镜头：单元格也能做变量，写盘后保留。"""
     p = base("sequential")
     p["surfaces"][2].pop("solves", None)
     p["surfaces"][2]["thickness"] = 90.0
@@ -419,7 +407,7 @@ def test_prescription_refuses_conflicting_thermal():
     p = base("sequential")
     p["thermal"] = {"temperatures": [-40.0], "housing_tce": TCE}
     with pytest.raises(SaosError):
-        prescription.normalize(p)  # 没开 adjust_index
+        prescription.normalize(p)
     p.setdefault("environment", {})["adjust_index"] = True
     p["thermal"]["temperatures"] = [20.0]
     with pytest.raises(SaosError):

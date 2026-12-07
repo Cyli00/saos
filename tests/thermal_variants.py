@@ -1,9 +1,3 @@
-"""热结构的 OpticStudio 真值：变体定义和读写，录真值的 tests/test_zemax_thermal.py 和离线的 tests/rtc/test_thermal_truth.py 共用。
-
-每个变体是 tests/fixtures/cases 里一个案例的副本加一处改动，用 Make Thermal 变成多结构，服务 src/rtc/thermal.py 模块说明里的某条规则。
-真值在 tests/fixtures/cases/thermal.json，一个变体一行。
-"""
-
 from __future__ import annotations
 
 import json
@@ -43,7 +37,6 @@ def _curved_stop(p):
 
 
 def _air_after_mirror(p):
-    """空气中的反射镜之后接一个弯曲的空气面。"""
     p["surfaces"].insert(1, {"radius": -3000.0, "thickness": -1.0, "material": "", "semi_diameter": 12.0})
     p["surfaces"][0]["thickness"] -= -1.0
 
@@ -68,7 +61,6 @@ def _set_cell(system, kind: str, surface: int, config: int, value: float) -> Non
 
 
 def _nominal_edits(backend) -> None:
-    """改结构 1 的半径、厚度、半口径和结构 2 的温度：跟随格要跟着变。"""
     s = backend.system
     _set_cell(s, "CRVT", 1, 1, 1.0 / 50.0)
     _set_cell(s, "THIC", 2, 1, 7.0)
@@ -78,7 +70,6 @@ def _nominal_edits(backend) -> None:
 
 
 def _mech_edits(backend) -> None:
-    """半口径和机械半口径的三种关系：小于、等于、大于。"""
     s = backend.system
     _set_cell(s, "MCSD", 2, 1, 9.0)
     _set_cell(s, "MCSD", 3, 1, 5.2038694609)
@@ -89,7 +80,6 @@ def _pressure(backend) -> None:
 
 
 def _surface_tce(backend) -> None:
-    """Make Thermal 之后逐面改 TCE：间隔只看前一面的。"""
     for i in range(1, int(backend.system.LDE.NumberOfSurfaces) - 1):
         backend.system.LDE.GetSurfaceAt(i).TCE = 10.0 * i
 
@@ -102,7 +92,6 @@ class Variant:
     serves: str
     edit: Callable[[dict[str, Any]], None] | None = None
     after: Callable[[Any], None] | None = None
-    #: 离线比对追迹的结构；有些变体只服务单元格
     rays: bool = True
 
     def prescription(self) -> dict[str, Any]:

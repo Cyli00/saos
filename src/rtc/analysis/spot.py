@@ -1,5 +1,3 @@
-"""几何点列的光线交点、参考点、RMS/GEO 半径和评价函数积分。"""
-
 from __future__ import annotations
 
 import operator
@@ -16,7 +14,6 @@ from .sampling import field_xy, reaches, selection
 
 @dataclass(frozen=True)
 class Spot:
-    """单个视场的点列；坐标、参考点、RMS/GEO 半径与艾里椭圆半轴使用 unit 指定的单位。"""
 
     field: int
     focus_mm: float
@@ -67,7 +64,6 @@ def _hits(system, pupil, hx, hy, surf, *, apertures=True, focus=0., angular_unit
 
 
 def working_f_numbers(system, hx, hy):
-    """(弧矢、子午) 工作 F 数。各方向用两条边缘光线相对主光线的正弦孔径求和。"""
     rays = trace(system, [0, 1, -1, 0, 0], [0, 0, 0, 1, -1], hx, hy)
     if np.any(rays.error):
         raise ValueError("a marginal ray does not reach the image")
@@ -81,7 +77,6 @@ def working_f_numbers(system, hx, hy):
 
 def standard_spot(lens, *, field=0, wave=0, density=6, pattern="hexapolar", reference="chief",
                   surface=None, focus_mm=0., airy=False):
-    """返回所选视场的点列。0 选全部视场或波长，默认六环、主光线参考；也支持 centroid、middle、vertex。"""
     unit = lens.afocal_unit
     if unit and (airy or focus_mm or (surface is not None and surface != lens.surfaces[-1].index)):
         raise NotImplementedError("afocal intermediate, through-focus or Airy spot")
@@ -136,12 +131,10 @@ def standard_spot(lens, *, field=0, wave=0, density=6, pattern="hexapolar", refe
 
 
 def through_focus_spot(lens, delta_um=50., **settings):
-    """按 −2、−1、0、1、2 倍步长分别给出点列。步长单位 µm。"""
     return [spot for offset in range(-2, 3) for spot in standard_spot(lens, focus_mm=offset * delta_um / 1000, **settings)]
 
 
 def full_field_spot(lens, exaggerate=1., *, field=0, **settings):
-    """以首个视场的参考点为原点，返回各视场光线的共同平面坐标（mm）。"""
     if not np.isfinite(exaggerate) or exaggerate <= 0:
         raise ValueError("exaggerate must be finite and positive")
     spots = standard_spot(lens, field=field, **settings)

@@ -1,4 +1,3 @@
-"""ZOS 保存的 .zmx 是权威镜头；旧 Optiland 快照只检测存在，不读写或转换。"""
 from __future__ import annotations
 
 import shutil

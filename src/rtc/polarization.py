@@ -1,5 +1,3 @@
-"""几何追迹后的三维偏振传输。每个界面在实际传播方向上构造 Chipman 的横向场传输矩阵。"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -14,7 +12,6 @@ from .trace import RayBlock, launched, trace
 
 
 def polarization_system(lens, wavelength_um=None, **options):
-    """构建可追迹 Jones 平面的系统。光线与标准平面相交，原始 Jones 参数留在后处理使用。"""
     if lens.raw.get("MODE", "MODE SEQ").split()[1:] != ["SEQ"] or any(s.type == "NONSEQCO" for s in lens.surfaces):
         raise NotImplementedError("polarization tracing requires sequential geometry throughout")
     jones = {s.index: s for s in lens.surfaces if s.type == "JONESMAT"}
@@ -48,11 +45,9 @@ def _basis(k, axis):
 
 
 def transfer_field(e, incoming, outgoing, normal, cs, cp, reflect):
-    """对每条光线施加界面的 s/p 复系数，返回局部三维复电场。方向与法线均为单位向量。"""
     s = _unit(np.cross(normal, incoming))
     near = 1 - np.abs(np.sum(normal * incoming, axis=-1)) <= 1e-8
     if np.any(near):
-        # 真机在近法向按局部 Ey 是否为零切换 s 参考方向，各向异性理想膜的响应因而依赖入射态。
         k = incoming[near]
         l, m, n = k.T
         use_x = np.abs(e[near, 1]) != 0
@@ -79,13 +74,11 @@ class PolarizedRays:
     linear: np.ndarray
 
     def intensity(self, surface=-1, *, unpolarized=False):
-        """每条光线在该列面的累计能流；渐晕单独保存在 rays.vig。"""
         if unpolarized:
             return np.sum(abs(self.basis_fields[:, surface]) ** 2, axis=(-2, -1)) / 2
         return np.sum(abs(self.field[:, surface]) ** 2, axis=-1)
 
     def ellipse(self, surface=-1):
-        """在本面局部 xy 平面的半长轴、半短轴和长轴角（度）。"""
         x, y = self.field[:, surface, :2].T
         a, b = abs(x) ** 2, abs(y) ** 2
         cross = x * y.conj()
@@ -96,7 +89,6 @@ class PolarizedRays:
 
 
 def polarization_trace(system, px, py, hx=0., hy=0., *, catalog=None, polarization=None, last_surface=None):
-    """追迹归一化光瞳与视场，到指定的原生面号为止。field 轴为光线、面、局部 xyz；basis_fields 另含 X/Y 两种输入。"""
     px, py, hx, hy = (a.ravel() for a in np.broadcast_arrays(*map(np.atleast_1d, (px, py, hx, hy))))
     start = launched(system, *system.vignetted_pupil(px, py, hx, hy), hx, hy, None)
     block = trace(system, px, py, hx, hy, start=start)
@@ -108,7 +100,6 @@ def polarization_trace(system, px, py, hx=0., hy=0., *, catalog=None, polarizati
 
 
 def propagate(system, block, start, *, catalog=None, polarization=None):
-    """给定发射点/方向及 RayBlock，逐面返回指定态及两个正交输入态的三维复电场。"""
     lens = system.lens
     pol = polarization or lens.polarization
     items = system.items[:len(block.surface_index)]
@@ -184,7 +175,6 @@ def propagate(system, block, start, *, catalog=None, polarization=None):
             if item.type != "COORDBRK":
                 local = transfer_field(local, incoming_local, outgoing_local, normal, cs, cp, item.reflect)
             if matrix is not None:
-                # 真机只对局部 Ex、Ey 作用 Jones 矩阵，保留 Ez 后再投影到出射光线的横平面（jones.json 斜入射 14° 逐分量对过）
                 local[:, :2] = local[:, :2] @ matrix.T
                 local -= np.sum(outgoing_local * local, axis=-1)[:, None] * outgoing_local
             local[invalid] = np.nan

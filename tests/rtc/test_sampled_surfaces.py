@@ -1,5 +1,3 @@
-"""回放 OpticStudio 的测量网格、两种样条和周期面，覆盖文件交换与格点设计变量。"""
-
 import json
 from pathlib import Path
 

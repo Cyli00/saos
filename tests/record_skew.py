@@ -1,5 +1,3 @@
-"""从公开 ZOS-API 录制偏斜高斯束文本及各表面、视场、波长的操作数。"""
-
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory

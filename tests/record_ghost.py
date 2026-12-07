@@ -1,5 +1,3 @@
-"""用公开鬼像操作数和 LDE 单次折返工具分别记录双反射与单反射光线。"""
-
 from itertools import combinations
 from math import isfinite
 from pathlib import Path

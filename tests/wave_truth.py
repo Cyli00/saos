@@ -1,5 +1,3 @@
-"""用公开 ZOS-API 记录像面波前，保留原始文本的数值行及完整的小网格。"""
-
 from __future__ import annotations
 
 import json
@@ -137,7 +135,6 @@ def _save(name, data):
 
 
 def diffraction(zos, name):
-    """记录 FFT/Huygens 网格、MTF 曲线及包围能量，两种 MTF 评价函数算法分别取值。"""
     info = zos.system_info()
     data = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "analyses": [], "operands": []}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -162,7 +159,6 @@ def diffraction(zos, name):
 
 
 def diffraction_sampling(zos, name):
-    """记录离轴采样收敛、复振幅、不同参考点与能量操作数，图像按规则稀疏保存。"""
     rows, operands = [], []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         target = Path(folder) / "result.txt"
@@ -200,7 +196,6 @@ def diffraction_sampling(zos, name):
 
 
 def energy_and_apodization(zos, name):
-    """同一视场和波长取四种能量口径，另存可重放的照明变体。"""
     data = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "operands": [], "apodization": []}
     info = zos.system_info()
     for field in range(1, len(info["fields"]["items"])+1):
@@ -241,7 +236,6 @@ def grouped_zernike(zos, name):
 
 
 def variant_diffraction(zos, name):
-    """保留各变体每个视场、波长的 FFT/Huygens/能量稀疏网格和曲线，记录抽取步长。"""
     result = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "analyses": [], "series_step": 10}
     info = zos.system_info()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -269,7 +263,6 @@ def variant_diffraction(zos, name):
 
 
 def energy_sampling(zos, name):
-    """同一口径 32/64/128 方格下的能量和 STRH。"""
     data = {"source": "OpticStudio 24.1 ZOS-API", "date": date.today().isoformat(), "operands": []}
     for level in (1, 2, 3):
         for field in (1, 3):
@@ -284,7 +277,6 @@ def energy_sampling(zos, name):
 
 
 def codev_mtf():
-    """以 CODE V 的文本 MTF 表交叉核对，不参与 OpticStudio 真值判定。"""
     import re
 
     from bench_codev import CodeV
@@ -316,7 +308,6 @@ def codev_mtf():
                                "import_errors": import_errors, "columns": ["field", "cycles_per_mm", "radial", "tangential"], "data": values})
 
 def posed(zos, variant):
-    """存同一份带姿态原生镜头上的七种波动分析，按实测视场、波长及复色回放。"""
     zos.build(prescription.normalize(variant.prescription()))
     if variant.after:
         variant.after(zos)

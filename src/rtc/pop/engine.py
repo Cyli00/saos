@@ -1,5 +1,3 @@
-"""以首个指定面的入射垂轴面为起点，按面序传播 POP 场。"""
-
 from dataclasses import replace
 from pathlib import Path
 import cmath
@@ -38,7 +36,6 @@ def _surface(system, k, beam):
 
 
 def advance(system, k, beam):
-    """将上一出射面传播到下一出射面，k 为 OpticalSystem.items 的索引。"""
     previous = system.items[k-1]
     attenuation = 1.
     if beam.field.ey is not None and isinstance(previous.medium, (CatalogGlass, TableGlass)):
@@ -47,12 +44,6 @@ def advance(system, k, beam):
 
 
 def propagate(system, settings, *, end=None):
-    """从镜头或给定波长的 OpticalSystem 生成所选范围内每个面的出射复场。长度单位 mm。
-
-    启用偏振并使用镜头的非偏振设置时，每面返回 IncoherentPlane，可分别访问两个正交态与非相干输出。
-    已对账的主路径是轴上透射镜头。宽束与两轴束腰不等的导引束在曲面后可能留有整体相位误差。
-    在接近零振幅的像元，微小场误差也会显著影响相位角。
-    """
     from .launch import launch
     if isinstance(system, (str, Path)):
         lens = zmx.parse(system)

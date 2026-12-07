@@ -1,5 +1,3 @@
-"""核对不同传播方向、面后介质和上下游拾取对曲率求解的影响。"""
-
 import json
 from pathlib import Path
 

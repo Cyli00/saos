@@ -1,5 +1,3 @@
-"""从 OpticStudio 原生处方复算多波长实光线、分段光程和镜头设计变量的切向。"""
-
 import json
 from pathlib import Path
 

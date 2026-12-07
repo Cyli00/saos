@@ -1,5 +1,3 @@
-"""功率场图、瞳图与 POWF、POWP 的公开 ZOS-API 录入。"""
-
 import math
 import tempfile
 import time
@@ -22,7 +20,6 @@ def _columns(zos, name):
 
 
 def record_power_maps(zos, lens, case, text_path):
-    """录入默认分析和所有面、波长、18 个功率及焦长选择项。"""
     deadline = time.monotonic() + 300
     columns = {op: _columns(zos, op) for op in ("POWF", "POWP")}
     print(case, columns, flush=True)

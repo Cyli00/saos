@@ -1,5 +1,3 @@
-"""从 sequential 双胶合处方变更第一面，记录 OpticStudio 的局部面形、真实光线和主波长焦距。"""
-
 from __future__ import annotations
 
 import json

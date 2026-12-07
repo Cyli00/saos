@@ -1,5 +1,3 @@
-"""逐面光束足迹与随视场变化的通光比例。"""
-
 from __future__ import annotations
 
 import operator
@@ -15,7 +13,6 @@ from .spot import _grid
 
 @dataclass(frozen=True)
 class Footprint:
-    """每条入射光线的局部交点、首个渐晕面和范围（mm）。"""
 
     xy: np.ndarray
     fields: np.ndarray
@@ -38,8 +35,6 @@ def _disk(density):
 
 
 def footprint(lens, *, surface=None, field=0, wave=None, density="ring", include_vignetted=True):
-    """默认给主波长、所有场点在像面上的最外圈。整数 density 为方格半宽。所选面之前的截光始终剔除；
-    include_vignetted 为假时，剔除在所选面或后续面被遮挡的光线。"""
     require_uniform_pupil(lens)
     fields, systems = selection(lens, field, lens.primary_wave if wave is None else wave)
     points, indices, waves, codes = [], [], [], []
@@ -80,7 +75,6 @@ def footprint(lens, *, surface=None, field=0, wave=None, density="ring", include
 
 
 def vignetting_plot(lens, *, wave=None, density=10, intervals=20, scan="+y", remove_vignetting=True):
-    """返回场值、有效光线数和总数。默认 21 个场点；density 为归一化光瞳半径的划分数。"""
     intervals = operator.index(intervals)
     if intervals < 1 or scan not in ("+x", "+y", "-x", "-y"):
         raise ValueError("invalid field scan")

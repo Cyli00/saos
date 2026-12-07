@@ -54,7 +54,6 @@ DOUBLET_FIELDS = [(0.0, 0.0), (0.0, 0.5), (0.0, 1.0), (0.3, -0.7)]
 
 
 class Ctx(KitMethods):
-    """kit 方法直接作用在 ZosBackend 上的最小上下文。/ A minimal context: kit methods on a ZosBackend."""
 
     in_check = False
 
@@ -67,7 +66,6 @@ class Ctx(KitMethods):
 
 
 def doublet(stop_behind: bool) -> dict:
-    """f ≈ 100 mm 的双胶合（N-BK7 / N-SF2），第 3 面带 4 次非球面项；视场含 x 分量，检验径向归一化。"""
     lens = [
         {"radius": 61.47, "thickness": 6.0, "material": "N-BK7"},
         {"radius": -44.64, "thickness": 2.5, "material": "N-SF2"},
@@ -88,15 +86,12 @@ def doublet(stop_behind: bool) -> dict:
     }
 
 
-# ---- iris、reflective 及其变体 ----
-
 def _cells(rays) -> list[list[float]]:
     columns = [getattr(rays, key).tolist() for key in RAY_KEYS]
     return [list(row) for row in zip(*columns)]
 
 
 def _trace_rows(ctx, rows: list[tuple], to: int) -> list[list[float]]:
-    """每行 [wave, hx, hy, px, py, error, vignette, x, y, z, l, m, n]。"""
     return [[*row, *cell] for row, cell in zip(rows, _cells(ctx.trace(rows, to)))]
 
 
@@ -143,7 +138,6 @@ def record_case(zos, variant: case_variants.Variant) -> dict:
             rows += [(primary, 0.0, 0.0, variant.ring * math.cos(math.radians(a)), variant.ring * math.sin(math.radians(a)))
                      for a in range(0, 360, 5)]
         data["rays"] = _trace_rows(ctx, rows, image)
-        # 逐面数据：每个视场的主光线和四条边缘光线，选 0.95 避开圆孔正好在边上的情形
         probes = [(w, hx, hy, px, py) for w in chosen for hx, hy in fields
                   for px, py in ((0.0, 0.0), (0.95, 0.0), (-0.95, 0.0), (0.0, 0.95), (0.0, -0.95))]
         data["surfaces"] = {str(to): _trace_rows(ctx, probes, to) for to in range(1, image + 1)}
@@ -173,8 +167,6 @@ def _case_summary(data: dict) -> str:
                          f"错误 {dict(sorted(Counter(int(r[5]) for r in rows).items()))}")
     return "\n  ".join(lines)
 
-
-# ---- 热结构变体 ----
 
 def _op(z, name, int1=0, int2=0, data=()):
     try:
@@ -230,8 +222,6 @@ def record_thermal(z, variant: thermal_variants.Variant) -> dict:
             "tce": thermal_variants.TCE, "nominal_zmx": nominal, "zmx": text, "image": image, "configurations": z.configurations(),
             "per_config": per_config}
 
-
-# ---- rtc 副本的双胶合基准 ----
 
 def _spot_rms(ctx_like) -> list[float]:
     rows = ctx_like.spot(DOUBLET_FIELDS, wave=[1, 2, 3], grid=21)

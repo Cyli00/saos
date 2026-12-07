@@ -1,5 +1,3 @@
-"""录制 OpticStudio 镜头数据约束的实际参数列与评价函数行值。"""
-
 from __future__ import annotations
 
 import json

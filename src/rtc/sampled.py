@@ -1,5 +1,3 @@
-"""等距自然三次样条与周期面在镜头坐标系中的矢高、梯度和 Hessian。"""
-
 import math
 
 from numba import njit
@@ -16,7 +14,6 @@ def spline(row, x, y, term):
     h = row[RADIUS]
     r = math.hypot(x, y)
     u = r/h
-    # 失败光线的坐标是 NaN，int(NaN) 在 Numba 里没有定义，会按越界下标读内存
     if not math.isfinite(u):
         return math.nan, math.nan, math.nan, math.nan, math.nan, math.nan
     i = min(int(u), n-1)

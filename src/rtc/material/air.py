@@ -1,5 +1,3 @@
-"""空气绝对折射率（手册 §2.1.1.4.2 的空气公式，参考 15 °C、1 atm）。"""
-
 import numpy as np
 
 from .formulas import wavelengths
@@ -19,5 +17,4 @@ def n_air(wavelength_um, temperature=20.0, pressure=1.0):
 
 
 def standard_pressure_scale(wavelength_um, local, reference):
-    """以局部温度、1 atm 的空气将无 dn/dT 数据的折射率换算到系统空气。"""
     return n_air(wavelength_um, local.temperature, 1.)/n_air(wavelength_um, reference.temperature, reference.pressure)

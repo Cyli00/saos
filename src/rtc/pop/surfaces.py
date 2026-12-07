@@ -1,5 +1,3 @@
-"""在表面顶点切平面间追迹导引光线，按光程差、局部面积和表面孔径传递采样场。"""
-
 import math
 from dataclasses import replace
 
@@ -65,7 +63,6 @@ def _jones(system, k, rays, incoming, field):
 
 
 def surface_transfer(system, k, beam):
-    """把面前复场变换到同一顶点的面后参考系。"""
     it = system.items[k]
     field = beam.field
     n1, n2 = system.n_before(k), it.n_after

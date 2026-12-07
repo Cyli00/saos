@@ -1,5 +1,3 @@
-"""在标准处方上用公开 MFE API 逐项录制光线、光程与法向量操作数。"""
-
 import math
 import time
 

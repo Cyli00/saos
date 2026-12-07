@@ -1,5 +1,3 @@
-"""用 CODE V 的 CEF 交叉核对双光纤耦合，用 BEA 对照偏心面的高斯束椭圆。"""
-
 import json
 import math
 import re

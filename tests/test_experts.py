@@ -1,6 +1,3 @@
-"""Expert 里不需要 OpticStudio 的代数：线性投影排名、斜率缩放与玻璃候选窗口。
-镜头事务、ZOS 接口与专利模型玻璃的配合在 test_zemax_experts.py 里用 tests/fixtures/cases 实测。
-"""
 from __future__ import annotations
 
 import math
@@ -93,6 +90,5 @@ def test_glass_expert_writes_progress_after_every_candidate(saos_home, tmp_path)
                 coordinates=lambda _ctx, _s: (1.5168, 64.17, 0.535), element_power=lambda _ctx, _s: 0.02,
                 optimizer=lambda c: c.backend.merit_value()).run()
     progress = job.read_progress()
-    # 最后写的是第二遍（也是最后一个）候选：SF2 把 merit 降到 0.5
     assert progress["stage"] == "glass_expert"
     assert progress["data"] == {"surface": 1, "glass": "SF2", "candidate": 2, "of": 2, "accepted": True, "merit": 0.5, "best_merit": 0.5}

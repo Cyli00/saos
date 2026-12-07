@@ -1,5 +1,3 @@
-"""比较无焦像空间 Quick Focus 前后的固定间隔与轴上半瞳实光线的轴交距。"""
-
 from case_variants import CASES
 from rtc import zmx
 

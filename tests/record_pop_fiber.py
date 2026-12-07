@@ -1,5 +1,3 @@
-"""从同一公开 POP 分析导出复场分量、导模输入及 FICP 的七列真值。"""
-
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory

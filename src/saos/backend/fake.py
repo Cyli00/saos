@@ -1,8 +1,3 @@
-"""不启动 Zemax 的假后端，只供单元测试使用。
-
-假镜头文件虽然以 .zmx 结尾，内容是 JSON：{"title": str, "surfaces": [{...}, ...]}。
-"""
-
 from __future__ import annotations
 
 import copy
@@ -66,7 +61,6 @@ class FakeBackend(Backend):
     def save_as(self, path: Path) -> None:
         if self.lens is None:
             raise SaosError(ErrorCode.NO_LENS_LOADED, "no lens loaded")
-        # 用 repr 精度写出，模拟 .zmx 的高精度保存
         path.write_text(json.dumps(self.lens, allow_nan=True), encoding="utf-8")
         self.file = path
 
@@ -120,14 +114,12 @@ class FakeBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {index!r} out of range")
         surface = lens["surfaces"][index]
         if is_par(param):
-            # 假镜头的面型参数直接存在面数据里，键名就是 par<N>
             if param not in surface:
                 raise SaosError(ErrorCode.BAD_ARGS, f"surface {index} has no numeric parameter {param[3:]}")
             surface[param] = parse_numeric(param, value)
         elif param in NUMERIC_PARAMS:
             number = parse_numeric(param, value)
             check_size(param, number)
-            # 模拟求解覆盖：非 Fixed/Variable 的单元格写不进去
             if surface["solves"].get(param) not in ("Fixed", "Variable"):
                 raise SaosError(ErrorCode.VALUE_NOT_APPLIED, f"surface {index} {param} is overridden by a solve")
             surface[param] = number
@@ -199,7 +191,6 @@ class FakeBackend(Backend):
         return solve
 
     def quick_focus(self) -> dict[str, Any]:
-        """假后端不对焦，只报告像面前一面的厚度。/ the fake backend does not refocus; it reports the thickness before the image."""
         lens = self._require()
         index = len(lens["surfaces"]) - 2
         t = lens["surfaces"][index]["thickness"]
@@ -209,7 +200,6 @@ class FakeBackend(Backend):
         return ["FakeCurve"]
 
     def analysis(self, name: str, settings: dict[str, Any], text_path: Path) -> dict[str, Any]:
-        """假分析：一条以 TOTR 为斜率的直线，用来测试导出和存档流程。"""
         if name != "FakeCurve":
             raise SaosError(ErrorCode.BAD_ARGS, f"unknown analysis type {name!r}")
         slope = self.operand("TOTR", 0, 0, [])
@@ -220,7 +210,6 @@ class FakeBackend(Backend):
                 "grids": [], "problems": [], "status": "ok", "text_file": True, "settings": dict(settings), "message": None}
 
     def _geometry_items(self) -> list[dict[str, Any]]:
-        """假几何：平面沿 z 轴排开，交叠检查照常算。/ Flat surfaces along z; the interference check runs as usual."""
         lens = self._require()
         items, z = [], 0.0
         for s in lens["surfaces"][1:-1]:
@@ -236,7 +225,6 @@ class FakeBackend(Backend):
         return geometry.interference(self._geometry_items())
 
     def viz_data(self, folder: Path | None, *, full: bool = True, rays: bool = True) -> dict[str, Any]:
-        """假数据：面沿 z 轴排开，光线平行于轴到像面，只用来测试导出、存档和界面读取。"""
         lens = self._require()
         surfaces, z = [], 0.0
         for s in lens["surfaces"][1:]:

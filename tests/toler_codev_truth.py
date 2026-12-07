@@ -1,5 +1,3 @@
-"""用 CODE V TOR 重录 sequential 主波长、轴上、固定像面的厚度灵敏度，单位为波。"""
-
 import json
 import re
 from pathlib import Path
@@ -15,7 +13,6 @@ from saos.backend import rtc_lens
 
 
 def record(directory):
-    """输出 CODE V 的缓冲表实数。唯一扰动是最后空气距离，不加补偿。"""
     lens = zmx.parse(CASES / "sequential.zmx")
     full = OpticalSystem(lens)
     for item in full.items:

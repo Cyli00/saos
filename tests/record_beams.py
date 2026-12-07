@@ -1,5 +1,3 @@
-"""通过公开 ZOS-API 记录近轴高斯光束分析文本和逐面双精度操作数。"""
-
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory

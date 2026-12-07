@@ -1,8 +1,3 @@
-"""通过 pythonnet 调用 OpticStudio ZOS-API 的后端。
-
-显式加载 config.opticstudio_dir() 下的 DLL，避免本机多个 OpticStudio 版本时加载错版本。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -46,12 +41,10 @@ from saos.protocol import ErrorCode, MaterialError, SaosError
 
 log = logging.getLogger("saos.backend.zos")
 _ZOSAPI = None
-# 分析没有完整读出时，结果里附上文本导出的开头这么多字符，给诊断用
 TEXT_HEAD_CHARS = 3000
 
 
 def _mech_semi_diameter(row) -> float | None:
-    """Lens Data 的 Mech Semi-Dia；读不到时为 None，不让一列拖垮整张面表。/ Mech Semi-Dia; None when unreadable."""
     try:
         return float(row.MechanicalSemiDiameter)
     except Exception:  # noqa: BLE001 - 该面型没有这一列时 .NET 抛的异常类型不固定
@@ -66,7 +59,6 @@ def _cell_solve(row, cell: str) -> str | None:
 
 
 def _read_text_export(path: Path) -> str:
-    """OpticStudio 的文本导出通常是带 BOM 的 UTF-16。/ OpticStudio's text exports are usually UTF-16 with a BOM."""
     try:
         raw = path.read_bytes()
     except OSError:
@@ -83,7 +75,7 @@ def _load_zosapi(root: str):
     for dll in ("ZOSAPI_NetHelper.dll", "ZOSAPI.dll", "ZOSAPI_Interfaces.dll"):
         if not os.path.isfile(os.path.join(root, dll)):
             raise SaosError(ErrorCode.ZOS_ERROR, f"{dll} not found in {root}", {"opticstudio_dir": root})
-    import clr  # pythonnet
+    import clr
 
     clr.AddReference(os.path.join(root, "ZOSAPI_NetHelper.dll"))
     import ZOSAPI_NetHelper
@@ -100,11 +92,6 @@ def _load_zosapi(root: str):
 
 
 def _pin_invariant_culture() -> None:
-    """调用 ZOS-API 的线程固定用不变区域。OpticStudio 的数值 setter 按调用线程区域转文本再解析：de-DE、fr-FR 下写
-    97.50674204580584 实际存成 97.0、9.0 或 inf（2026-11-02 真机实测），saos 的字符串补写与分析文本解析也都假定小数点。
-    standalone 在本进程内运行，这里设当前线程和之后新建线程的默认区域。
-    Calls into ZOS-API run under the invariant culture: OpticStudio's numeric setters format and parse in the calling
-    thread's culture (de-DE / fr-FR stored 97.0, 9.0 or inf for 97.50674204580584), and saos assumes a decimal point."""
     from System.Globalization import CultureInfo
     from System.Threading import Thread
 
@@ -116,8 +103,6 @@ def _pin_invariant_culture() -> None:
 
 
 def par_cell(zosapi, row, index: int, param: str):
-    """面型参数列 par<N>；该面型没有这一列、列标为 unused 或不是数值时报错，不读写无效单元格。后端内部共用（zos_params）。
-    The par<N> cell of a row; refuses a column this surface type lacks, marks unused, or that holds no number. Shared with zos_params."""
     n = int(PAR_RE.match(param).group(1))
     col = getattr(zosapi.Editors.LDE.SurfaceColumn, f"Par{n}", None)
     cell = None
@@ -133,8 +118,6 @@ def par_cell(zosapi, row, index: int, param: str):
 
 
 def enum_member(enum, sample: str, wanted: str, label: str):
-    """ZOS-API 枚举成员，按名字不分大小写匹配；没有时列出全部可选名。sample 是该枚举里确定存在的一个名字。
-    A ZOS-API enum member by case-insensitive name; the error lists every name. sample is a name the enum surely has."""
     kind = type(getattr(enum, sample))
     names = [str(n) for n in kind.GetNames(kind)]
     for n in names:
@@ -153,14 +136,9 @@ def _usable_cell(zosapi, row, n: int):
 
 
 def param_cells(zosapi, row) -> dict[int, Any]:
-    """该面型可用的参数列 {列号: 单元格}。扫一遍 254 列约 0.2 s（2026-10-19 验证实测），同一个面按标题查几项时复用。
-    The usable parameter columns of the row's type; one scan of 254 columns takes about 0.2 s, so reuse it on one surface."""
     return {n: c for n in range(1, 255) if (c := _usable_cell(zosapi, row, n)) is not None}
 
 
-# 评价函数文件（.MF；2024 R1 写出 VERS 231205，UTF-16）每行：类型 Int1 Int2 Param3–Param8 Target Weight，最后一列是上次计算的
-# 当前值（没算过为 0，载入后清零），核对时不比较。
-# 按 17 位有效数字写入时载入后数值不变；SaveMeritFunction 只写 13 位，所以回读按相对 1e-12 比较。
 MF_FIELDS = ("int1", "int2", "param3", "param4", "param5", "param6", "param7", "param8", "target", "weight")
 
 
@@ -188,16 +166,12 @@ def _mf_line(spec: dict[str, Any], row: int) -> str:
 
 
 def _mf_key(line: str) -> list[str]:
-    """一行除当前值以外的内容；BLNK 的注释整行比较。/ A row without its computed value; a BLNK comment compares whole."""
     fields = line.split()
     return fields if fields[0].upper() == "BLNK" else fields[:1 + len(MF_FIELDS)]
 
 
 def _mf_problems(got: list[str], body: list[str], specs: list[dict[str, Any]], position: int,
                  used: dict[str, list[bool]] | None = None) -> list[str]:
-    """载入后的评价函数与预期的差别：原有行必须原样保留；新行比较该操作数用到的参数列与 Target、Weight，没用到的列填了非零值算错。
-    How the loaded merit function differs from the intended one: rows already there stay as they were; new rows compare the
-    columns their operand uses plus Target and Weight, and a non-zero value in an unused column is an error."""
     n = len(specs)
     if len(got) != len(body) + n:
         return [f"{len(body) + n} rows expected after loading, {len(got)} found"]
@@ -219,10 +193,6 @@ def _mf_problems(got: list[str], body: list[str], specs: list[dict[str, Any]], p
 
 
 def type_param_cell(zosapi, row, label: str, key: str, cells: dict[int, Any] | None = None):
-    """面型参数单元格：par<N> 按列号，其余按 Lens Data 的列标题（不分大小写）；没有这一列或列标为 unused 时报错并列出该面型的参数。
-    cells 是 param_cells 的结果，按标题查不到时重扫一次（写了项数之后会多出列）。
-    A surface-type parameter cell by par<N> or by its Lens Data column header; the error lists the type's parameters.
-    cells is a param_cells result, rescanned once on a miss (writing a term count adds columns)."""
     m = PAR_RE.match(key)
     if m:
         cell = _usable_cell(zosapi, row, int(m.group(1)))
@@ -242,17 +212,11 @@ def type_param_cell(zosapi, row, label: str, key: str, cells: dict[int, Any] | N
 
 
 def cell_value(cell) -> Any:
-    """按数据类型读一个编辑器单元格。/ Read an editor cell by its data type."""
     kind = str(cell.DataType)
     return float(cell.DoubleValue) if kind == "Double" else int(cell.IntegerValue) if kind == "Integer" else str(cell.Value)
 
 
 def exact_double(cell, value: float, actual: float) -> float:
-    """数值写入之后补齐末位，返回最终读回值。OpticStudio 24.1 的数值 setter（row.Thickness、DoubleValue）把值舍成 15 位有效数字
-    （2026-11-02 实测 30/30，-0.020209160377426934 → -0.0202091603774269），经 Value 写往返字符串则逐位保留（5/5）。
-    只在没有求解（Fixed、Variable）的单元格上补写，补写后求解类型或读回值不对就退回数值写入的结果，交给调用方的容差核对。
-    After a numeric write, restore the last digits: numeric setters round to 15 significant digits, a round-trip
-    string through Value keeps the bits. Only on cells without a solve; anything unexpected falls back to the numeric write."""
     if cell is None or actual == value or not math.isfinite(value):
         return actual
     try:
@@ -269,7 +233,6 @@ def exact_double(cell, value: float, actual: float) -> float:
             ok = False
         if ok:
             return value
-    # 退回数值写入，并恢复求解类型（字符串写入可能改了它）
     if str(cell.GetSolveData().Type) != solve:
         cell.MakeSolveVariable() if solve == "Variable" else cell.MakeSolveFixed()
     cell.DoubleValue = value
@@ -277,13 +240,11 @@ def exact_double(cell, value: float, actual: float) -> float:
 
 
 def set_cell(cell, value: Any, label: str) -> None:
-    """按单元格的数据类型（Double、Integer、String）写值并回读核对。/ Write a value by the cell's data type and read it back."""
     if cell.IsReadOnly:
         raise SaosError(ErrorCode.BAD_ARGS, f"{label} is read-only")
     kind = str(cell.DataType)
     if kind in ("Double", "Integer") and (isinstance(value, bool) or not isinstance(value, (int, float))):
         raise SaosError(ErrorCode.BAD_ARGS, f"{label} needs a number, got {value!r}")
-    # NaN 写进去会被 OpticStudio 存成 inf（2026-10-20 验证实测），所以写之前拒绝
     if kind in ("Double", "Integer") and (math.isnan(value) or (kind == "Integer" and not math.isfinite(value))):
         raise SaosError(ErrorCode.BAD_ARGS, f"{label} needs a {'finite integer' if kind == 'Integer' else 'number, not NaN'}, got {value!r}")
     before = cell_value(cell)
@@ -303,16 +264,14 @@ def set_cell(cell, value: Any, label: str) -> None:
         applied = actual == str(value)
     if not applied:
         try:
-            # 没写进去的值不留在镜头里
             set_value = {"Double": "DoubleValue", "Integer": "IntegerValue"}.get(kind, "Value")
             setattr(cell, set_value, before)
-        except Exception:  # 写回失败时仍报原错误
+        except Exception:
             log.warning("could not write %r back to %s", before, label, exc_info=True)
         raise SaosError(ErrorCode.BAD_ARGS, f"{label} did not take {value!r} (now {actual!r}; the previous value {before!r} was written back)")
 
 
 def pick_name(names: list[str], wanted: str, label: str) -> str:
-    """在 OpticStudio 给出的名字里按不分大小写取原写法；没有时列出全部。/ The listed name matching case-insensitively."""
     for n in names:
         if n.lower() == wanted.lower():
             return n
@@ -324,7 +283,6 @@ def _plain(value: Any) -> Any:
 
 
 def _same(a: Any, b: Any) -> bool:
-    """回读核对：数值按 same_number，列表逐项。/ Read-back comparison: numbers by same_number, lists item by item."""
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
     if isinstance(a, float) and isinstance(b, (int, float)) and not isinstance(b, bool):
@@ -334,7 +292,6 @@ def _same(a: Any, b: Any) -> bool:
 
 @contextmanager
 def _named(label: str):
-    """ZOS-API 的异常带上是哪一项。/ Name the item in a ZOS-API error."""
     try:
         yield
     except SaosError:
@@ -344,12 +301,8 @@ def _named(label: str):
 
 
 def catalog_constants(system, name: str) -> tuple[float, float] | None:
-    """启用目录里牌号 name 的 nd、νd（材料目录工具，按目录里的原写法选牌号）；不在任何启用目录里时为 None。后端内部共用（zos_params）。
-    nd and Vd of glass name from the catalogs in use (materials catalog tool, selected by the catalog's own spelling);
-    None when no catalog in use has it. Shared with zos_params."""
     catalogs = system.SystemData.MaterialCatalogs
     for catalog in catalogs.GetCatalogsInUse():
-        # 在用目录列表里可能有空名，它的牌号表是 None（实测 ["SCHOTT", ""]）
         if not str(catalog):
             continue
         names = {str(m).upper(): str(m) for m in catalogs.GetMaterialsInCatalog(catalog) or []}
@@ -365,7 +318,6 @@ def catalog_constants(system, name: str) -> tuple[float, float] | None:
 
 
 def _to_local(tf, p):
-    """全局点换到变换 tf（行优先旋转、平移）的局部坐标。/ A global point in the local frame of tf."""
     rot, off = tf
     d = [p[0] - off[0], p[1] - off[1], p[2] - off[2]]
     return [rot[0] * d[0] + rot[3] * d[1] + rot[6] * d[2], rot[1] * d[0] + rot[4] * d[1] + rot[7] * d[2],
@@ -373,22 +325,16 @@ def _to_local(tf, p):
 
 
 def _between(a, q, b) -> bool:
-    """q 在 a→b 方向上的投影落在两端之间。/ q projects strictly between a and b along a→b."""
     d = [b[i] - a[i] for i in range(3)]
     n = sum(v * v for v in d)
     return n > 0 and 0 < sum((q[i] - a[i]) * d[i] for i in range(3)) / n < 1
 
 
-# 梯度折射率面（Gradient 1…12、Gradium、Grid Gradient）和布局里 GRIN 介质内的分段数
 GRIN_TYPE_RE = re.compile(r"gradi|grin", re.IGNORECASE)
 GRIN_SLICES = 8
 
 
 class _HuygensSession:
-    """整个会话只开一个 Huygens PSF 分析，换视场、像元间距或镜头参数后重新计算：连续新建上百个分析曾使 OpticStudio 崩溃
-    （2026-10-16 实测）。
-    One Huygens PSF analysis per session, recomputed for each field, pixel pitch or lens change: a few hundred new
-    analyses in a row crashed OpticStudio (measured 2026-10-16)."""
 
     def __init__(self, backend: ZosBackend, wave: int, pupil: int, image: int):
         self._stack = ExitStack()
@@ -449,7 +395,6 @@ class ZosBackend(Backend):
         zos_params.put(self, key, value)
 
     def surface_count(self) -> int:
-        # 直接读 LDE：surfaces() 每面要读约 20 个属性，纯非序列系统还返回空
         return int(self.system.LDE.NumberOfSurfaces)
 
     def surface_comments(self) -> dict[str, int]:
@@ -532,7 +477,6 @@ class ZosBackend(Backend):
                 raise SaosError(ErrorCode.ZOS_ERROR, "cannot open batch ray trace; another tool is open")
             try:
                 batch = tool.CreateNormUnpol(len(arr), rt.RaysType.Real, to)
-                # ZOS-API 只有逐条读写；方法先绑定，省去 pythonnet 每次调用的属性解析
                 add, no_opd = batch.AddRay, getattr(rt.OPDMode, "None")
                 for wave, hx, hy, px, py in arr.tolist():
                     add(int(wave), hx, hy, px, py, no_opd)
@@ -550,10 +494,8 @@ class ZosBackend(Backend):
         self.root = config.opticstudio_dir()
         self.app = None
         self._material_cache: dict[tuple[str, ...], set[str]] = {}
-        # 目录 → {牌号: 状态}，取自 AGF 文件
         self._glass_status: dict[str, dict[str, str]] = {}
 
-    # ---- 连接 ----
 
     def start(self) -> dict[str, Any]:
         zosapi = _load_zosapi(self.root)
@@ -586,7 +528,7 @@ class ZosBackend(Backend):
         if app is not None:
             try:
                 app.CloseApplication()
-            except Exception:  # 关闭时 OpticStudio 可能已经退出
+            except Exception:
                 log.warning("closing OpticStudio failed", exc_info=True)
 
     def healthy(self) -> bool:
@@ -608,7 +550,6 @@ class ZosBackend(Backend):
     def needs_save(self) -> bool:
         return bool(self.system.NeedsSave)
 
-    # ---- 分析导出 ----
 
     def analysis_types(self) -> list[str]:
         from saos.backend import analysis
@@ -629,7 +570,6 @@ class ZosBackend(Backend):
                 raise SaosError(ErrorCode.ZOS_ERROR, f"{name} returned no results",
                                 {"kind": "no_results", "message": str(message) if message else None,
                                  "settings": analysis.describe_settings(impl)})
-            # 文本导出先写：数值提取出问题时它仍是 OpticStudio 自己给出的完整依据
             text_path.parent.mkdir(parents=True, exist_ok=True)
             try:
                 text_file = bool(results.GetTextFile(str(text_path)))
@@ -645,10 +585,8 @@ class ZosBackend(Backend):
                 out["text_head"] = _read_text_export(text_path)[:TEXT_HEAD_CHARS]
             return out
         finally:
-            # 一律关闭，避免分析对象越积越多
             run.Close()
 
-    # ---- 文件 ----
 
     def load(self, path: Path) -> None:
         path = Path(path).resolve()
@@ -666,15 +604,10 @@ class ZosBackend(Backend):
             raise SaosError(ErrorCode.ZOS_SAVE_FAILED, f"file not found after saving: {path}")
 
     def export_rtc(self, path: Path) -> dict[str, Any]:
-        """把当前镜头（含未保存的修改）另存一份副本给 rtc 读取，当前系统的文件名和保存状态不变。
-        返回同一镜头的 describe_model(None) 与 OpticStudio 实际使用的玻璃目录，用于逐项核对。
-        Save a copy of the current lens, unsaved changes included, for rtc; the system's file name and saved state
-        stay as they are. Returns describe_model(None) and the glass folder OpticStudio uses, for the item-by-item check."""
         self.export_native(path)
         return {**self.describe_model(None), "glass_dir": str(self._glass_dir())}
 
     def export_native(self, path: Path) -> None:
-        """导出当前镜头的完整副本，保留主会话的文件名和未保存状态。"""
         path = Path(path).resolve()
         copy = self.system.CopySystem()
         try:
@@ -688,7 +621,6 @@ class ZosBackend(Backend):
         self.system.New(False)
         self._material_cache.clear()
 
-    # ---- 读取 ----
 
     def system_info(self) -> dict[str, Any]:
         system = self.system
@@ -697,7 +629,6 @@ class ZosBackend(Backend):
         waves = sd.Wavelengths
         lde = system.LDE
         if nsc.is_nsc(system):
-            # 非序列系统没有孔径、视场和面；物体按序号列出
             return {"mode": "non_sequential", "backend": "zos", "version": self.identity()["version"],
                     "file": str(system.SystemFile), "title": str(sd.TitleNotes.Title),
                     "lens_units": str(sd.Units.LensUnits),
@@ -738,8 +669,6 @@ class ZosBackend(Backend):
         }
 
     def objects(self) -> list[dict[str, Any]]:
-        """非序列物体表；序列系统列出各 NonSequential 面的物体（带 group = 面号），没有时为空。
-        The non-sequential objects; for a sequential lens those of every NonSequential surface (with group = surface)."""
         zosapi = _load_zosapi(self.root)
         if nsc.is_nsc(self.system):
             return nsc.objects(zosapi, self.system)
@@ -775,7 +704,6 @@ class ZosBackend(Backend):
         }
 
     def describe_model(self, folder: Path | None, prefix: str = "layout") -> dict[str, Any]:
-        """建模说明：系统设置、逐面参数（含所有非空的 Par 列）、材料及各波长折射率（INDX 实测）、孔径、求解、顶点全局位置和布局图。"""
         zosapi = _load_zosapi(self.root)
         system = self.system
         if nsc.is_nsc(system):
@@ -819,7 +747,6 @@ class ZosBackend(Backend):
         mc = sd.MaterialCatalogs
         members = {c: {str(m).upper() for m in mc.GetMaterialsInCatalog(c)} for c in catalogs}
         for op in info["configurations"]["operands"]:
-            # 多重结构换进的玻璃同样要有来源、查停产状态
             if op["type"] == "GLSS":
                 op["sources"] = [self._name_source(str(v).upper(), members) for v in op["values"]]
         columns = zosapi.Editors.LDE.SurfaceColumn
@@ -828,7 +755,6 @@ class ZosBackend(Backend):
             row = lde.GetSurfaceAt(i)
             item = self._surface_dict(row, i)
             item["material_source"] = self._material_source(row, members)
-            # INDX 给出该面之后介质在各波长的折射率
             item["n"] = [self.operand("INDX", i, w, []) for w in range(1, n_waves + 1)]
             item["aperture"] = self._aperture_dict(row)
             item["solve_detail"] = {
@@ -867,13 +793,10 @@ class ZosBackend(Backend):
         return info
 
     def _describe_nsc(self, zosapi, folder: Path | None, prefix: str) -> dict[str, Any]:
-        """非序列系统的建模说明：系统项、非序列选项和逐个物体（类型、参考与嵌套、位置、材料来源和各波长折射率、参数、体散射）。
-        The model description of a non-sequential system: system items, NSC options and every object."""
         system = self.system
         sd = system.SystemData
         catalogs = self.catalogs_in_use()
         members = {c: {str(m).upper() for m in sd.MaterialCatalogs.GetMaterialsInCatalog(c)} for c in catalogs}
-        # 交叠和探测器检查由 interference()（后台进程随后调用）给出
         items = self._described_objects(zosapi, members)
         return {
             "mode": "non_sequential", "file": str(system.SystemFile), "title": str(sd.TitleNotes.Title),
@@ -886,7 +809,6 @@ class ZosBackend(Backend):
         }
 
     def _described_objects(self, zosapi, members: dict[str, set[str]], group: int | None = None) -> list[dict[str, Any]]:
-        """一组物体的读数加材料来源；group 是混合模式里 NonSequential 面的面号。/ One group's objects with material sources."""
         system = self.system
         items = nsc.objects(zosapi, system, group)
         for item in items:
@@ -902,8 +824,6 @@ class ZosBackend(Backend):
         return items
 
     def _system_extras(self) -> dict[str, Any]:
-        """处方第二期的系统设置和多重结构，供建模说明、结构指纹和交付报告用。
-        The system settings beyond the basics and the multi-configuration data, for the model page, fingerprint and report."""
         sd = self.system.SystemData
         pol, aim = sd.Polarization, sd.RayAiming
         return {
@@ -922,8 +842,6 @@ class ZosBackend(Backend):
         }
 
     def configurations(self) -> dict[str, Any]:
-        """多重结构：结构数、当前结构和每行操作数（类型、整数参数、各结构的值与求解）。单结构时 operands 为空。
-        Multi-configuration: count, current configuration and each operand row (type, integer parameters, values and solves)."""
         mce = self.system.MCE
         count = int(mce.NumberOfConfigurations)
         operands = []
@@ -942,8 +860,6 @@ class ZosBackend(Backend):
         return {"count": count, "current": int(mce.CurrentConfiguration), "operands": operands}
 
     def make_thermal(self, temperatures: list[float], tce: float) -> dict[str, Any]:
-        """结构 1 是现在的镜头，其余结构是给定温度下的热跟随（MCE.RunTool_MakeThermal）。tce 写进所有面的 TCE（1e-6/K）。
-        Configuration 1 is the lens as it is, the others follow it thermally at the given temperatures."""
         system = self.system
         mce = system.MCE
         if int(mce.NumberOfOperands) > 1 or int(mce.NumberOfConfigurations) > 1:
@@ -964,8 +880,6 @@ class ZosBackend(Backend):
         return self.configurations()
 
     def vary_config(self, rows: list[int], configs: list[int] | None, on: bool) -> dict[str, str]:
-        """把多重结构的格设为变量或固定；configs 为空时是该行的全部结构。返回 {"<行>.<结构>": 求解类型}。
-        Make multi-configuration cells variable or fixed; configs empty means every configuration of the row."""
         mce = self.system.MCE
         count, n_rows = int(mce.NumberOfConfigurations), int(mce.NumberOfOperands)
         configs = configs or list(range(1, count + 1))
@@ -988,9 +902,7 @@ class ZosBackend(Backend):
         return self._name_source(str(row.Material).upper(), members)
 
     def _name_source(self, name: str, members: dict[str, set[str]]) -> dict[str, Any]:
-        """按名字判断介质来源：空气、反射镜、坐标断点沿用、目录玻璃（含所在目录和停产状态）。
-        The source of a medium by name: air, mirror, coordinate-break inherit, catalog glass with catalogs and status."""
-        if name == "-":  # 坐标断点不定义介质，沿用前一个面之后的介质
+        if name == "-":
             return {"kind": "inherit"}
         if not name:
             return {"kind": "none"}
@@ -1000,18 +912,13 @@ class ZosBackend(Backend):
         return {"kind": "catalog", "name": name, "catalogs": catalogs, "status": self.glass_status(name, catalogs)}
 
     def glass_status(self, name: str, catalogs: list[str]) -> str | None:
-        """牌号在目录里的状态（Standard、Preferred、Obsolete、Special、Melt），取自 OpticStudio 玻璃目录文件夹里的 AGF；
-        与 IMaterialsCatalog 逐一核对过 SCHOTT、OHARA、CDGM 全部牌号，一致，而 IMaterialsCatalog 读一个目录要 14–27 s
-        （2026-10-18 实测）。找不到时为 None。
-        Catalog status of a glass, from the AGF files in OpticStudio's glass folder; it matched IMaterialsCatalog for every
-        SCHOTT, OHARA and CDGM glass, which takes 14-27 s per catalog (measured 2026-10-18). None when not found."""
         for catalog in catalogs:
             key = catalog.upper()
             if key not in self._glass_status:
                 folder = self._glass_dir()
                 try:
                     self._glass_status[key] = {g.name.upper(): g.status for g in glasscat.load_catalogs([catalog], folder)}
-                except (OSError, ValueError):  # describe 每次都走到这里，坏文件不能让它失败
+                except (OSError, ValueError):
                     self._glass_status[key] = {}
             if name.upper() in self._glass_status[key]:
                 return self._glass_status[key][name.upper()]
@@ -1022,27 +929,19 @@ class ZosBackend(Backend):
         return Path(glass_dir) if glass_dir else glasscat.DEFAULT_GLASSCAT_DIR
 
     def substitute_catalog(self, catalog: str | None) -> str:
-        """玻璃替换用的目录名（不改镜头）：指定了就用指定的，否则用成都光明的在产目录（Standard、Preferred，
-        library/glasscat 生成；Glasscat 里没有它时为空串，即全部在用目录）。
-        The catalog name for glass substitution, without touching the lens: the one given, else CDGM's in-production
-        catalog (made by library/glasscat); empty, meaning every catalog in use, when that is not installed."""
         name = (catalog or "").upper()
         if not name and (self._glass_dir() / f"{DEFAULT_SUBSTITUTE_CATALOG}.AGF").is_file():
             name = DEFAULT_SUBSTITUTE_CATALOG
         return name
 
     def catalog_has(self, name: str, catalog: str) -> bool | None:
-        """牌号是否在这个目录的 AGF 里；目录为空、找不到它的 AGF，或这不是在用目录里的牌号（模型玻璃）时为 None。
-        Whether a glass is in this catalog's AGF; None for an empty catalog, one whose AGF is not found, or a name that
-        is no glass of the catalogs in use (a model glass)."""
         if not catalog or not name or name.upper() not in self._names_in_use():
             return None
-        self.glass_status(name, [catalog])  # 读入并缓存该目录
+        self.glass_status(name, [catalog])
         table = self._glass_status.get(catalog.upper())
         return None if not table else name.upper() in table
 
     def _use_catalog(self, name: str) -> None:
-        """替换求解只认在用的目录：不在就加进去（这是对镜头的改动）/ the solve only takes catalogs in use: add it (a lens change)"""
         if not name:
             return
         mc = self.system.SystemData.MaterialCatalogs
@@ -1054,8 +953,6 @@ class ZosBackend(Backend):
 
     @staticmethod
     def _tilt_decenter(row) -> dict[str, Any]:
-        """面属性里的倾斜与偏心（前、后）；全为零时返回空字典。
-        Tilt and decenter in the surface properties (before and after); empty when all are zero."""
         out: dict[str, Any] = {}
         try:
             td = row.TiltDecenterData
@@ -1069,7 +966,6 @@ class ZosBackend(Backend):
                     continue
                 if v:
                     out[f"{side.lower()}_{key}"] = v
-        # 后置倾斜偏心的模式（显式/拾取/反向）和坐标返回同样决定布局
         for key, attr, default in (("after_mode", "AfterSurfaceMode", "Explicit"), ("coordinate_return", "CoordinateReturn", "None")):
             try:
                 value = str(getattr(td, attr))
@@ -1111,11 +1007,9 @@ class ZosBackend(Backend):
             out.update(surface=int(p.Surface), scale=float(p.ScaleFactor), offset=float(p.Offset))
         return out
 
-    # 3D 布局的相机角度（度，绕 X、Y、Z）：默认视角看 YZ 平面；折转系统的光路常在 XZ 平面，另给俯视和斜视
     LAYOUT_VIEWS = {"3d-yz": (0.0, 0.0, 0.0), "3d-xz": (90.0, 0.0, 0.0), "3d-oblique": (30.0, 30.0, 0.0)}
 
     def _export_layouts(self, folder: Path, prefix: str) -> dict[str, Any]:
-        """3D 布局（几个视角）和 YZ 截面导出为 PNG；某一种失败时记录原因，不影响其余内容。"""
         folder.mkdir(parents=True, exist_ok=True)
         lay = self.system.Tools.Layouts
         jobs_: list[tuple[str, Any, tuple[float, float, float] | None]] = [(k, lay.Open3DViewerExport, v) for k, v in self.LAYOUT_VIEWS.items()]
@@ -1140,7 +1034,6 @@ class ZosBackend(Backend):
                     tool.Close()
         return out
 
-    # ---- 修改 ----
 
     _ATTR = {
         "radius": "Radius",
@@ -1220,7 +1113,6 @@ class ZosBackend(Backend):
         return str(row.Type)
 
     def set_solve(self, index: int, param: str, solve: dict[str, Any]) -> dict[str, Any]:
-        """一个单元格的求解：fixed、variable、pickup、marginal_ray_height、f_number，写后回读。/ Set one cell's solve and read it back."""
         zosapi = _load_zosapi(self.root)
         row = self._row(index)
         label = f"surface {index} {param}"
@@ -1238,7 +1130,6 @@ class ZosBackend(Backend):
         return [str(c) for c in self.system.SystemData.MaterialCatalogs.GetCatalogsInUse() if str(c)]
 
     def _check_material(self, name: str) -> str:
-        # ZOS-API 对不存在的牌号不报错，只能自己按当前使用的玻璃目录核对
         if name == "" or name.upper() == "MIRROR":
             return name.upper()
         upper = name.upper()
@@ -1260,7 +1151,6 @@ class ZosBackend(Backend):
             self._material_cache[catalogs] = names
         return self._material_cache[catalogs]
 
-    # ---- 搭建与快照 ----
 
     def _set_material(self, row, material: Any, label: str) -> None:
         zosapi = _load_zosapi(self.root)
@@ -1287,8 +1177,6 @@ class ZosBackend(Backend):
         if p.get("mode") == "non_sequential":
             self._build_nsc(zosapi, p)
             return
-        # 2024 R1 实测：非序列系统上 New(False) 之后仍是非序列模式；MakeSequential 又会把原系统转成带一个 NonSequential 面的
-        # 序列镜头，所以切回序列后再新建一次，得到干净的序列系统
         if nsc.is_nsc(system):
             system.MakeSequential()
             system.New(False)
@@ -1307,7 +1195,6 @@ class ZosBackend(Backend):
             sd.Aperture.ApertureType = getattr(zosapi.SystemData.ZemaxApertureType, aperture_type)
             if p["aperture"]["value"] is not None:
                 sd.Aperture.ApertureValue = p["aperture"]["value"]
-        # 光阑在物镜后焦面时入瞳在无穷远；用 OpticStudio 的物方远心设置表达，避免光线瞄准在退化情形下失败
         sd.Aperture.TelecentricObjectSpace = bool(p.get("telecentric_object", False))
         sd.Aperture.AFocalImageSpace = p["afocal"] is not None
         if p["afocal"] and "units" in p["afocal"]:
@@ -1348,7 +1235,6 @@ class ZosBackend(Backend):
 
         lde = system.LDE
         surfaces = p["surfaces"]
-        # 新系统有 物面、面 1、像面 三行
         for _ in range(len(surfaces) - 1):
             lde.InsertNewSurfaceAt(1)
         obj = lde.GetSurfaceAt(0)
@@ -1364,15 +1250,11 @@ class ZosBackend(Backend):
         for k, s in enumerate(surfaces, start=1):
             if s["stop"]:
                 lde.GetSurfaceAt(k).IsStop = True
-        # Float By Stop Size 在光阑定下来之后再设：它把"光阑面给浮动孔径"应用给当时的光阑，先设会打到默认光阑面上
-        # （2026-11-04 实测：iris 的最后一面被打成 FloatingAperture 与 0.001 的半口径，挡掉几乎全部光线）
         if aperture_type == "FloatByStopSize":
             sd.Aperture.ApertureType = zosapi.SystemData.ZemaxApertureType.FloatByStopSize
-        # 混合模式：每个 NonSequential 面一组物体，NCE.SetActiveSurface 选组（2024 R1 实测：组内物体号从 1 起，保存后保留）
         for k, s in enumerate(surfaces, start=1):
             if s.get("objects"):
                 self._build_nsc_group(zosapi, k, s["objects"], f"surface {k}")
-        # 求解最后设：拾取可能读后面的面
         for k, s, label in rows:
             for column, solve in (s.get("solves") or {}).items():
                 with _named(f"{label} {column}"):
@@ -1384,7 +1266,6 @@ class ZosBackend(Backend):
             with _named("thermal"):
                 self.make_thermal(p["thermal"]["temperatures"], p["thermal"]["housing_tce"])
         fields.ClearVignetting()
-        # 渐晕因子在字段清空之后写入（ClearVignetting 会把它们清零），逐视场回读核对
         vig = f["vignetting"]
         if vig:
             for i in range(len(f["y"])):
@@ -1398,13 +1279,11 @@ class ZosBackend(Backend):
                     raise SaosError(ErrorCode.BAD_ARGS,
                                     f"field {i + 1}: OpticStudio kept vignetting {values} instead of {wanted}")
 
-        # OpticStudio 遇到不成立的组合会悄悄改设置，搭完回读一次
         got = {"aperture.type": (str(sd.Aperture.ApertureType), aperture_type), "fields.type": (str(fields.GetFieldType()), field_type),
                "telecentric_object": (bool(sd.Aperture.TelecentricObjectSpace), bool(p.get("telecentric_object", False))),
                "afocal": (bool(sd.Aperture.AFocalImageSpace), p["afocal"] is not None),
                "environment.temperature": (float(sd.Environment.Temperature), env["temperature"]),
                "environment.pressure": (float(sd.Environment.Pressure), env["pressure"])}
-        # 偏振和光线瞄准选项彼此有默认联动（非偏振盖掉琼斯矢量、自动光瞳偏移盖掉手动值），逐项回读
         pol = sd.Polarization
         for key, attr in (("unpolarized", "Unpolarized"), ("jx", "Jx"), ("jy", "Jy"), ("x_phase", "XPhase"), ("y_phase", "YPhase"),
                           ("convert_thin_film_phase", "ConvertThinFilmPhaseToRayEquivalent")):
@@ -1423,7 +1302,6 @@ class ZosBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"OpticStudio did not keep {', '.join(changed)}; the combination of settings is not valid", changed)
 
     def _build_common(self, zosapi, p: dict[str, Any]) -> None:
-        """序列和非序列共用：标题、单位、玻璃目录、膜层文件、波长。/ Shared by both modes: title, units, catalogs, coating file, wavelengths."""
         sd = self.system.SystemData
         sd.TitleNotes.Title = p["title"]
         sd.Units.LensUnits = getattr(zosapi.SystemData.ZemaxSystemUnits, UNITS[p["units"]])
@@ -1440,7 +1318,6 @@ class ZosBackend(Backend):
         if missing:
             raise MaterialError(ErrorCode.BAD_ARGS, f"cannot load glass catalogs {missing}")
         if p["coating_file"]:
-            # 面的膜层名在这个文件里查，所以先于各面设定
             sd.Files.CoatingFile = pick_name([str(c) for c in sd.Files.GetCoatingFiles()], p["coating_file"], "coating_file")
         waves = sd.Wavelengths
         while waves.NumberOfWavelengths > 1:
@@ -1456,8 +1333,6 @@ class ZosBackend(Backend):
             nsc.apply_units(zosapi, self.system, p)
 
     def _build_nsc(self, zosapi, p: dict[str, Any]) -> None:
-        """非序列处方：切到非序列模式，设系统项和非序列选项，逐个写物体（类型、位置、材料、参数、体散射），模型玻璃回读核对。
-        A non-sequential prescription: switch modes, set the system and NSC options, write each object, check model glasses."""
         system = self.system
         if not system.MakeNonSequential() or not nsc.is_nsc(system):
             raise SaosError(ErrorCode.ZOS_ERROR, "OpticStudio did not switch to non-sequential mode")
@@ -1465,7 +1340,6 @@ class ZosBackend(Backend):
         self._build_objects(zosapi, p["objects"], "")
 
     def _build_objects(self, zosapi, objects: list[dict[str, Any]], prefix: str) -> None:
-        """当前非序列组（纯非序列系统或 NCE.SetActiveSurface 选中的组）的物体。/ The objects of the current NSC group."""
         system = self.system
         nce = system.NCE
         while int(nce.NumberOfObjects) < len(objects):
@@ -1488,7 +1362,6 @@ class ZosBackend(Backend):
         self._build_objects(zosapi, objects, f"{label} ")
 
     def _build_surface(self, zosapi, row, s: dict[str, Any], label: str) -> None:
-        """处方里的一个面（或像面）：面型、通用项、面型参数、倾斜偏心、半口径、孔径。求解另设。"""
         with _named(label):
             kind = s["type"]
             if kind != "standard":
@@ -1501,7 +1374,6 @@ class ZosBackend(Backend):
                 row.GetSurfaceCell(columns.Par2).IntegerValue = s["opd_mode"]
             if s.get("material"):
                 self._set_material(row, s["material"], label)
-            # 面型不用的列会静默丢掉写入（如非序列组面的厚度回读为 inf），逐项回读
             for key, attr in (("radius", "Radius"), ("conic", "Conic"), ("thickness", "Thickness")):
                 if key in s:
                     setattr(row, attr, s[key])
@@ -1516,7 +1388,7 @@ class ZosBackend(Backend):
                 cell = type_param_cell(zosapi, row, label, key, cells)
                 set_cell(cell, value, f"{label} {key}")
                 if str(cell.DataType) == "Integer":
-                    cells = None  # 项数一类的整数列会增减后面的列
+                    cells = None
             if s.get("decenter_tilt"):
                 self._set_decenter_tilt(zosapi, row, s["decenter_tilt"], label)
             if "semi_diameter" in s:
@@ -1609,7 +1481,6 @@ class ZosBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"{label}: the {kind} solve did not take (the cell holds {actual})")
 
     def _build_configurations(self, zosapi, rows: list[dict[str, Any]]) -> None:
-        """多重结构：每行一个操作数，按结构写值；搭完回到结构 1。"""
         mce = self.system.MCE
         for _ in range(len(rows[0]["values"]) - 1):
             mce.AddConfiguration(False)
@@ -1632,7 +1503,6 @@ class ZosBackend(Backend):
         mce.SetCurrentConfiguration(1)
 
     def clear_apertures(self) -> list[dict[str, Any]]:
-        """删除所有面孔径和遮拦、半口径改为自动；返回原来设置了孔径的面。"""
         zosapi = _load_zosapi(self.root)
         lde = self.system.LDE
         none_type = getattr(zosapi.Editors.LDE.SurfaceApertureTypes, "None")
@@ -1659,7 +1529,6 @@ class ZosBackend(Backend):
             type_name = str(row.TypeName)
             item: dict[str, Any] = {
                 "index": i,
-                # 其他面型用 ZOS-API 的枚举名，处方按它重建
                 "type": type_name.lower() if type_name in ("Standard", "Paraxial") else str(row.Type),
                 "thickness": float(row.Thickness),
                 "comment": str(row.Comment),
@@ -1674,7 +1543,6 @@ class ZosBackend(Backend):
                 item["radius"] = float(row.Radius)
                 item["conic"] = float(row.Conic)
                 if type_name != "Standard":
-                    # 按列序给出全部可写的参数列（项数一类的整数列在系数之前）
                     item["params"] = {f"par{n}": cell_value(c) for n, c in param_cells(zosapi, row).items() if not c.IsReadOnly}
             solve = row.MaterialCell.GetSolveData()
             if str(solve.Type) == "MaterialModel":
@@ -1686,19 +1554,12 @@ class ZosBackend(Backend):
         return rows
 
     def _analysis_texts(self, name: str, settings: list[dict[str, Any]]) -> list[str]:
-        """同一个分析依次套用每组设置、各导出一次文本，只开一个分析窗口。只要文本的测量（Zernike 系数、波前 RMS）走这里：
-        通用的 analysis() 每次还读整份系统信息、提取全部数据序列与网格，这些测量用不上。没有结果时同 analysis() 报 ZOS_ERROR；
-        文本导出失败的那一组给空串。
-        One analysis, each settings group applied in turn with one text export each, in a single analysis window. For
-        measurements that need the text only (Zernike terms, RMS wavefront): the generic analysis() also reads the whole
-        system and extracts every series and grid. No results raise ZOS_ERROR as analysis() does; a failed export gives ''."""
         from saos.backend import analysis
 
         run = self.system.Analyses.New_Analysis(analysis.idm(_load_zosapi(self.root), name))
         texts = []
         try:
             impl = analysis.settings_of(run)
-            # 读完就删；OpticStudio 偶尔还占着文件时不让清理失败打断测量
             with tempfile.TemporaryDirectory(prefix="saos-text-", ignore_cleanup_errors=True) as folder:
                 path = Path(folder) / "export.txt"
                 for values in settings:
@@ -1709,7 +1570,6 @@ class ZosBackend(Backend):
                         raise SaosError(ErrorCode.ZOS_ERROR, f"{name} returned no results",
                                         {"kind": "no_results", "message": str(message) if message else None,
                                          "settings": analysis.describe_settings(impl)})
-                    # 上一组的文件不能冒充这一组的导出
                     path.unlink(missing_ok=True)
                     try:
                         exported = bool(results.GetTextFile(str(path)))
@@ -1720,11 +1580,9 @@ class ZosBackend(Backend):
             run.Close()
         return texts
 
-    # ---- 衍射 PSF 与波前
 
     @contextmanager
     def _added_fields(self):
-        """给出 add(x, y) → 视场号：追加的视场在退出时删掉。/ Yields add(x, y) -> field number; added fields go on exit."""
         fields = self.system.SystemData.Fields
         n0 = int(fields.NumberOfFields)
         try:
@@ -1741,7 +1599,6 @@ class ZosBackend(Backend):
 
         fields = [check_field(f) for f in fields]
         with self._added_fields() as add:
-            # 先把按坐标给的视场都加上，再开分析：一个 Zernike 分析依次测各视场
             numbers = [f if isinstance(f, int) else add(*f) for f in fields]
             texts = self._analysis_texts("ZernikeStandardCoefficients", [{"Field": n, "Wavelength": int(wave)} for n in numbers])
         out: list[float | None] = []
@@ -1758,12 +1615,10 @@ class ZosBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {index} out of range 0–{int(lde.NumberOfSurfaces) - 1}")
         return self._aperture_dict(lde.GetSurfaceAt(int(index)))
 
-    # ---- 优化 ----
 
     _CELLS = {"radius": "RadiusCell", "thickness": "ThicknessCell", "conic": "ConicCell"}
 
     def _glass_constants(self, name: str) -> tuple[float, float]:
-        """目录玻璃的 nd、νd，用作模型玻璃的起点。/ nd and Vd of a catalog glass, the start of a model glass."""
         constants = catalog_constants(self.system, name)
         if constants is None:
             raise SaosError(ErrorCode.BAD_ARGS, f"{name} is not in the catalogs in use, so it has no nd / Vd to start a model glass from")
@@ -1777,7 +1632,6 @@ class ZosBackend(Backend):
         name = str(row.Material).upper()
         if not on:
             if is_model:
-                # 模型玻璃保留当前 nd、νd，只是不再变化
                 solve._S_MaterialModel.VaryIndex = False
                 solve._S_MaterialModel.VaryAbbe = False
                 cell.SetSolveData(solve)
@@ -1794,12 +1648,9 @@ class ZosBackend(Backend):
             m = new._S_MaterialModel
             m.IndexNd, m.AbbeVd, m.VaryIndex, m.VaryAbbe = nd, vd, True, True
         else:
-            # 面已经过校验才加目录，校验失败不会留下目录改动；之后的异常由后台进程把镜头标为未保存
-            # catalog 已由 substitute_catalog 解析（空串为全部在用目录），这里不再重选默认目录
             name = (catalog or "").upper()
             self._use_catalog(name)
             new = cell.CreateSolveType(zosapi.Editors.SolveType.MaterialSubstitute)
-            # 空目录名表示在当前使用的全部目录中替换
             new._S_MaterialSubstitute.Catalog = name
         cell.SetSolveData(new)
         return str(cell.GetSolveData().Type)
@@ -1809,7 +1660,6 @@ class ZosBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"only {', '.join(self._CELLS)}, par<N> and material can be variables")
         lde = self.system.LDE
         row = self._row(surface)
-        # 物面只允许厚度（无盖玻片时即工作距离间隔）设为变量
         allowed = 0 < surface < lde.NumberOfSurfaces - 1 or (surface == 0 and param == "thickness")
         if not allowed:
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {param} cannot be a variable")
@@ -1904,7 +1754,6 @@ class ZosBackend(Backend):
         if air:
             wiz.AirMin, wiz.AirMax, wiz.AirEdge = float(air[0]), float(air[1]), float(air[2])
         wiz.StartAt = start_at
-        # 折转、双圆锥、柱面等非旋转对称系统必须关掉，否则向导只追半个光瞳
         wiz.IsAssumeAxialSymmetryUsed = symmetric
         wiz.Apply()
         return int(self.system.MFE.NumberOfOperands)
@@ -1914,12 +1763,6 @@ class ZosBackend(Backend):
         return int(self.system.MFE.NumberOfOperands)
 
     def merit_append(self, rows: list[dict[str, Any]]) -> list[int]:
-        """按输入顺序把一批行插在第一个 DMFS 之前（没有 DMFS 时接在末尾），返回新行的行号；向导从 DMFS 起重建时不会覆盖它们。
-        经 .MF 文件整批载入：1501 行逐行 AddOperand 约 9.8 s，整批（含两次存盘与核对）约 65 ms（2024 R1，2026-10-27 实测）。载入后另存
-        回读逐项核对；OpticStudio 悄悄改掉的值（越界的波长号、整数列里的小数等）算失败，并恢复原来的评价函数。
-        Insert a batch of rows, in order, before the first DMFS (at the end without one) and return their row numbers.
-        Loaded through one .MF file (1501 rows: 9.8 s row by row, about 65 ms as a batch with the check) and checked by
-        saving it back; a value OpticStudio silently changed fails and restores the previous merit function."""
         from saos.ctx.rows import compile_rows
 
         zosapi = _load_zosapi(self.root)
@@ -1945,7 +1788,6 @@ class ZosBackend(Backend):
                 mfe.LoadMeritFunction(str(batch))
                 check = Path(folder) / "check.MF"
                 mfe.SaveMeritFunction(str(check))
-                # 每种操作数实际用到哪些参数列（列标题非空）；没用到的列 OpticStudio 存盘时可能写别的值（ABSO 的 Int2 写成 1）
                 columns = [getattr(zosapi.Editors.MFE.MeritColumn, f"Param{n}") for n in range(1, 9)]
                 used = {}
                 for k, s in enumerate(specs):
@@ -1982,14 +1824,10 @@ class ZosBackend(Backend):
 
     def optimize(self, cycles: str, cores: int | None = None, *, max_seconds: float | None = None,
                  on_progress=None, should_cancel=None, algorithm: str | None = None) -> dict[str, Any]:
-        """异步运行局部优化：边跑边报告进度，超时或收到取消请求时调用 Cancel，保留已经得到的结果。
-        Run the local optimisation asynchronously: report progress while it runs, call Cancel on a timeout or a cancel
-        request, and keep what it reached."""
         zosapi = _load_zosapi(self.root)
         names = {"auto": "Automatic", "1": "Fixed_1_Cycle", "5": "Fixed_5_Cycles", "10": "Fixed_10_Cycles", "50": "Fixed_50_Cycles"}
         if cycles not in names:
             raise SaosError(ErrorCode.BAD_ARGS, f"cycles must be one of {list(names)}")
-        # 非序列系统的探测器评价函数有统计噪声，阻尼最小二乘的差分导数不可靠，默认用正交下降（OpticStudio 对非序列的建议）
         algorithm = ("od" if nsc.is_nsc(self.system) else "dls") if algorithm in (None, "auto") else algorithm
         if algorithm not in ("dls", "od"):
             raise SaosError(ErrorCode.BAD_ARGS, f"algorithm must be dls or od, got {algorithm!r}")
@@ -2020,7 +1858,6 @@ class ZosBackend(Backend):
             tool.Close()
 
     def vary_object(self, group: int | None, number: int, param: str, on: bool) -> str:
-        """非序列物体的一个参数设为变量或固定：x、y、z、tilt_x、tilt_y、tilt_z、par<N> 或列标题。"""
         system = self.system
         if not nsc.is_nsc(system):
             found = nsc.groups(system)
@@ -2040,8 +1877,6 @@ class ZosBackend(Backend):
         return str(cell.GetSolveData().Type)
 
     def merit_wizard_nsc(self, settings: dict[str, Any]) -> int:
-        """非序列评价函数向导：按探测器上的判据（总通量、均匀度、质心、RMS 光斑或角度等）生成操作数。名字取向导自己列的可选项。
-        The non-sequential merit wizard: operands for a criterion on a detector; names come from the wizard's own lists."""
         w = self.system.MFE.NSCOptimizationWizard
         w.Initialize()
 
@@ -2049,7 +1884,6 @@ class ZosBackend(Backend):
             names = [str(getattr(w, getter)(i)) for i in range(int(getattr(w, count_attr)))]
             text = str(wanted).replace(" ", "").lower()
             for i, n in enumerate(names):
-                # 探测器、光源列成 "3: Rectangle"，可以只写编号
                 if n.replace(" ", "").lower() == text or n.split(":")[0].strip() == str(wanted).strip():
                     return i
             raise SaosError(ErrorCode.BAD_ARGS, f"NSC optimization wizard {name} must be one of {names}, got {wanted!r}")
@@ -2084,13 +1918,6 @@ class ZosBackend(Backend):
 
     def optimize_search(self, kind: str, cores: int | None = None, *, max_seconds: float,
                         on_progress=None, should_cancel=None, rel: float | None = None) -> dict[str, Any]:
-        """Hammer（kind="hammer"）或全局搜索（kind="global"），按 max_seconds 调用 Cancel；结束后编辑器里是找到的最好系统。
-        两者都不会自己结束，TargetRunTimeM 也不能让它们停下。Hammer 的自动模式会自己结束，但在 Cooke 上 2 s、704 个
-        系统就停，玻璃替换一个也没换，与局部优化同值，所以不用（2026-10-18 实测）。
-        Hammer (kind="hammer") or global search (kind="global"), cancelled after max_seconds; afterwards the editor holds
-        the best system found. Neither ends on its own and TargetRunTimeM does not stop them. Hammer's automatic mode does
-        end, but on the Cooke triplet it stopped after 2 s and 704 systems, substituted no glass and matched the local
-        optimum, so it is not used (measured 2026-10-18)."""
         if kind == "escape":
             raise SaosError(ErrorCode.BACKEND_UNSUPPORTED, "escape-function search requires the rtc backend")
         zosapi = _load_zosapi(self.root)
@@ -2117,7 +1944,6 @@ class ZosBackend(Backend):
             else:
                 tool.NumberToSave = opt.OptimizationSaveCount.Save_10
                 best = lambda: float(tool.CurrentMeritFunction(1))
-            # rel：每个检查点比较最好的 merit，增益不足时借取消停下
             from saos.budget import checkpoint_interval, stalled
             checkpoint = {"at": time.monotonic(), "merit": None, "stalled": False}
 
@@ -2152,7 +1978,6 @@ class ZosBackend(Backend):
                 out["best_merits"] = [float(tool.CurrentMeritFunction(k)) for k in range(1, 11)]
         finally:
             tool.Close()
-        # 玻璃替换常换成停产牌号（Cooke 上 3 次 Hammer、1 次全局搜索共 12 个替换，9 个是 Obsolete），把状态一并报出
         catalogs = self.catalogs_in_use()
         out["materials_changed"] = [{"surface": i, "before": a, "after": b, "status": self.glass_status(b, catalogs)}
                                     for i, (a, b) in enumerate(zip(before, materials())) if a.upper() != b.upper()]
@@ -2160,13 +1985,6 @@ class ZosBackend(Backend):
 
     @staticmethod
     def _run_optimizer(tool, reading, max_seconds, on_progress, should_cancel) -> tuple[str | None, float]:
-        """异步运行一个优化工具直到结束；超时或收到取消请求时调用 Cancel。返回 (stopped_by, 用时 s)。
-        进度回调出错（例如写 progress.json 被拒）只记日志，优化照常跑完；循环里其他异常先取消并等工具真正停下再抛出，
-        否则 Close 关不掉运行中的工具，它会一直占着系统，之后的追迹和优化都打不开工具（2026-10-19 nightvision 任务 021–024）。
-        Run an optimisation tool to its end; Cancel on a timeout or a cancel request. Returns (stopped_by, seconds).
-        A failing progress callback (progress.json refused, …) is only logged and the run goes on; any other error in the
-        loop first cancels the tool and waits until it has stopped, because Close does not close a running tool, which then
-        holds the system and blocks every later trace and optimisation (nightvision job, scripts 021–024, 2026-10-19)."""
         from saos.budget import Budget
         Budget(max_seconds)
         started = time.monotonic()
@@ -2198,7 +2016,6 @@ class ZosBackend(Backend):
 
     @staticmethod
     def _stop_tool(tool, wait_s: float = 30.0) -> None:
-        """出错后尽力让运行中的工具停下：Cancel，再等它结束（最多 wait_s 秒）。/ Stop a running tool after an error, best effort."""
         try:
             if tool.IsRunning and tool.CanCancel:
                 tool.Cancel()
@@ -2207,12 +2024,10 @@ class ZosBackend(Backend):
                 time.sleep(0.2)
             if not tool.IsRunning:
                 tool.WaitForCompletion()
-        except Exception:  # 已经在处理另一个异常
+        except Exception:
             log.exception("could not stop the optimisation tool")
 
     def quick_focus(self) -> dict[str, Any]:
-        """OpticStudio 的 Quick Focus：按 RMS 光斑半径（质心参考）调整像面前一面的厚度。
-        OpticStudio Quick Focus: adjust the thickness before the image surface for the smallest RMS spot radius (centroid)."""
         zosapi = _load_zosapi(self.root)
         surface = self.system.LDE.GetSurfaceAt(self.system.LDE.NumberOfSurfaces - 2)
         before = float(surface.Thickness)
@@ -2225,11 +2040,8 @@ class ZosBackend(Backend):
             tool.Close()
         return {"surface": self.system.LDE.NumberOfSurfaces - 2, "thickness_before": before, "thickness_after": float(surface.Thickness)}
 
-    # ---- 每轮的可视化数据（saos ui 只读这些导出，不自己算光学量）----
 
     def _batch(self, rays: list[tuple[int, float, float, float, float]], to_surface: int, system=None) -> list[tuple]:
-        """归一化坐标的批量实际光线追迹，返回每条光线在 to_surface 局部坐标中的 (error, vignette, x, y, z, l, m, n)。
-        system 省略时用主系统。"""
         rt = _load_zosapi(self.root).Tools.RayTrace
         tool = (system or self.system).Tools.OpenBatchRayTrace()
         try:
@@ -2249,7 +2061,6 @@ class ZosBackend(Backend):
             tool.Close()
 
     def _global(self, index: int, system=None) -> tuple[list[float], list[float]] | None:
-        """面 index 的局部→全局变换：3×3 旋转（行优先）和平移。"""
         m = (system or self.system).LDE.GetGlobalMatrix(index, *([0.0] * 12))
         if not m[0]:
             return None
@@ -2263,15 +2074,6 @@ class ZosBackend(Backend):
         return float(r[1]) if r[0] and math.isfinite(float(r[1])) else None
 
     def _grin_points(self, rays, image: int, apply, errors: dict[str, str]) -> dict[int, dict[int, list[list[float]]]]:
-        """梯度折射率介质里光线是弯的，只连面交点会画成直线（2026-10-17 实测 1.13 mm 的 GRIN 棒内偏差达 0.42 mm）。
-        在系统副本上把 GRIN 面的厚度依次缩短，追迹到下一面：介质定义不变，交点就是真实路径上的点。全局坐标参考面在 GRIN
-        之后时，缩短厚度挪动的是前面的面，所以交点先换到副本里 GRIN 面的局部坐标，再用主系统里该面的变换换回全局。
-        返回 {GRIN 面: {光线序号: [全局点, …]}}，主系统不动。
-        Rays bend inside a gradient-index medium; joining surface intercepts draws them straight (a 1.13 mm GRIN rod was off
-        by up to 0.42 mm, measured 2026-10-17). On a copy of the system the GRIN thickness is shortened step by step and the
-        rays traced to the next surface: the medium is unchanged, so the intercepts lie on the real path. When the global
-        reference surface lies after the GRIN, shortening moves the surfaces before it, so the intercepts go through the GRIN
-        surface's local frame of the copy and back to global with that surface's transform in the main system."""
         lde = self.system.LDE
         grins = []
         for g in range(1, image):
@@ -2291,7 +2093,6 @@ class ZosBackend(Backend):
                 except Exception:  # noqa: BLE001, S110 - 没有求解时无需处理
                     pass
                 main = self._global(g)
-                # 从 GRIN 前表面最凸处切起：更薄的切片落在光线入射点之前
                 sd = float(lde.GetSurfaceAt(g).SemiDiameter)
                 sags = [v for v in (self._sag(g, 0.0, y) for y in (-sd, -sd / 2, sd / 2, sd)) if v is not None]
                 lo = (max([0.0, *sags]) if thickness > 0 else min([0.0, *sags])) if sags else 0.0
@@ -2314,10 +2115,6 @@ class ZosBackend(Backend):
         return out
 
     def interference(self) -> dict[str, Any]:
-        """结构交叠检查（saos.geometry）：面相交、镜片穿插。多重结构时逐个结构检查（变焦、调焦的镜组在别的结构里可能相撞），
-        结果按结构合并，结束时回到原来的结构。
-        Interference check (saos.geometry): crossing surfaces, interpenetrating lenses. With several configurations each is
-        checked (zoom or focus groups may collide in another one), the results are merged and the current configuration restored."""
         if nsc.is_nsc(self.system):
             items = nsc.objects(_load_zosapi(self.root), self.system)
             nsc.attach_meshes(self.system, items)
@@ -2337,11 +2134,6 @@ class ZosBackend(Backend):
         return geometry.merge_configurations(results)
 
     def _geometry_items(self, indices, transforms: dict[int, Any]) -> list[dict[str, Any]]:
-        """交叠检查的面：网格取零件外缘（geometry.part_radii：机械半口径、崩边区，一片镜片一个外径），不只是净口径；
-        净口径外面形照常延伸，读不到时接平台。
-        Surfaces for the interference check, sampled out to the part's outer edge (geometry.part_radii: mechanical
-        semi-diameter, chip zone, one outer diameter per lens), not just the clear aperture; beyond the clear aperture the
-        surface shape continues, or a flat annulus where it has no sag."""
         lde = self.system.LDE
         items = []
         for i in indices:
@@ -2367,8 +2159,6 @@ class ZosBackend(Backend):
 
     @staticmethod
     def _part_edge(row) -> float:
-        """零件外缘半径：机械半口径与净半口径加崩边区中的较大者；读不到的列跳过。
-        The part's outer edge radius: the larger of the mechanical semi-diameter and the clear one plus the chip zone."""
         clear = float(row.SemiDiameter)
         edge = clear
         for read in (lambda: float(row.MechanicalSemiDiameter), lambda: clear + float(row.ChipZone)):
@@ -2381,13 +2171,6 @@ class ZosBackend(Backend):
         return edge
 
     def viz_data(self, folder: Path | None, *, pupil_grid: int = 31, fan: int = 7, full: bool = True, rays: bool = True) -> dict[str, Any]:
-        """saos ui 用的数据：逐面全局几何、布局光线、Lens Data、交叠检查；full 时另有点列图光线、点列图 RMS/GEO 和 FFT MTF
-        （每轮的 viz.json）。不带 full 是改动镜头后给界面的当前视图。
-        几何与光线坐标都来自 ZOS-API（GetGlobalMatrix、GetSag、批量光线追迹），这里只做坐标变换。
-        Data for saos ui: global geometry, layout rays, Lens Data and the interference check; with full also spot rays,
-        Standard Spot RMS/GEO and FFT MTF (a round's viz.json). Without full it is the live view after a lens change.
-        rays=False 时不追迹布局光线：优化运行中工具被优化器占着，只能读几何（同一系统同时只能开一个工具）。
-        rays=False skips the layout rays: while an optimisation runs its tool is open and only geometry can be read."""
         system = self.system
         if nsc.is_nsc(system):
             return self._viz_nsc(full)
@@ -2432,7 +2215,6 @@ class ZosBackend(Backend):
             sd = item["semi_diameter"]
             if tf is not None and sd > 0 and "Coordinate" not in item["type"]:
                 item["vertex"] = tf[1]
-                # 子午、弧矢两条截线和边缘一圈按面孔径取（矩形孔径的棱镜面画成方的），局部点 (x, y, sag) 变换到全局
                 ap = geometry.aperture(self._aperture_dict(row), sd)
                 if ap["explicit"]:
                     item["aperture"] = {k: ap[k] for k in ("shape", "hx", "hy", "dx", "dy")}
@@ -2459,7 +2241,6 @@ class ZosBackend(Backend):
         clash = geometry.interference(self._geometry_items(range(1, image), transforms))
         timings["interference"] = round(time.monotonic() - started, 2)
 
-        # 布局光线：每个视场一条子午扇和一条弧矢扇，主波长
         started = time.monotonic()
         steps = [2 * k / (fan - 1) - 1 for k in range(fan)]
         layout_rays = [(f, primary, hx, hy, 0.0, p) for f, (hx, hy) in enumerate(norm) for p in steps] + \
@@ -2477,7 +2258,6 @@ class ZosBackend(Backend):
                     break
                 here = apply(transforms[j], xyz_lmn[:3])
                 if pending:
-                    # 只留两端交点之间的点：弯的 GRIN 前表面上，厚度切得比矢高还薄时交点在入射点之前（虚延长）
                     points.extend(q for q in pending if _between(points[-1], q, here))
                 points.append(here)
                 if first_dir is None:
@@ -2502,7 +2282,6 @@ class ZosBackend(Backend):
         if not full:
             return {**base, "timings_s": timings, "errors": errors}
 
-        # 点列图：方形网格取单位圆内的光瞳点，各视场各波长追到像面，相对主波长主光线
         started = time.monotonic()
         grid = [2 * k / (pupil_grid - 1) - 1 for k in range(pupil_grid)]
         pupil = [(px, py) for py in grid for px in grid if px * px + py * py <= 1.0]
@@ -2529,7 +2308,6 @@ class ZosBackend(Backend):
         timings["spot_rays"] = round(time.monotonic() - started, 2)
 
         def why_empty(out: dict[str, Any]) -> str:
-            # OpticStudio 把原因写在文本导出里（例如 "Cannot compute when chief ray cannot be traced"）
             head = (out.get("text_head") or "").strip().splitlines()
             return (head[0] if head else "") or "; ".join(p["message"] for p in out.get("problems") or []) or "no data"
 
@@ -2555,7 +2333,6 @@ class ZosBackend(Backend):
         mtf_keep = ("MaximumFrequency", "SampleSize", "Type", "ShowDiffractionLimit")
         mtf = run("FftMtf", {"ShowDiffractionLimit": True}, mtf_keep)
         if mtf is not None and not mtf["series"] and len(fields) > 1:
-            # 全部视场一起算时，只要一个视场的主光线追不出，FFT MTF 整个不给数据；逐个视场算，失败的视场写进 errors
             whole = errors.pop("FftMtf", "no data")
             series, missing = [], []
             for f in range(1, len(fields) + 1):
@@ -2564,7 +2341,6 @@ class ZosBackend(Backend):
                 if one is None or not one["series"]:
                     missing.append(f"field {f}: {reason or 'no data'}")
                     continue
-                # 衍射极限每次都附带一条，只留第一条
                 series += [s for s in one["series"] if not (series and "diff" in s["description"].lower())]
                 mtf["settings"] = one["settings"]
             mtf["series"] = series
@@ -2582,10 +2358,6 @@ class ZosBackend(Backend):
         }
 
     def _viz_nsc(self, full: bool) -> dict[str, Any]:
-        """界面用的非序列数据：物体轮廓（全局坐标）和物体表；full（每轮的 viz.json）时另给各探测器在内存里的读数
-        （上一次追迹留下的，判定若追迹过就是判定最后一次追迹的结果）。没有布局光线。
-        Non-sequential data for the window: object outlines in global coordinates and the object table; with full also
-        each detector's readings currently in memory (left by the last trace). No layout rays."""
         zosapi = _load_zosapi(self.root)
         system = self.system
         started = time.monotonic()
@@ -2616,7 +2388,6 @@ class ZosBackend(Backend):
         out["errors"] = errors
         return out
 
-    # ---- 操作数 ----
 
     def operand(self, name: str, int1: int, int2: int, data: list[float]) -> float:
         zosapi = _load_zosapi(self.root)

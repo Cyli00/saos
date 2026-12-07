@@ -1,5 +1,3 @@
-"""相对照度与等效 F 数：在像方方向余弦平面积分单色有效光瞳面积。"""
-
 from __future__ import annotations
 
 import operator
@@ -75,7 +73,6 @@ def _area(system, hx, hy, n, freeze_apertures):
                     clear &= np.hypot(block.x[:, j], block.y[:, j]) <= item.semi + 1e-12
         return lm, clear
 
-    # 截边阶跃显示先在固定下限的粗网格找包围盒，再向外扩 1%。
     k = max(7, n//2 - 1)
     lo, hi = np.full(2, np.inf), np.full(2, -np.inf)
     for ix, iy in _grid_chunks(k):
@@ -117,10 +114,6 @@ def _illumination_system(lens, wave, remove_vignetting):
 
 def relative_illumination(lens, *, wave=None, density=10, intervals=20, scan="+y", remove_vignetting=True,
                           polarization=False):
-    """返回单色扫描的场值、相对最亮场的照度、等效 F 数及投影立体角。默认使用主波长。
-
-    在像方余弦空间按主光线至出瞳平面的有向距离应用 Rimmer 一阶横向像差修正；通光边缘以升余弦加权。离轴逆映射仍有残差。
-    """
     if polarization:
         raise NotImplementedError("polarization-weighted relative illumination is unavailable")
     intervals = operator.index(intervals)

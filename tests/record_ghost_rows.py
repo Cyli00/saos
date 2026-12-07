@@ -1,6 +1,3 @@
-"""记录双反射光路的实/近轴交点、能量、入射角及鬼瞳数据。"""
-
-
 from case_variants import CASES
 from record_operand_truth import DEST, capture_operand
 from record_rays import _save

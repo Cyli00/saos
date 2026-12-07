@@ -133,12 +133,6 @@ def vectors(point):
 
 
 def richardson(problem, base, levels=31, fresh_problem=None, branches=None):
-    """用 h 与 0.75h 两组对称步长各自外推至四阶和六阶；每个分量独立选步长。
-
-    误差估计来自两组之间和前后两层之间的差异。OPD 求值用相近的大光程相减，
-    选步长时另按镜头长度/波长估计消差噪声。只有连续两层都支持另一条局部分支
-    才舍弃较宽的稳定区间。待验 Jacobian 不参与这些选择。
-    """
     expected = np.full((len(vectors(base)), len(problem.keys)), np.nan)
     uncertainty = np.full_like(expected, np.inf)
     best_score = np.full_like(expected, np.inf)

@@ -1,5 +1,3 @@
-"""用隐式面方程求顶点分支的矢高和法线，空间及系数导数沿同一个解传播。"""
-
 import numpy as np
 from numba import njit
 

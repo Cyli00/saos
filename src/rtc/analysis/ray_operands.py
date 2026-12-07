@@ -1,5 +1,3 @@
-"""序列面光线的方向、法线、分段光程和归一化瞳坐标上的光线扇斜率。"""
-
 from functools import partial
 
 import numpy as np
@@ -92,7 +90,6 @@ def _fan(request, name):
 
 
 def path_span(first, last):
-    """PLEN 的零终面指首个实面；首面号最多取终面减一，零号包含物方光程。"""
     if min(first, last) < 0:
         raise ValueError("negative PLEN surface number")
     last = max(last, 1)
@@ -142,7 +139,6 @@ def _wave(request):
 
 
 def angle_bounds(system, name, first, last, data):
-    """给出被约束的每面实角度（度），用于按 MFE 行的 Target 计算越界量。"""
     hx, hy, px, py = data[:4]
     rays, direction = _bundle(system, hx, hy, px, py)
     first = _surface(system, first or 1)
@@ -169,7 +165,6 @@ def _bound(request, name):
 
 
 def extreme_angle(request, name):
-    """返回入射角极值及对应的边缘光线、视场、波长、面号。"""
     field, symmetry, selector = request.data[:3]
     if not field.is_integer() or symmetry not in (0, 1, 2) or selector not in range(5):
         raise ValueError("invalid incidence-angle field, symmetry or data selector")

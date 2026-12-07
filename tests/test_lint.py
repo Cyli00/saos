@@ -1,6 +1,3 @@
-"""ruff 按 pyproject.toml 的 [tool.ruff] 检查 src 与 tests；规则只开约束得住的几条，见那一节。
-ruff checks src and tests with the rules in pyproject.toml's [tool.ruff]."""
-
 from __future__ import annotations
 
 import subprocess

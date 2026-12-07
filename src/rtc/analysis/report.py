@@ -1,5 +1,3 @@
-"""处方和系统报告的数值表；面号、结构和主波长沿用当前 LDE。"""
-
 from dataclasses import asdict
 from copy import deepcopy
 import math
@@ -75,12 +73,6 @@ def _sequential_rows(source, rows, group):
 
 
 def prescription_data(lens):
-    """主波长的一阶数据、元件、各面及各视场波长的 F 数。长度为 mm，密度为 g/cm³。
-
-    逐面边厚按 (+X,+Y) 排列；近轴边缘光线为 Py=1，主光线为 Hy=1。几何表、光线、
-    材料质量均从当前处方求出。纯非序列模式只有系统设置。混合模式列出全部 LDE 面、
-    首个非序列组前的元件、边厚及可定位的顶点；逐面近轴光线与全系统光学量为 None。
-    """
     if lens.units.upper() != "MM":
         raise NotImplementedError("prescription report requires millimeter lens units")
     source = LensSource(lens)

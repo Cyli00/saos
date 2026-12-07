@@ -1,6 +1,3 @@
-"""需求的两层哈希（确认层、计算层）与升级前旧公式的兼容。
-Two hash layers of the demand (confirmation, compute) and compatibility with the pre-upgrade formula."""
-
 from __future__ import annotations
 
 import copy
@@ -12,7 +9,6 @@ import yaml
 from saos import demand, ledger, workflow
 from saos.protocol import ErrorCode, SaosError
 
-# 旧公式在升级前对这份需求算出的值（升级前的代码，demand.digest）。公式不得改动，这个值必须永远不变。
 FIXTURE = {
     "schema": 2,
     "constants": [{"id": "lens", "description": "the sample singlet", "value": "a.zmx", "source": "user"}],
@@ -33,7 +29,6 @@ def valid(data):
 
 
 def edit(section: str, entry_id: str, **changes):
-    """改 FIXTURE 中一条条目的字段（字段值为 None 时删除该字段）。/ edit one entry of FIXTURE (None deletes the field)."""
     data = copy.deepcopy(FIXTURE)
     entry = next(e for e in data[section] if e["id"] == entry_id)
     for key, value in changes.items():
@@ -45,7 +40,6 @@ def edit(section: str, entry_id: str, **changes):
 
 
 def job_root(tmp_path, data=FIXTURE, confirmations=(), stops=(), rounds=(), rule_outs=()):
-    """一个只含文件的任务目录（不启动后台进程）。/ a job folder holding only files (no daemon)."""
     (tmp_path / "sources").mkdir(exist_ok=True)
     (tmp_path / "sources" / "demand.yaml").write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     for name, rows in (("confirmations.jsonl", confirmations), ("stops.jsonl", stops), ("ruled_out.jsonl", rule_outs), ("ledger.jsonl", rounds)):
@@ -61,7 +55,6 @@ def rounds_of(shortfalls, tiers, sha):
 
 
 def test_old_formula_is_frozen():
-    """旧公式不变：升级前的记录靠它认出来。/ the old formula is unchanged: pre-upgrade records are recognised by it."""
     assert demand.legacy_digest(valid(FIXTURE)) == OLD_DIGEST
 
 
@@ -78,20 +71,20 @@ def test_description_only_change_keeps_both_layers():
 
 def test_source_only_change_needs_confirmation_but_keeps_compute():
     base = valid(FIXTURE)
-    basis = valid(edit("variables", "radii", source="user"))  # 依据从“agent 假设”改为“用户”
+    basis = valid(edit("variables", "radii", source="user"))
     assert demand.digest(basis) != demand.digest(base)
     assert demand.compute_digest(basis) == demand.compute_digest(base)
 
 
 @pytest.mark.parametrize("changed", [
-    edit("constants", "lens", value="b.zmx"),                                       # 常量数值
-    edit("variables", "radii", range={"min": 2.0}),                                 # 变量范围
-    edit("objectives", "length", must={"max": 90.0}),                               # 达标线
-    edit("objectives", "length", check={"operand": {"type": "EFFL"}}),              # 判定
-    edit("objectives", "length", weight=2.0),                                       # 权重
-    edit("objectives", "length", unit="mm"),                                        # 单位
-    edit("objectives", "length", scale=4.0),                                        # 尺度
-    {**FIXTURE, "stop": {**STOP, "max_rounds": 20}},                                # 终止规则
+    edit("constants", "lens", value="b.zmx"),
+    edit("variables", "radii", range={"min": 2.0}),
+    edit("objectives", "length", must={"max": 90.0}),
+    edit("objectives", "length", check={"operand": {"type": "EFFL"}}),
+    edit("objectives", "length", weight=2.0),
+    edit("objectives", "length", unit="mm"),
+    edit("objectives", "length", scale=4.0),
+    {**FIXTURE, "stop": {**STOP, "max_rounds": 20}},
 ])
 def test_value_range_check_weight_changes_both_layers(changed):
     base = valid(FIXTURE)
@@ -105,10 +98,10 @@ def test_as_current_maps_only_this_demands_legacy_value():
     assert demand.as_current(OLD_DIGEST, base, "compute") == demand.compute_digest(base)
     assert demand.as_current(OLD_DIGEST, base, "confirm") == demand.digest(base)
     new = demand.compute_digest(base)
-    assert demand.as_current(new, base, "compute") == new  # 新哈希原样返回
+    assert demand.as_current(new, base, "compute") == new
     assert demand.as_current(None, base) is None
     other = valid(edit("constants", "lens", value="b.zmx"))
-    assert demand.as_current(OLD_DIGEST, other, "compute") == OLD_DIGEST  # 旧值属于另一版需求，不认
+    assert demand.as_current(OLD_DIGEST, other, "compute") == OLD_DIGEST
     with pytest.raises(ValueError):
         demand.as_current(OLD_DIGEST, base, "bogus")
 
@@ -122,42 +115,35 @@ def test_legacy_confirmation_still_confirms_and_preflight_returns_the_compute_la
 
 
 def test_confirmation_is_bound_to_the_confirmation_layer(tmp_path):
-    """确认记录绑定确认层：只改 source 后，旧确认失效，preflight 要求重新确认。
-    Confirmation is bound to the confirmation layer: after a source-only change the old confirmation is void."""
     root = job_root(tmp_path, confirmations=[{"demand_sha": demand.digest(valid(FIXTURE)), "quote": "好", "time": "t"}])
     _, before, _ = workflow.preflight(root)
     changed = edit("variables", "radii", source="user")
-    job_root(tmp_path, data=changed)  # 覆盖需求文件
+    job_root(tmp_path, data=changed)
     with pytest.raises(SaosError) as exc:
         workflow.preflight(root)
     assert exc.value.code == ErrorCode.DEMAND_NOT_CONFIRMED and exc.value.details["demand_sha"] == demand.digest(valid(changed))
-    # 同样的计算层哈希：已有的数值证据仍对得上
     assert demand.compute_digest(valid(changed)) == before
 
 
 def test_description_only_edit_keeps_confirmation_and_plan_version(tmp_path):
-    """只改描述：确认仍有效，preflight 给出的版本（计划、比较、轮次都用它）不变。/ a description-only edit keeps the confirmation and the version."""
     root = job_root(tmp_path, confirmations=[{"demand_sha": demand.digest(valid(FIXTURE)), "quote": "好", "time": "t"}])
-    _, recorded, _ = workflow.preflight(root)  # 计划或轮次写下的版本
+    _, recorded, _ = workflow.preflight(root)
     job_root(tmp_path, data=edit("objectives", "length", description="总长，越短越好"))
     _, now, _ = workflow.preflight(root)
     assert now == recorded
 
 
 def test_legacy_rounds_are_current_after_upgrade(tmp_path):
-    """升级前写下的轮次（旧公式哈希）在新代码下仍是当前版本：同一个比较窗口、同样的终止判断。
-    Rounds written before the upgrade are still the current version: the same window and the same stop decision."""
     d = valid(FIXTURE)
     legacy = ledger_path(tmp_path, rounds_of([10, 5, 5], ["baseline", "local", "local"], OLD_DIGEST))
     new = rounds_of([10, 5, 5, 3], ["baseline", "local", "local", "variables"], demand.compute_digest(d))
     loaded = ledger.load(legacy, d)
     assert {r["demand_sha"] for r in loaded} == {demand.compute_digest(d)}
-    assert ledger.current_version(loaded) == loaded  # 同一版本，轮次一个不少
+    assert ledger.current_version(loaded) == loaded
     assert ledger.decide(loaded, STOP) == ledger.decide(new[:3], STOP)
-    old_tail = {**rounds_of([5], ["local"], OLD_DIGEST)[0], "round": 2}  # 升级前的第 2 轮，与新轮次混在一份 ledger 里
+    old_tail = {**rounds_of([5], ["local"], OLD_DIGEST)[0], "round": 2}
     mixed = ledger.load(ledger_path(tmp_path / "m", new[:2] + [old_tail]), d)
     assert ledger.decide(ledger.current_window(mixed), STOP)["last_gain_round"] == ledger.decide(new[:3], STOP)["last_gain_round"]
-    # 不传需求时不做换算：调用方必须传 demand
     assert ledger.version(ledger.load(legacy)[0])[0] == OLD_DIGEST
 
 
@@ -206,11 +192,10 @@ def test_legacy_stop_and_rule_out_are_recognised(tmp_path):
     sha = demand.compute_digest(d)
     assert ledger.stop_for(root, sha, d)["quote"] == "q"
     assert [r["tiers"] for r in ledger.ruled_out_for(root, sha, d)] == [["global"]]
-    assert ledger.stop_for(root, sha) is None  # 不传需求时认不出旧值
+    assert ledger.stop_for(root, sha) is None
 
 
 def test_record_stop_after_upgrade_accepts_the_legacy_round(tmp_path):
-    """升级后用户停止：最后一轮是升级前写下的，记录停止必须成功。/ a stop after the upgrade refers to a pre-upgrade round."""
     d = valid(FIXTURE)
     root = job_root(tmp_path, rounds=rounds_of([10], ["baseline"], OLD_DIGEST))
     record = ledger.record_stop(root, demand.compute_digest(d), "no real focus", "保持现结构", d)
@@ -225,10 +210,6 @@ def ledger_path(folder, rows):
 
 
 def test_known_limit_a_pre_upgrade_record_is_recognised_only_for_its_own_demand():
-    """已知限制：升级前的记录只认得写下它时的那份需求。升级后第一次改需求（哪怕只改描述），升级前的记录不再认出，
-    与旧代码的行为相同；之后的记录按两层规则工作。消除它需要用记录里的需求全文（result.json、confirmations 的 content）重算。
-    Known limit: a pre-upgrade record is recognised only for the demand it came from. The first edit after the upgrade,
-    even a description-only one, no longer recognises it, as the old code did; later records follow the two layers."""
     before = valid(FIXTURE)
     after = valid(edit("objectives", "length", description="总长（轨迹）"))
     assert demand.as_current(OLD_DIGEST, after, "compute") == OLD_DIGEST

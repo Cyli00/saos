@@ -1,5 +1,3 @@
-"""单频衍射 MTF：沿剪切方向分开两半圆瞳，在重叠域按复合 Boole 公式积分。"""
-
 from functools import lru_cache
 
 import numpy as np
@@ -74,7 +72,6 @@ def _raw_span(system, hx, hy, primary):
 
 
 def diffraction_axes(source, field, frequency, sampling, *, wave=0):
-    """稀疏衍射 MTF 的弧矢、子午两值；频率为 cycles/mm，wave=0 为复色，sampling 为 1–6。"""
     lens = source.lens_view()
     if lens.afocal_unit or lens.apodization != "Uniform":
         raise NotImplementedError("sparse diffraction MTF requires a focal system and uniform incident pupil")

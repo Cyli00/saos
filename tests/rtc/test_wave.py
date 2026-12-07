@@ -1,5 +1,3 @@
-"""回放 OpticStudio 像面波前、Zernike 与成组 OPDX。"""
-
 import json
 import re
 from pathlib import Path

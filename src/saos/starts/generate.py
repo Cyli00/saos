@@ -109,7 +109,7 @@ def generate(job: jobs.Job, bindings: dict, *, short_seconds: float, prepare: st
     that fails or leaves the merit empty is a configuration error before screening. If strict selection finds nothing,
     allow_extrapolation=True permits exploratory starts outside the example field, f-number or band: every exceeded condition
     is kept in the plan and model page, the demand, source limits and material range checks do not change, and different
-    conjugates stay excluded. library/starts/README.md has sources, units and limits.
+    conjugates stay excluded. Entry JSON files under library/starts/entries/ hold sources, units and limits.
 
     patents 给出时候选改为这些专利库条目（ID 或 {id, materials, allow_unrecognized}，先用 patents.search 挑选），不读起点库。
     """
@@ -133,8 +133,6 @@ def generate(job: jobs.Job, bindings: dict, *, short_seconds: float, prepare: st
     parent.mkdir(parents=True, exist_ok=True)
     folder = parent / f"{jobs.next_archive_number(parent):03d}"
     folder.mkdir()
-    # 先在 rtc 上建（不占许可）；rtc 建不了的条目（反射镜、有限共轭的像方 F 数等）逐条改在 OpticStudio 上建，
-    # OpticStudio 只在第一次需要时启动
     fallback_factory = None
     if backend_factory is None:
         from saos.backend import make_backend
@@ -162,8 +160,6 @@ def generate(job: jobs.Job, bindings: dict, *, short_seconds: float, prepare: st
                 if not isinstance(data, dict):
                     raise SaosError(ErrorCode.BAD_ARGS, "库处方必须为对象")
                 reference = copy.deepcopy(data)
-                # 物在无穷远时像方 F 数 = EFL/EPD：参考处方用入瞳直径占位（近轴焦距与它无关），缩放后按 EFL/F# 定入瞳，
-                # 与 OpticStudio 的 image_f_number 同义且 rtc 能建；有限共轭仍用 image_f_number（工作 F 数，rtc 没有）
                 reference["aperture"] = ({"type": "entrance_pupil_diameter", "value": 1.0} if infinite
                                          else {"type": "image_f_number", "value": targets["f_number"]})
                 field = targets["half_field_deg"]

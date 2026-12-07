@@ -1,5 +1,3 @@
-"""公差评价函数，按视场权重和复色瞳采样合并。"""
-
 import copy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -15,7 +13,7 @@ from .mtf import geometric_axes
 
 
 class RayFailure(ValueError):
-    """准则采样中有光线未到达像面。"""
+    pass
 
 
 @lru_cache(maxsize=20)

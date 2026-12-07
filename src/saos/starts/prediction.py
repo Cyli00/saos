@@ -65,7 +65,6 @@ def predict(backend, *, rings: int = 3, arms: int = 8, should_cancel=None) -> di
     except Exception as exc:  # noqa: BLE001 - failed() 放过连接中断与取消，其余记进 errors
         failed("stop_z", exc)
     try:
-        # 在最后一个实体面，用后端近轴高度与斜率求相对该面的焦点距离。
         surface = len(rows) - 2
         height = op("PARY", surface, primary, (0, 0, 0, 1))
         slope = op("PATY", surface, primary, (0, 0, 0, 1))
@@ -90,7 +89,6 @@ def predict(backend, *, rings: int = 3, arms: int = 8, should_cancel=None) -> di
     try:
         if not centered:
             raise ValueError("该面型或偏心系统不使用同轴球面/圆锥面三阶预判；请读原生分析")
-        # 逐面操作数与总和都由同一个后端计算，不混用两个后端的数。
         values = [{"surface": i, **{name: op(name, i, primary) for name in COLUMNS}} for i in range(1, len(rows) - 1)]
         out["third_order"] = {"columns": list(COLUMNS), "units": "waves", "surfaces": values,
                               "totals": {name: sum(row[name] for row in values) for name in COLUMNS},

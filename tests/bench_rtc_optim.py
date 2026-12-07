@@ -1,6 +1,6 @@
 """rtc DLS 一步的耗时拆分：求值（改参数与重算求解/自动半口径、评价函数）、其中内核追迹的份额、雅可比、一次迭代。
 
-给局部优化的加速定基线（待办见 TODO.md），不是测试，不进 pytest：
+给局部优化的加速定基线（待办见 todo.json），不是测试，不进 pytest：
     uv run python tests/bench_rtc_optim.py --case iris_no_apertures --asphere 6 --rings 4 --arms 8
     RTC_THREADS=1 uv run python tests/bench_rtc_optim.py ...   # 单线程内核，对比进程池的单核效率
     uv run python tests/bench_rtc_optim.py --hammer 20 --workers 1 4 8   # Hammer 进程池的系统吞吐
@@ -23,7 +23,6 @@ from saos.backend.rtc import RtcBackend
 
 
 class Timer:
-    """包住一个函数，累计调用次数与秒数。/ Wraps a function and accumulates calls and seconds."""
 
     def __init__(self, owner, name: str):
         self.owner, self.name, self.original = owner, name, getattr(owner, name)
@@ -66,7 +65,6 @@ def build(case: str, asphere: int, rings: int, arms: int) -> RtcBackend:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    # iris 的面孔径有意挡光，向导光线追不过去，用去掉孔径的变体
     parser.add_argument("--case", default="iris_no_apertures", choices=("sequential", "iris_no_apertures", "reflective"))
     parser.add_argument("--asphere", type=int, default=0, help="前 N 个光学面换成偶次非球面并放开 par2–par5")
     parser.add_argument("--rings", type=int, default=3)
@@ -82,7 +80,7 @@ def main() -> None:
     problem = backend._problem()
     problem.jacobian_method = args.jacobian
     x = problem.values()
-    base = problem.measure(x)  # 预热：numba 编译与缓存
+    base = problem.measure(x)
     problem.jacobian(base)
 
     timers = {"apply": Timer(backend, "apply_values"), "recompute": Timer(backend, "_recompute"),

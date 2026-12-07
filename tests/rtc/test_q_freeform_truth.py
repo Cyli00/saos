@@ -1,5 +1,3 @@
-"""逐项回放 Q 自由曲面的面形、实际法向与近轴光焦度。"""
-
 import json
 from pathlib import Path
 

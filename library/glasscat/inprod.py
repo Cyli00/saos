@@ -63,7 +63,6 @@ def _maker_file(folder: Path, entry: dict, catalog: str) -> bytes | None:
 
 def _write(folder: Path, catalog: str, text: str, counts: dict[str, int]) -> None:
     target = folder / f"{catalog}.AGF"
-    # 与厂家文件一样用带 BOM 的 UTF-16 / UTF-16 with a BOM, like the makers' files
     target.write_bytes(text.encode("utf-16"))
     kept = sum(counts.get(s, 0) for s in glasscat.IN_PRODUCTION)
     print(f"{target.name}: {kept} / {sum(counts.values())} 种，各状态 {counts}")

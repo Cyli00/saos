@@ -1,5 +1,3 @@
-"""评价函数数学行的值及对其上游行的局部导数。"""
-
 import operator
 
 import numpy as np
@@ -23,7 +21,6 @@ def references(row):
 
 
 def evaluate(row, values, lifted=None):
-    """lifted 为已有上游切向构造复步长样本，分段选择始终由实数基点决定。"""
     op = row.type
     if op == "CONS":
         return row.target

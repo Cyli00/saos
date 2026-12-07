@@ -1,5 +1,3 @@
-"""经公开 ZOS-API 录制公差工具的原文、数据查看器双精度输出及所用 TDE 行。"""
-
 import json
 import math
 import os
@@ -193,7 +191,6 @@ def record(zos, name, directory, *, groups=("sensitivity", "inverse", "monte_car
 
 
 def record_criteria(zos, name, directory):
-    """单半径公差使不同准则、对称场及抽样数可单独重放。"""
     from toler_truth import _add
 
     folder = Path(directory).resolve()
@@ -245,7 +242,6 @@ def record_criteria(zos, name, directory):
 
 
 def record_zernike_draws(zos, directory):
-    """在同一片的两个面上抽取 Fringe 和 Standard 系数，用实际 MC 镜头核对幅度与归一化。"""
     from toler_truth import _add
 
     folder = Path(directory).resolve()

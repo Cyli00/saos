@@ -1,9 +1,3 @@
-"""全覆盖案例：把所有面型和孔径串进少数几个系统，用来锁定 rtc 重构前后的行为。
-
-这些镜头只求光线走得通，不是好设计，也没有 OpticStudio 真值；是否正确由 tests/fixtures/cases/truth.json 回答。
-一个系统只能有一种孔径类型、瞄准方式和光阑位置，所以按这些互斥设置分成多个模式。
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -23,7 +17,6 @@ CROWN = Model(1.5168, 64.17)
 FLINT = Model(1.62, 36.4)
 FIELDS = [(0.0, 0.0, 1.0), (0.0, 3.0, 1.0), (2.0, 2.0, 1.0)]
 WAVES = [(0.4861, 1.0), (0.5876, 1.0), (0.6563, 1.0)]
-# 光瞳点：中心、中带、近边缘，x、y 不对称，反转或交换坐标都会变
 PUPIL = [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (-0.35, 0.35), (0.95, 0.0), (-0.95, 0.0),
          (0.0, 0.95), (0.0, -0.95), (0.6, 0.7), (-0.7, -0.6), (0.1, 0.05), (0.04, -0.09)]
 
@@ -49,7 +42,6 @@ def _lens(surfaces, *, aperture=("EPD", 10.0), aiming=0, fields=None, field_type
 
 
 def _refractive(stop_semi: float = 3.0) -> list[zmx.Surface]:
-    """折射全面型：每个面带一种孔径。面 7 是光阑。"""
     return [
         _surface(1, radius=60.0, thickness=3.0, material=CROWN, conic=-0.5, aperture=(1, 0.0, 4.9)),
         _surface(2, "EVENASPH", radius=-200.0, thickness=2.0, params={1: 1e-4, 2: 2e-6}, aperture=(2, 0.0, 0.4)),
@@ -70,7 +62,6 @@ def _refractive(stop_semi: float = 3.0) -> list[zmx.Surface]:
 
 
 def _reflective(stop: int = 1) -> list[zmx.Surface]:
-    """三次反射（奇数次，方向符号翻转）后接玻璃和理想透镜，负厚度。"""
     surfaces = [
         _surface(1, radius=-400.0, thickness=-150.0, material=Mirror(), conic=-1.0, aperture=(2, 0.0, 2.0)),
         _surface(2, "EVENASPH", radius=-200.0, thickness=100.0, material=Mirror(), params={2: 1e-9}),
@@ -86,7 +77,6 @@ def _reflective(stop: int = 1) -> list[zmx.Surface]:
 
 
 def _diffractive() -> list[zmx.Surface]:
-    """二元面和 Fresnel 面串联的几何与光程回归。"""
     return [
         _surface(1, "BINARY_2", radius=80.0, thickness=3.0, material=CROWN, stop=True, semi=5.0,
                  params={0: 1.0, 1: 2e-5, 2: 1e-7, 13: 2.0, 14: 10.0, 15: -60.0, 16: 4.0}),
@@ -97,7 +87,6 @@ def _diffractive() -> list[zmx.Surface]:
 
 
 def _diffractive_before_stop() -> list[zmx.Surface]:
-    """光阑在二元面和 Fresnel 面之后：相位的光焦度要进光瞳传递。"""
     return [
         _surface(1, "BINARY_2", radius=30.0, thickness=4.0, material=CROWN, params={0: 1.0, 13: 2.0, 14: 5.0, 15: -80.0, 16: 6.0}),
         _surface(2, "FRESNELS", radius=-120.0, thickness=4.0, params={2: 1e-7}),
@@ -213,7 +202,6 @@ def _fixture(name: str) -> Callable[[], zmx.Lens]:
 
 
 def tilted_lens() -> zmx.Lens:
-    """偏心光阑的局部坐标经过断点、折射面反转和显式面后变换。"""
     first = _surface(1, thickness=4.0)
     coordinate_break = _surface(2, "COORDBRK", thickness=2.0, params={1: 0.4, 2: -0.3, 3: 2.0, 4: -3.0, 5: 4.0})
     front = _surface(3, radius=35.0, thickness=3.0, material=CROWN)
@@ -231,7 +219,6 @@ class Mode:
     name: str
     build: Callable[[], zmx.Lens]
     unverified: bool = False
-    #: 这些面至少要首挡一条光线，否则案例没有判别力
     clips: tuple[int, ...] = ()
 
 
@@ -248,7 +235,6 @@ MODES = [
     Mode("refractive_epd_finite_paraxial", lambda: _lens(_refractive(), aiming=1, object_distance=200.0,
                                                          fields=[(0.0, 0.0, 1.0), (0.0, 5.0, 1.0), (3.0, 3.0, 1.0)], field_type="OP1"),
          unverified=True, clips=(2, 3, 4, 5, 7, 8)),
-    # 角度视场的物点由入瞳位置定，变量和波长都经由它进发射
     Mode("refractive_obna_finite_angle", lambda: _lens(_refractive(), aperture=("OBNA", 0.025), object_distance=200.0,
                                                        fields=[(0.0, 0.0, 1.0), (0.0, 5.0, 1.0), (3.0, 3.0, 1.0)]), unverified=True),
     Mode("refractive_obna_finite_angle_real", lambda: _lens(_refractive(), aperture=("OBNA", 0.025), aiming=2, object_distance=200.0,
@@ -271,7 +257,6 @@ BY_NAME = {m.name: m for m in MODES}
 
 
 def systems(mode: Mode) -> dict[int, OpticalSystem]:
-    """主波长和第 1 波长各一个系统：非主波长要沿用主波长的入瞳。"""
     lens = mode.build()
     waves = lens.active_wavelengths
     primary = lens.primary_wave

@@ -1,5 +1,3 @@
-"""用 OpticStudio 的单双光纤分析与复振幅操作数对账像面重叠积分。"""
-
 import json
 from pathlib import Path
 

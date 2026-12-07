@@ -1,5 +1,3 @@
-"""序列镜头的单、双反射鬼像。反射次序和面号均指原镜头，第一个反射面号较大。"""
-
 from __future__ import annotations
 
 import copy
@@ -19,7 +17,6 @@ from .spot import _grid
 
 
 def ghost_surfaces(system):
-    """有折射率跳变的透射面，以及可作为第一反射面的像面。"""
     return _ghost_surfaces(system, system.items)
 
 
@@ -31,7 +28,6 @@ def _ghost_surfaces(system, items):
 
 @dataclass(frozen=True)
 class GhostPath:
-    """可直接交给 trace 的折返系统，original 给出逐次交点在原镜头中的面号。"""
 
     system: OpticalSystem
     original: tuple[int, ...]
@@ -59,7 +55,6 @@ def _path_material(system, media, orig, step, first, physical_media):
             return None
         return media[orig - 1]
     if not physical_media and step == 1 and orig < first:
-        # 真机将折返后的材料列再倒排；紧邻首反射的原镜面会在上一格再留下 MIRROR。
         if orig == first - 2 and system.items[orig].reflect:
             return Mirror()
         if not item.reflect and system.items[orig].reflect:
@@ -68,9 +63,6 @@ def _path_material(system, media, orig, step, first, physical_media):
 
 
 def ghost_path(system, first, second=None, *, physical_media=False):
-    """在当前结构内展开单、双反射，冻结原面间距。单次反射返回到第 1 面。
-    默认保留生成镜头的同顶点面和材料倒排约定；physical_media=True 按每段实际介质折返，用于能量分析。
-    """
     first = operator.index(first)
     visited = system.items if second is not None else system.items[:max(0, first)]
     valid = _ghost_surfaces(system, visited)
@@ -116,7 +108,6 @@ def ghost_path(system, first, second=None, *, physical_media=False):
         if not physical_media and it.type != "COORDBRK" and s.aperture_code == 0 and it.semi > 0:
             s.aperture_code, s.ap_max = 1, it.semi
         if second is None and not physical_media and step == -1 and orig != first and before and not after and it.type != "COORDBRK":
-            # MakeDoublePass 对普通面的返程面后只复制反向偏心；坐标断点另按完整逆变换处理。
             s.after = zmx.TiltDecenter(-before.decenter_x, -before.decenter_y)
         if it.type == "COORDBRK":
             s.type, s.params = "STANDARD", {}
@@ -130,7 +121,6 @@ def ghost_path(system, first, second=None, *, physical_media=False):
 
 
 def spot_radius(block, surface=None):
-    """指定面上通过孔径且成功到达的实光线，相对质心的 RMS 半径；无有效光线时返回 None。"""
     surface = block.surface_index[-1] if surface is None else surface
     k = block.surface_index.index(surface)
     keep = reaches(block, surface)
@@ -142,7 +132,6 @@ def spot_radius(block, surface=None):
 
 @dataclass(frozen=True)
 class GhostFocus:
-    """反射以后各面的近轴边缘/主光线高度、出射斜率、有符号焦移、有效 F 数及玻璃内实焦标志。"""
 
     first: int
     second: int | None
@@ -158,9 +147,6 @@ class GhostFocus:
 
 
 def ghost_focus(system, *, bounces=2, image_only=True, first_surface=1, last_surface=None, rings=6):
-    """枚举指定原面号区间内所有反射组合，返回近轴量。单反射包含返程各面，双反射可只取像面。
-    折返路径若需要有限高度实光线传递近轴量则报错。
-    RMS 用轴上、当前波长的六角环形瞳采样，可指定环数；无有效交点时该列为 None。"""
     end = len(system.items) if last_surface is None else operator.index(last_surface)
     if not 1 <= first_surface <= end <= len(system.items) or bounces not in (1, 2):
         raise ValueError("invalid surface range or bounce count")

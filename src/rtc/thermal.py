@@ -1,19 +1,3 @@
-"""热跟随（OpticStudio MakeThermal 的 Thermal Pickup）：由源结构的面数据算出某一温度下的面数据。
-
-规则由 OpticStudio 24.1 单元格实测反推，官方文档没有给公式；真值在 tests/fixtures/cases/thermal.json。
-记 ΔT = 目标结构温度 − 源结构温度，a = α·ΔT（α 是这一面的膨胀系数），b = TCE·ΔT（TCE 是间隔前一面的 TCED）：
-
-- 曲率 c' = c / (1 + a)；半口径、机械半口径 h' = h·(1 + a)；Par n（偶次项 r^(2n)）p' = p / (1 + a)^(2n−1)
-- α 的来源：目录玻璃取 AGF 的 ED 第 1 列；模型玻璃、MIL、ZTG 和空气中的反射镜取本面 TCED；
-  空气面和玻璃内的反射镜沿用前一面的 α；前一面没有 α（空气接空气、光阑）时这一面不缩放
-- 玻璃里的厚度 t' = t·(1 + a)
-- 其余间隔（空气，以及反射镜之后）t' = (t + z2 − z1)·(1 + b) − z2' + z1'，z 是两侧各自在接触半径处的矢高
-- 接触半径：半口径 < 机械半口径时取半口径，随玻璃缩放；否则同样取半口径，但随间隔件缩放（h' = h·(1 + b)）。
-  物面之后的间隔（有限物距才有这一行，物面 TCED 为 0）一律按后一种
-
-气压不影响几何（实测把结构 2 的 PRES 改成 0.5，所有几何单元格不变）。
-"""
-
 from __future__ import annotations
 
 import copy
@@ -29,21 +13,19 @@ from .material.types import Catalog, Environment, Mirror, Model
 
 @dataclass(frozen=True)
 class Nominal:
-    """一面在源结构的数据。"""
 
     curvature: float
     semi: float
     mech: float
     params: dict[int, float]
-    tce: float  # 1/K，本面 TCED
+    tce: float
 
 
 class ThermalUnsupported(ValueError):
-    """这份镜头的热跟随超出已对账的范围。"""
+    pass
 
 
 def glass_alpha(spec, tce: float, expansion: Callable[[str], float]) -> float | None:
-    """玻璃面的 α（1/K）；不是玻璃时返回 None。"""
     if isinstance(spec, Catalog):
         return tce if spec.is_mil or spec.name.endswith(".ZTG") else expansion(spec.name) * 1e-6
     if isinstance(spec, Model):
@@ -52,7 +34,6 @@ def glass_alpha(spec, tce: float, expansion: Callable[[str], float]) -> float | 
 
 
 def surface_alphas(specs: list, tces: list[float], expansion: Callable[[str], float]) -> list[float | None]:
-    """逐面的 α。下标同面号（含物面）。"""
     out: list[float | None] = [None] * len(specs)
     previous_glass = False
     for i in range(1, len(specs)):
@@ -68,7 +49,6 @@ def surface_alphas(specs: list, tces: list[float], expansion: Callable[[str], fl
 
 
 def _factor(strain: float) -> float:
-    """膨胀因子 1 + α·ΔT。不是正有限数时尺寸已无物理意义（为 0 还会让曲率和 Par 除零）。"""
     f = 1.0 + strain
     if not isfinite(f) or f <= 0.0:
         raise ThermalUnsupported(f"膨胀因子 1 + α·ΔT = {f} 不是正数：温度或膨胀系数超出物理范围")
@@ -76,7 +56,6 @@ def _factor(strain: float) -> float:
 
 
 def scaled(nominal: Nominal, alpha: float | None, dt: float) -> Nominal:
-    """一面在目标温度的曲率、半口径、机械半口径和 Par 系数。"""
     if alpha is None:
         return nominal
     f = _factor(alpha * dt)
@@ -85,7 +64,6 @@ def scaled(nominal: Nominal, alpha: float | None, dt: float) -> Nominal:
 
 
 def _sag(surface, curvature: float, params: dict[int, float], h: float) -> float:
-    """这一面在半径 h 处的矢高。面型取自 surface，曲率和 Par 用给定值。"""
     shape_surface = copy.copy(surface)
     shape_surface.curvature = curvature
     shape_surface.params = dict(surface.params) | params
@@ -96,7 +74,6 @@ def _sag(surface, curvature: float, params: dict[int, float], h: float) -> float
 
 
 def _contact(surface, nominal: Nominal, target: Nominal, alpha: float | None, dt: float, b: float, on_barrel: bool = False) -> tuple[float, float]:
-    """(源结构矢高, 目标结构矢高)。on_barrel：接触半径随间隔件缩放，不看半口径和机械半口径的关系（物面之后的间隔实测如此）。"""
     z = _sag(surface, nominal.curvature, nominal.params, nominal.semi)
     if nominal.semi < nominal.mech and not on_barrel:
         h = nominal.semi * (1.0 + (alpha or 0.0) * dt)
@@ -107,23 +84,18 @@ def _contact(surface, nominal: Nominal, target: Nominal, alpha: float | None, dt
 
 def gap_thickness(front, back, front_nominal: Nominal, back_nominal: Nominal, alphas: tuple[float | None, float | None],
                   t: float, dt: float) -> float:
-    """间隔 front→back 的热跟随厚度。"""
     b = _factor(front_nominal.tce * dt) - 1.0
     z1, z1p = _contact(front, front_nominal, scaled(front_nominal, alphas[0], dt), alphas[0], dt, b)
     z2, z2p = _contact(back, back_nominal, scaled(back_nominal, alphas[1], dt), alphas[1], dt, b, on_barrel=front.index == 0)
     return (t + z2 - z1) * (1.0 + b) - z2p + z1p
 
 
-# ---- 解析一个结构 ----
-
-# 能解析的多重结构操作数；CHZN 只支持 0（rtc 没有切边区）
 GEOMETRY_OPS = {"THIC": "thickness", "CRVT": "curvature", "CONN": "conic", "SDIA": "semi_diameter", "MCSD": "mech_semi_diameter"}
 SUPPORTED_OPS = frozenset(GEOMETRY_OPS) | {"PRAM", "GLSS", "TEMP", "PRES", "CHZN", "MOFF"}
 FIXED, VARIABLE, CONFIG_PICKUP = 0, 1, 2
 
 
 def _base(lens, op: str, index: int, param: int) -> float:
-    """没有单元格时的值：LDE 和系统环境。"""
     if op == "TEMP":
         return lens.environment.temperature
     if op == "PRES":
@@ -135,7 +107,6 @@ def _base(lens, op: str, index: int, param: int) -> float:
 
 
 def _literal(lens, op: str, index: int, config: int, param: int = 0, _seen: set | None = None) -> float:
-    """一个量在结构 config 的数值：有单元格读单元格（拾取跟到源结构并检测环），否则取 LDE。热跟随不能作为源。"""
     cell = lens.cell(op, index, config, param)
     if cell is None:
         return _base(lens, op, index, param)
@@ -164,7 +135,6 @@ def _number(lens, cell, _seen=None):
 
 
 def _glass_cell(lens, index: int, config: int):
-    """结构 config 的玻璃所在的单元格：拾取跟到底，没有这一行时为 None。"""
     seen = set()
     while (cell := lens.cell("GLSS", index, config)) is not None and cell.solve_code == CONFIG_PICKUP:
         if (index, config) in seen:
@@ -190,7 +160,6 @@ def _nominal(lens, index: int, config: int) -> Nominal:
 
 
 def _environments(lens):
-    """每个单元格沿用前面的温压行；两种量各自的末行同时决定全局默认值。"""
     environments = {}
     for c in range(1, lens.num_configs + 1):
         environment = Environment(_literal(lens, "TEMP", 0, c), _literal(lens, "PRES", 0, c), lens.environment.adjust)
@@ -234,7 +203,6 @@ def _alphas(lens, config: int) -> list[float | None]:
 
 
 def thickness_cell(lens, cell, alphas: list[float | None] | None = None, _seen: set | None = None, environments=None) -> float:
-    """一个热跟随厚度单元格的值。"""
     source, index = cell.source_config, cell.surface
     if alphas is None:
         alphas = _alphas(lens, source)
@@ -249,7 +217,6 @@ def thickness_cell(lens, cell, alphas: list[float | None] | None = None, _seen: 
 
 
 def thermal_value(lens, row, alphas: list[float | None], environments=None) -> float:
-    """一个热跟随单元格的值。"""
     if row.op == "THIC":
         return thickness_cell(lens, row, alphas, environments=environments)
     source, index = row.source_config, row.surface
@@ -267,7 +234,6 @@ def thermal_value(lens, row, alphas: list[float | None], environments=None) -> f
 
 
 def _cell_value(lens, row, alphas: dict[int, list[float | None]], environments) -> float:
-    """一个数值单元格现在的值，所有读取入口都经这里求值。alphas 按源结构缓存。"""
     if row.solve_code != lens.thermal_code:
         return _number(lens, row)
     source = row.source_config
@@ -277,7 +243,6 @@ def _cell_value(lens, row, alphas: dict[int, list[float | None]], environments) 
 
 
 def resolve(lens, config: int):
-    """结构 config 的完整状态（见 zmx.Lens.configured）。"""
     from dataclasses import replace
 
     if not 1 <= config <= max(1, lens.num_configs):
@@ -317,7 +282,6 @@ def resolve(lens, config: int):
 
 
 def refresh(lens) -> None:
-    """把拾取和热跟随格的数值更新成现在算出来的（存盘前用；追迹不读这些缓存值）。"""
     alphas: dict[int, list[float | None]] = {}
     environments = _environments(lens)
     for row in lens.mce:
@@ -338,13 +302,10 @@ def refresh(lens) -> None:
 
 
 def _clear_radius(s) -> float:
-    """机械半口径计入的半径：有圆孔径时取半口径和孔径里小的那个（iris 面 1：半口径 7.22、圆孔 6）。"""
     return min(s.semi_diameter, s.ap_max) if s.aperture_code == 1 and s.ap_max > 0 else s.semi_diameter
 
 
 def _element_mech(ordered: list, alphas: list[float | None]) -> dict[int, float]:
-    """一片（含胶合组）玻璃共用一个机械半口径：组内各面半径的最大值。没指定时 OpticStudio 这样算（存盘实测）。
-    组内有非圆面孔径时各面取自己的半口径（只有 iris 面 7 矩形孔这一个样本）。"""
     out: dict[int, float] = {}
     group: list = []
 
@@ -369,10 +330,6 @@ def _element_mech(ordered: list, alphas: list[float | None]) -> dict[int, float]
 
 
 def make(lens, temperatures: list[float], tce: float) -> None:
-    """同 OpticStudio 的 MCE.RunTool_MakeThermal：结构 1 是现在的镜头，其余结构是给定温度下的热跟随。
-    行序和求解码都按它存盘的样子：TEMP、PRES，然后逐面 CRVT、THIC、GLSS、SDIA、CHZN、MCSD、PRAM。
-    前一面是空气的空气面只有 THIC。半口径和机械半口径变成固定值，边缘光线高度求解变成固定厚度，变量移到结构 1 的单元格。
-    tce 是所有面的 TCED（1e-6/K）。"""
     from dataclasses import replace as _replace
 
     from .zmx import MCEOperand
@@ -441,12 +398,10 @@ def make(lens, temperatures: list[float], tce: float) -> None:
         raise ThermalUnsupported(f"热跟随算出非有限值：{bad[:4]}")
 
 
-# Make Thermal 给偶次非球面的 Par 行数（OpticStudio 24.1 存盘实测）
 ASPHERE_ROWS = 8
 
 
 def _renumber(lens, old_cells) -> None:
-    """行增减之后，跟随格的源行号改成新的行号。"""
     new_number = {id(cell): j for j, cell in enumerate(lens.operand_cells(1), 1)}
     for row in lens.mce:
         if row.solve_code in (CONFIG_PICKUP, lens.thermal_code) and len(row.solve) > 4:
@@ -457,12 +412,10 @@ def _renumber(lens, old_cells) -> None:
 
 
 def follows(lens, index: int) -> bool:
-    """这一面的曲率有热跟随行（前一面是空气的空气面没有）。"""
     return any(r.op == "CRVT" and r.surface == index and r.solve_code == lens.thermal_code for r in lens.mce)
 
 
 def add_asphere_rows(lens, index: int) -> None:
-    """Standard 换成 Even Asphere 后补上 PRAM 行，位置和求解码同 Make Thermal：跟在这一面的 MCSD 之后，结构 1 固定、其余热跟随。"""
     from .zmx import MCEOperand
 
     old = lens.operand_cells(1)
@@ -480,7 +433,6 @@ def add_asphere_rows(lens, index: int) -> None:
 
 
 def drop_asphere_rows(lens, index: int) -> None:
-    """Even Asphere 换回 Standard：去掉这一面的 PRAM 行。"""
     old = lens.operand_cells(1)
     lens.mce[:] = [r for r in lens.mce if not (r.op == "PRAM" and r.surface == index)]
     lens._cells_size = -1

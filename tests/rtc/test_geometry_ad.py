@@ -1,5 +1,3 @@
-"""断点和面自身偏心倾斜的切向，对照直接改变处方后普通追迹的中心差分。"""
-
 import copy
 import json
 from dataclasses import replace

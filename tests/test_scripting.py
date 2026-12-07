@@ -37,7 +37,6 @@ def test_script_result_and_archive(daemon, loaded):
     record = json.loads((loaded.root / "scripts" / "001-probe.json").read_text(encoding="utf-8"))
     assert record["ok"] and record["result"]["x"] == 3 and record["args"] == {"x": 3}
     assert run(daemon, loaded, source, x=4)["result"]["script"] == "scripts/002-probe.py"
-    # 执行记录里不重复存脚本全文
     log = [json.loads(line) for line in loaded.log_file.read_text(encoding="utf-8").splitlines()]
     assert log[-1]["op"] == "script.exec" and log[-1]["args"]["source"].endswith("chars>")
 

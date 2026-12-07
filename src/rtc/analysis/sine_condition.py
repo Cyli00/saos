@@ -1,5 +1,3 @@
-"""Welford 定义的正弦条件偏差（OSCD），量纲为一。"""
-
 from copy import copy
 from dataclasses import replace
 
@@ -18,10 +16,6 @@ def _axial_crossing(ray: RayBlock) -> float:
 
 
 def sine_condition(system: OpticalSystem, zone: float = 0.0) -> float:
-    """返回给定波长的正弦条件偏差。零瞳带按 Welford 定义，用实际与近轴焦点到出瞳的距离修正正弦比。
-
-    已对账的是无穷远物体、关闭光线瞄准的同轴系统。非零瞳带对应 Shack 的实光线定义。
-    """
     if not np.isfinite(zone) or abs(zone) > 1:
         raise ValueError("OSCD pupil coordinate must be finite and in [-1, 1]")
     if zone != 0:
@@ -31,7 +25,6 @@ def sine_condition(system: OpticalSystem, zone: float = 0.0) -> float:
     if any(item.shape.kind not in {"STANDARD", "EVENASPH"} for item in system.items):
         raise NotImplementedError("OSCD requires supported rotationally symmetric surfaces")
 
-    # OSCD 按所选波长重算入瞳，保留当前结构与系统上已生效的面数据。
     optical = copy(system)
     optical.lens = replace(system.lens, wavelengths=[(system.wavelength, 1.0)], primary_wave=1)
     radius = optical.pupil_radius()
@@ -42,7 +35,6 @@ def sine_condition(system: OpticalSystem, zone: float = 0.0) -> float:
         raise ValueError("OSCD requires a finite paraxial axial focus and a nonzero pupil")
     paraxial_focus = -height / slope
 
-    # 出瞳由无渐晕的 0.01° 实主光线确定，微小的瞳位差在正弦比中仍可测出。
     optical.lens = replace(optical.lens, fields=[(0.0, 0.01, 1.0)], field_type="ANGLE", vignetting=[])
     exit_pupil = _axial_crossing(trace(optical, 0.0, 0.0, 0.0, 1.0))
     if real_focus == exit_pupil:

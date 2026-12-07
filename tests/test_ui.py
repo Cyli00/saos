@@ -1,5 +1,3 @@
-"""saos ui：阶段推断、每轮 viz.json 导出与本机服务的访问控制（假后端，不启动浏览器）。"""
-
 from __future__ import annotations
 
 import json
@@ -28,7 +26,6 @@ NOTES = {"surfaces": {"0": "object", "1": "lens front", "2": "lens back", "3": "
 
 
 def call(daemon, op, **args):
-    """同 serve 循环：回复之后做刷新（view.json、metrics.json）/ as the serve loop: refresh after the reply"""
     reply = daemon.handle({"op": op, "args": args})
     daemon.idle()
     return reply
@@ -67,7 +64,6 @@ def test_stage_follows_the_workflow_files(flow):
     assert r0["viz"]["ok"] and (job.root / r0["viz"]["file"]).is_file()
     snap = stage.snapshot(job)
     assert snap["rounds"][0]["viz"] and snap["steps"][4]["detail"]["rounds"] == 1 and snap["decision"]["status"] == "continue"
-    # 需求改动后要重新确认：回到确认需求，带出原因
     (job.root / "sources" / "demand.yaml").write_text(yaml.safe_dump({**DEMAND, "objectives": [{**DEMAND["objectives"][0], "must": {"max": 96.0}}]},
                                                                      allow_unicode=True), encoding="utf-8")
     snap = stage.snapshot(job)
@@ -83,7 +79,6 @@ def test_stage_follows_the_workflow_files(flow):
     report.write(job, lang="zh")
     assert steps(job)[1]["deliver"] == "done"
     assert not job.verify_seals()
-    # 报告之后记下的停止不改 ledger，报告也算过时
     d = demand.load_job(job.root)
     ledger.record_stop(job.root, demand.compute_digest(d), "达成后仍按用户决定停止", "停吧", d)
     later = (job.root / "report" / "index.html").stat().st_mtime + 10
@@ -127,7 +122,6 @@ def ui(flow):
     srv.server_close()
 
 
-# 本机可能设了 HTTP_PROXY；访问 127.0.0.1 不走代理
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -195,14 +189,12 @@ def test_the_window_confirms_what_it_showed_once_and_the_report_says_how(ui):
     gate = get(srv, f"/api/gate?job={job.id}")[1]["result"]
     assert gate["step"] == "demand_confirm" and gate["model"] is None and gate["demand"]["summary"] == DEMAND["summary"]
     shown = gate["demand"]["demand_sha"]
-    # 窗口显示之后需求改了：按下的是旧版，不记
     path.write_text(yaml.safe_dump({**DEMAND, "objectives": [{**DEMAND["objectives"][0], "must": {"max": 96.0}}]}, allow_unicode=True), encoding="utf-8")
     stale = get(srv, f"/api/confirm?job={job.id}", data={"gate": "demand", "sha": shown})[1]
     assert stale["error"]["code"] == "BAD_ARGS" and demand.confirmations(job.root) == []
     path.write_text(yaml.safe_dump(DEMAND, allow_unicode=True), encoding="utf-8")
     done = get(srv, f"/api/confirm?job={job.id}", data={"gate": "demand", "sha": shown})[1]["result"]["record"]
     assert done["via"] == "window" and done["quote"] == "" and done["demand_sha"] == shown
-    # 连点第二下：关卡已过
     assert get(srv, f"/api/confirm?job={job.id}", data={"gate": "demand", "sha": shown})[1]["error"]["code"] == "BAD_ARGS"
     assert len(demand.confirmations(job.root)) == 1
 
@@ -236,7 +228,6 @@ def test_an_autonomous_job_passes_its_gates_with_reasons_and_the_report_says_so(
     call(daemon, "lens.load", job=job.id, file="a.zmx")
     for j in (job, other):
         (j.root / "sources" / "demand.yaml").write_text(yaml.safe_dump(DEMAND, allow_unicode=True), encoding="utf-8")
-    # 参与任务里 agent 不能自己过关卡；自主任务里要写理由
     with pytest.raises(SaosError):
         demand.confirm(other.root, "", via="auto", reason="题目给定")
     with pytest.raises(SaosError):
@@ -272,7 +263,6 @@ def test_the_user_can_ask_for_changes_at_a_gate_and_switch_an_autonomous_job_to_
     assert asked["target"] == sha and "总长放宽到 100 mm" in (job.root / "sources" / "interview.md").read_text(encoding="utf-8")
     snap = stage.snapshot(job)
     assert snap["current"] == "demand_confirm" and [r["note"] for r in snap["revisions"]] == ["总长放宽到 100 mm"]
-    # agent 出了新版：请求算处理过了
     path.write_text(yaml.safe_dump({**DEMAND, "objectives": [{**DEMAND["objectives"][0], "must": {"max": 100.0}}]}, allow_unicode=True), encoding="utf-8")
     assert stage.snapshot(job)["revisions"] == []
 
@@ -294,7 +284,6 @@ def test_an_analysis_job_has_one_step_no_gates_and_computes_on_rtc(ui, fake_lens
     snap = stage.snapshot(job)
     assert snap["current"] == "analyse" and [s["id"] for s in snap["steps"]] == ["analyse"]
     assert snap["steps"][0]["detail"] == {"lens": "a.zmx"}
-    # 写了需求单也不会走进设计阶段；关卡只属于设计任务
     (job.root / "sources" / "demand.yaml").write_text(yaml.safe_dump(DEMAND, allow_unicode=True), encoding="utf-8")
     assert stage.snapshot(job)["current"] == "analyse"
     with pytest.raises(SaosError, match="analysis job"):
@@ -305,7 +294,6 @@ def test_an_analysis_job_has_one_step_no_gates_and_computes_on_rtc(ui, fake_lens
 
 
 def test_a_quote_counts_like_the_window_and_names_its_channel(flow, monkeypatch):
-    # 2026-11-13 用户决定确认渠道平权：窗口开着时也接受原话，记录写明渠道
     import saos.ui as ui_pkg
     from saos import cli
 
@@ -321,7 +309,6 @@ def test_a_quote_counts_like_the_window_and_names_its_channel(flow, monkeypatch)
 
 
 def test_the_window_forwards_metric_queries_and_selections_to_the_daemon(ui, monkeypatch):
-    # 2026-11-03 验证：函数内重复导入 client 让它成了局部变量，其他接口一调用就 UnboundLocalError
     (daemon, job), srv = ui
     sent = []
     monkeypatch.setattr(server.client, "request", lambda op, args, **kw: sent.append((op, args)) or {"done": op})
@@ -340,7 +327,6 @@ def test_window_prefers_chrome_and_falls_back_to_the_default_browser(saos_home, 
     monkeypatch.setattr(ui_pkg.shutil, "which", lambda name: None)
     for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
         monkeypatch.delenv(key, raising=False)
-    # 按用户安装的 Chrome 在 LOCALAPPDATA 下
     exe = tmp_path / ui_pkg.CHROME_SUBPATH
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"")
@@ -361,14 +347,14 @@ def test_live_view_and_window_polls_are_served(ui):
     (daemon, job), srv = ui
     msg = get(srv, f"/api/live?job={job.id}")[1]
     assert msg["ok"] and msg["result"]["lens"] == "a.zmx" and msg["result"]["lens_data"] and "interference" in msg["result"]
-    assert "spot" not in msg["result"]  # 当前视图只有布局和 Lens Data
-    sec = msg["result"]["section"]  # 轴对称：2D 画全局 YZ 面
+    assert "spot" not in msg["result"]
+    sec = msg["result"]["section"]
     assert (sec["u_name"], sec["v_name"], sec["fan"]) == ("z", "y", "px") and set(sec["profiles"].values()) == {"profile_y"}
     before = get(srv, "/api/ping")[1]["result"]["seen_s"]
     state = get(srv, f"/api/state?job={job.id}")[1]["result"]
     assert job.id not in before and get(srv, "/api/ping")[1]["result"]["seen_s"][job.id] < 5
     get(srv, f"/api/state?job={job.id}&hidden=1")
-    assert get(srv, "/api/ping")[1]["result"]["hidden"] == [job.id]  # 最小化的窗口
+    assert get(srv, "/api/ping")[1]["result"]["hidden"] == [job.id]
     first = get(srv, f"/api/state?job={job.id}")[1]["result"]["live"]
     assert get(srv, "/api/ping")[1]["result"]["hidden"] == []
     assert first == state["live"]
@@ -389,16 +375,15 @@ def test_job_commands_reopen_the_window_unless_one_is_polling(saos_home, monkeyp
     monkeypatch.setattr(ui_pkg, "_foreground", lambda: 0)
     monkeypatch.setattr(ui_pkg, "RECONNECT_WAIT_S", 0.0)
     assert ui_pkg.ensure_window(job.id)["window"] == "chrome-app" and len(launched) == 1
-    assert "--disable-background-timer-throttling" in launched[0]  # 最小化后照常轮询
-    assert ui_pkg.ensure_window(job.id) is None and len(launched) == 1  # 刚打开，还没轮询
-    monkeypatch.setattr(ui_pkg.time, "time", lambda: 1e12)  # 很久以后，窗口没在轮询：再开
+    assert "--disable-background-timer-throttling" in launched[0]
+    assert ui_pkg.ensure_window(job.id) is None and len(launched) == 1
+    monkeypatch.setattr(ui_pkg.time, "time", lambda: 1e12)
     assert ui_pkg.ensure_window(job.id)["window"] == "chrome-app" and len(launched) == 2
     monkeypatch.setattr(server, "read_state", lambda: {"pid": 1, "port": 1, "token": "x"})
     monkeypatch.setattr(ui_pkg.client, "pid_alive", lambda pid: True)
     monkeypatch.setattr(ui_pkg, "_seen", lambda state: ({job.id: 1.5}, set()))
     monkeypatch.setattr(ui_pkg.time, "time", lambda: 2e12)
-    assert ui_pkg.ensure_window(job.id) is None and len(launched) == 2  # 窗口开着
-    # 最小化的窗口轮询变慢：40 s 前来过仍算开着；没隐藏的窗口 40 s 没来就是关了
+    assert ui_pkg.ensure_window(job.id) is None and len(launched) == 2
     monkeypatch.setattr(ui_pkg, "_seen", lambda state: ({job.id: 40.0}, {job.id}))
     assert ui_pkg.ensure_window(job.id) is None and len(launched) == 2
     monkeypatch.setattr(ui_pkg, "_seen", lambda state: ({job.id: 40.0}, set()))
@@ -408,8 +393,6 @@ def test_job_commands_reopen_the_window_unless_one_is_polling(saos_home, monkeyp
     monkeypatch.setattr(ui_pkg, "_seen", lambda state: ({}, set()))
     monkeypatch.setattr(ui_pkg.time, "time", lambda: 4e12)
     assert ui_pkg.ensure_window(job.id) is None and len(launched) == 3
-    # 命令行只对改动或计算镜头的带任务命令这样做
-    # 记一轮、建模说明、待确认的需求单是需要用户看的节点（gate），用户关掉的窗口在这里重开
     asked = []
     monkeypatch.setattr(ui_pkg, "ensure_window", lambda job_id, gate=False: asked.append((job_id, gate)) or {"window": "chrome-app"})
     for argv in (["round", "--job", job.id], ["scan", "--job", job.id, "--show"], ["report", "--job", job.id],
@@ -419,12 +402,11 @@ def test_job_commands_reopen_the_window_unless_one_is_polling(saos_home, monkeyp
     (job.root / "sources" / "demand.yaml").write_text(yaml.safe_dump(DEMAND, allow_unicode=True), encoding="utf-8")
     cli.main(["demand", "show", "--job", job.id])
     demand.confirm(job.root, "可以")
-    cli.main(["demand", "show", "--job", job.id])  # 已确认：只是重读
+    cli.main(["demand", "show", "--job", job.id])
     assert asked == [(job.id, True), (job.id, False), (job.id, True), (job.id, True)]
 
 
 def test_snapshot_shows_a_detached_scan_as_the_running_operation(saos_home):
-    """分离运行的扫描写 scans/NNN/progress.json；后台进程活着时窗口把它当作正在运行的操作。"""
     import os
 
     job = jobs.create_job("detached")
@@ -434,22 +416,17 @@ def test_snapshot_shows_a_detached_scan_as_the_running_operation(saos_home):
                                                       "daemon_pid": os.getpid()}), encoding="utf-8")
     progress = stage.snapshot(job)["progress"]
     assert progress["op"] == "scan.run" and progress["detail"] == "scans/001"
-    # 所属后台进程已经不在：不再显示
     (folder / "progress.json").write_text(json.dumps({"op": "scan.run", "status": "running", "daemon_pid": 0}), encoding="utf-8")
     assert stage.snapshot(job)["progress"] is None
 
 
-
-
 def _surface(index, vertex, y_dir, x_dir, sd=1.0):
-    """平面镜片面：顶点、局部 y 轴、局部 x 轴的全局方向 / a flat face given its vertex and local y and x axes."""
     at = lambda d, k: [vertex[i] + d[i] * k for i in range(3)]
     return {"index": index, "vertex": list(vertex), "profile_y": [at(y_dir, k) for k in (-sd, 0.0, sd)],
             "profile_x": [at(x_dir, k) for k in (-sd, 0.0, sd)], "rim": [at(y_dir, sd), at(x_dir, sd), at(y_dir, -sd), at(x_dir, -sd)]}
 
 
 def test_folded_systems_get_a_2d_section_in_their_plane_of_symmetry():
-    """轴对称系统画 YZ 面；在 XZ 面内折转（光纤段沿 x，45° 镜后沿 z）画 XZ 面、用弧矢截线和 py = 0 的扇；各面不共面时没有 2D。"""
     X, Y = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)
     axial = {"surfaces": [_surface(1, (0, 0, 0), Y, X), _surface(2, (0, 0, 5), Y, X)],
              "layout": {"rays": [{"field": 0, "px": 0.0, "py": py, "points": [[0, py, 0], [0, py, 5]]} for py in (-1.0, 1.0)]}}
@@ -457,7 +434,6 @@ def test_folded_systems_get_a_2d_section_in_their_plane_of_symmetry():
     assert sec["normal"] == [1.0, 0.0, 0.0] and (sec["u_name"], sec["v_name"], sec["fan"]) == ("z", "y", "px")
     assert sec["profiles"] == {1: "profile_y", 2: "profile_y"}
 
-    # 光纤段的面法线沿 x（局部 x 轴对着全局 -z），镜后的面法线沿 z；光瞳 x 扇（py = 0）留在 XZ 面里
     folded = {"surfaces": [_surface(1, (3, 0, 0), Y, (0, 0, -1)), _surface(2, (0, 0, 2), Y, X)],
               "layout": {"rays": [{"field": 0, "px": px, "py": 0.0, "points": [[3, 0, px], [px, 0, 2]]} for px in (-1.0, 1.0)]
                          + [{"field": 0, "px": 0.0, "py": py, "points": [[3, py, 0], [0, py, 2]]} for py in (-1.0, 1.0)]}}
@@ -471,7 +447,6 @@ def test_folded_systems_get_a_2d_section_in_their_plane_of_symmetry():
 
 
 def test_a_window_the_user_closed_stays_closed_until_a_gate(ui, monkeypatch):
-    """关掉窗口时页面发 /api/closed；之后的普通命令不重开，记一轮等节点才重开；窗口再轮询就去掉标记。"""
     import saos.ui as ui_pkg
 
     (daemon, job), srv = ui
@@ -483,12 +458,11 @@ def test_a_window_the_user_closed_stays_closed_until_a_gate(ui, monkeypatch):
     monkeypatch.setattr(ui_pkg, "open_window", lambda job_id, **kw: opened.append(job_id) or {"window": "chrome-app"})
     assert ui_pkg.ensure_window(job.id) is None and opened == []
     assert ui_pkg.ensure_window(job.id, gate=True) == {"window": "chrome-app"} and opened == [job.id]
-    get(srv, f"/api/state?job={job.id}")  # 重开的窗口来轮询
+    get(srv, f"/api/state?job={job.id}")
     assert server.closed_jobs() == set()
 
 
 def test_a_restarted_service_keeps_its_address_so_open_windows_reconnect(saos_home, monkeypatch):
-    """服务重启沿用上次的端口和令牌；端口被占了才换新的。服务不在时先等窗口重连，不急着开第二个。"""
     import saos.ui as ui_pkg
 
     first = server._make_server()
@@ -496,7 +470,7 @@ def test_a_restarted_service_keeps_its_address_so_open_windows_reconnect(saos_ho
     first.server_close()
     second = server._make_server()
     assert (second.server_address[1], second.token) == (port, token)
-    third = server._make_server()  # 端口还被第二个占着
+    third = server._make_server()
     assert third.server_address[1] != port and json.loads(server.endpoint_file().read_text())["port"] == third.server_address[1]
     second.server_close()
     third.server_close()
@@ -511,7 +485,6 @@ def test_a_restarted_service_keeps_its_address_so_open_windows_reconnect(saos_ho
 
 
 def test_gates_raise_an_open_window_and_notify_leaves_a_line_for_the_user(ui, monkeypatch):
-    """需要用户看的节点把开着的窗口置前；saos ui notify 在窗口顶部留一句话，用户点掉就清除。"""
     import saos.ui as ui_pkg
 
     (daemon, job), srv = ui
@@ -521,14 +494,14 @@ def test_gates_raise_an_open_window_and_notify_leaves_a_line_for_the_user(ui, mo
     monkeypatch.setattr(ui_pkg.client, "pid_alive", lambda pid: True)
     raised = []
     monkeypatch.setattr(ui_pkg, "_raise_window", lambda job_id: raised.append(job_id) or True)
-    assert ui_pkg.ensure_window(job.id) is None and raised == []  # 普通命令：开着就不动
+    assert ui_pkg.ensure_window(job.id) is None and raised == []
     assert ui_pkg.ensure_window(job.id, gate=True) == {"window": "raised"} and raised == [job.id]
 
     monkeypatch.setattr(ui_pkg, "ensure_server", lambda: {"port": srv.server_address[1], "token": srv.token, "pid": 1, "reused": True})
     out = ui_pkg.notify(job.id, "请看第 3 轮的光斑，选一个方向")
     assert out["notice"]["message"] == "请看第 3 轮的光斑，选一个方向" and out["window"] == {"window": "raised"}
     assert get(srv, f"/api/state?job={job.id}")[1]["result"]["notice"]["message"].startswith("请看第 3 轮")
-    get(srv, f"/api/notice?job={job.id}", data={"message": ""})  # 用户点“知道了”
+    get(srv, f"/api/notice?job={job.id}", data={"message": ""})
     assert get(srv, f"/api/state?job={job.id}")[1]["result"]["notice"] is None
     with pytest.raises(ui_pkg.SaosError):
         ui_pkg.notify(job.id, "  ")
@@ -576,7 +549,6 @@ def test_live_structure_change_requires_description_before_any_new_model_page(fl
     assert len(list((job.root / "models").glob("*/model.json"))) == 1
 
 
-
 def test_structure_a_to_b_back_to_a_matches_the_round_gate(flow, monkeypatch):
     daemon, job = flow
     monkeypatch.setenv("SAOS_VIEW", "1")
@@ -585,7 +557,6 @@ def test_structure_a_to_b_back_to_a_matches_the_round_gate(flow, monkeypatch):
     folder = call(daemon, "lens.describe", job=job.id, notes=NOTES)["result"]["folder"]
     assert call(daemon, "lens.approve", job=job.id, model=folder, quote="自动化测试夹具：确认模型")["ok"]
 
-    # A -> B：改结构并说明 B，但用户不确认；窗口应停在建模
     daemon.backend.lens["surfaces"][1]["material"] = ""
     daemon.export_view(rays=False)
     assert steps(job)[0] == "modeling"
@@ -595,7 +566,6 @@ def test_structure_a_to_b_back_to_a_matches_the_round_gate(flow, monkeypatch):
     assert snap["current"] == "model_approve"
     assert next(s for s in snap["steps"] if s["id"] == "model_approve")["status"] == "waiting"
 
-    # 改回 A：较早的完整确认仍适用，窗口和 round 应一致
     daemon.backend.lens["surfaces"][1]["material"] = "N-BK7"
     daemon.export_view(rays=False)
     snap = stage.snapshot(job)
@@ -603,7 +573,6 @@ def test_structure_a_to_b_back_to_a_matches_the_round_gate(flow, monkeypatch):
     assert next(s for s in snap["steps"] if s["id"] == "model_approve")["status"] == "done"
     assert call(daemon, "round.record", job=job.id)["ok"]
 
-    # 半径调参不是结构变化，不应重新要求确认
     daemon.backend.lens["surfaces"][1]["radius"] = 61
     daemon.export_view(rays=False)
     snap = stage.snapshot(job)
@@ -634,7 +603,6 @@ def test_a_view_of_another_lens_is_not_adopted(flow):
     view_file.write_text(json.dumps(view), encoding="utf-8")
     snap = stage.snapshot(job)
     assert next(s for s in snap["steps"] if s["id"] == "model_approve")["status"] == "done"
-
 
 
 def test_snapshot_without_a_view_still_uses_the_approval(flow, monkeypatch):

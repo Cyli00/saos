@@ -1,5 +1,3 @@
-"""双眼结构的水平会聚角和垂直偏差角。"""
-
 from copy import deepcopy
 from functools import partial
 from numbers import Integral
@@ -63,11 +61,6 @@ class _StopImagePath(OpticalSystem):
 
 
 def biocular_angles(lens, left, right, x, y, *, wave=0, direction_cosines=False, glasses=None):
-    """从左右光阑中心看同一像面坐标，返回水平、垂直方向的右减左角差（mrad）。
-
-    left、right 为原始处方的结构编号，wave 为波长编号（0 取主波长）。x、y 默认是相对光阑轴的
-    投影角（度），direction_cosines=True 时是单位方向矢量的两个横向分量。
-    """
     if lens.num_configs < 2:
         raise NotImplementedError("biocular analysis requires access to two configurations of the original prescription")
     if any(not isinstance(i, Integral) or not 1 <= i <= lens.num_configs for i in (left, right)):

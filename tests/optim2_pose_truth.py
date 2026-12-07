@@ -1,5 +1,3 @@
-"""用 folded 处方记录坐标断点的主光线偏心、倾角和参数拾取。"""
-
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory

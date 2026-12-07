@@ -1,5 +1,3 @@
-"""沿 Alternate 的返回分支核对首面系数、后续球面与轴向间隔的切向。"""
-
 import json
 from pathlib import Path
 

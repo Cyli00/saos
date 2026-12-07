@@ -1,35 +1,3 @@
-"""并发评估：几个 standalone OpticStudio 实例同时调用 ZOS-API。
-Concurrent evaluation: several standalone OpticStudio instances call ZOS-API at the same time.
-
-在 saos exec 脚本里 / in a saos exec script:
-
-    def run(ctx):
-        points = search.grid({"lens1 back.curvature": [0, 1, 2], "3.conic": [-1, 0]})
-        return ctx.map("point", points, workers=6)
-
-    def point(w, p):              # 同一个脚本里的函数，在 worker 中运行 / a function of the same script, run in a worker
-        w.set(p)
-        return w.measure(["spot", "working_distance"])
-
-fn 可以是本脚本里的函数名、任务内文件 "explore/x.py:fn"，或 saos 自带的 "saos.scan:point"。w 有 kit 的全部方法
-（set、get、spot、trace、op、analysis……）、measure（需求单判定，同一套定义）、args、path、reload、worker。
-fn is a function name of this script, a job file "explore/x.py:fn", or a built-in "saos.scan:point". w has every kit
-method (set, get, spot, trace, op, analysis, …), measure (the demand's checks, same definitions), args, path, reload, worker.
-
-worker 池常驻在后台进程里：第一次调用时启动（每个实例 5–8 s），之后的调用直接复用，空闲 SAOS_POOL_IDLE_S 秒
-（默认 600）后关闭并释放许可证；ctx.pool_close() 立即关闭。每次调用把已保存的当前镜头复制给每个 worker，
-默认每个条目开始前重新加载，条目之间互不影响。许可证拒绝的 worker 记为不可用，其余照常工作。
-The worker pool lives in the daemon: it starts on first use (5–8 s per instance) and later calls reuse it; after
-SAOS_POOL_IDLE_S seconds idle (default 600) it closes and frees the licences; ctx.pool_close() closes it now. Every call
-gives each worker a copy of the saved current lens, reloaded before every item by default. A worker refused by the
-licence is reported as unavailable; the others go on.
-
-实测（2026-10-15，本机，Cooke 样例逐次改半径取 RSCE）：1、2、4 个实例分别 88.7、161、304 次/秒；
-许可证上限为同时 8 个实例（含手动打开的窗口）：已开 3 个时，再开 6 或 8 个都只有 5 个拿到 ZOS-API 许可。
-Measured (2026-10-15, this machine): 1, 2 and 4 instances gave 88.7, 161 and 304 evaluations/s; the licence allows
-8 instances at a time, open windows included: with 3 open, only 5 of 6 or 8 new ones got ZOS-API.
-"""
-
 from __future__ import annotations
 
 import importlib
@@ -57,19 +25,16 @@ DEFAULT_WORKERS = 4
 
 
 def default_workers(backend: str | None = None) -> int:
-    """默认使用 4 个常驻 OpticStudio worker，实际数量受许可证限制。"""
     return DEFAULT_WORKERS
 
 
 def backend_for(job: jobs.Job) -> str:
-    """任务使用与 daemon 相同的后端，每个 worker 独占 standalone 会话。"""
     jobs.require_zos_history(job.root)
     return config.backend_name()
 
 
-# worker 的协议行带前缀，和 OpticStudio 自己打到标准输出的文字区分开（实测会打印 "*** FRU__delta_init() …"）
 PREFIX = "@@saos "
-BELOW_NORMAL = 0x00004000  # Windows BELOW_NORMAL_PRIORITY_CLASS
+BELOW_NORMAL = 0x00004000
 
 
 def idle_seconds() -> float:
@@ -77,13 +42,10 @@ def idle_seconds() -> float:
 
 
 def start_timeout_s() -> float:
-    """worker 启动到回报就绪的时限：许可证或自动保存恢复提示框会让 OpticStudio 一直卡着。
-    How long a worker may take to get ready: a licence or autosave-recovery dialog can hold OpticStudio forever."""
     return float(os.environ.get("SAOS_WORKER_START_S", "300"))
 
 
 def item_timeout_s() -> float:
-    """单个条目的时限；超时的 worker 被结束，条目记为出错。/ How long one item may run before its worker is killed."""
     return float(os.environ.get("SAOS_WORKER_ITEM_S", "7200"))
 
 
@@ -92,7 +54,6 @@ STOP_WAIT_S = 60.0
 
 
 class WorkerContext(KitMethods, MetricMethods, ExpertMethods):
-    """worker 里 fn(w, item) 能用的入口。/ What fn(w, item) can use inside a worker."""
 
     def __init__(self, backend, job_root: Path, base: Path | None, index: int, args: dict[str, Any] | None = None,
                  cache: dict[Any, Any] | None = None):
@@ -116,7 +77,6 @@ class WorkerContext(KitMethods, MetricMethods, ExpertMethods):
         return _load_zosapi(self.backend.root)
 
     def reload(self) -> None:
-        """重新加载这个 worker 的镜头副本，并清空 cache。/ Reload this worker's copy of the lens and clear the cache."""
         self.backend.load(self.base)
         self.cache.clear()
 
@@ -129,13 +89,11 @@ class WorkerContext(KitMethods, MetricMethods, ExpertMethods):
         return ctx
 
     def fast(self, freeze_solves: bool = False):
-        """这个 worker 当前镜头的 rtc 内存副本（saos.fast）。/ An rtc copy of this worker's current lens."""
         from saos import fast
 
         return fast.from_context(self, freeze_solves)
 
     def measure(self, ids: list[str] | None = None) -> dict[str, Any]:
-        """按需求单的判定测当前状态（与 check、round 同一套定义），不存证据。/ Measure with the demand's checks, no evidence kept."""
         from saos import demand
 
         return demand.quick(self, ids)
@@ -152,19 +110,16 @@ class WorkerContext(KitMethods, MetricMethods, ExpertMethods):
             raise SaosError(ErrorCode.BAD_ARGS, f"check scripts are read-only: {what} is not available in a check")
 
     def merit_add(self, rows: list[dict[str, Any]]) -> list[int]:
-        """同 ScriptContext.merit_add：按输入顺序把评价函数行插在第一个 DMFS 之前（没有时接在末尾），返回新行号。"""
         from saos.scripting import ScriptContext
 
         return ScriptContext.merit_add(self, rows)  # type: ignore[arg-type]
 
     def merit_clear(self) -> None:
-        """同 ScriptContext.merit_clear：清空评价函数的所有行。"""
         from saos.scripting import ScriptContext
 
         ScriptContext.merit_clear(self)  # type: ignore[arg-type]
 
     def solve(self, key: str, kind: str, **parameters: Any) -> dict[str, Any]:
-        """同 ScriptContext.solve：设一个面参数单元格的求解，返回回读的求解。"""
         from saos.scripting import ScriptContext
 
         return ScriptContext.solve(self, key, kind, **parameters)  # type: ignore[arg-type]
@@ -176,7 +131,6 @@ def _emit(message: dict[str, Any]) -> None:
 
 
 def resolve(fn: str, script: Path | None):
-    """(脚本路径或模块名, 函数名)。/ (script path or module name, function name)."""
     if script is not None:
         namespace: dict[str, Any] = {"__name__": f"saos_parallel_{script.stem.replace('-', '_')}", "__file__": str(script)}
         exec(compile(script.read_text(encoding="utf-8"), str(script), "exec"), namespace)
@@ -190,7 +144,6 @@ def resolve(fn: str, script: Path | None):
 
 
 def worker_main(index: int) -> int:
-    """子进程：连接一个 standalone 实例，按标准输入的任务逐个执行。/ Subprocess: one standalone instance, tasks from stdin."""
     from saos.backend import make_backend
 
     for stream in (sys.stdin, sys.stdout):
@@ -219,7 +172,7 @@ def worker_main(index: int) -> int:
                 base = msg["base"]
                 wctx = WorkerContext(backend, Path(msg["job"]), Path(base) if base else None, index, msg.get("args") or {})
                 if not base:
-                    loaded_base = None  # fn 自己加载或搭建，之后不能当作已加载
+                    loaded_base = None
                 elif msg.get("reset", True) or base != loaded_base:
                     backend.load(Path(base))
                     loaded_base = base
@@ -247,7 +200,6 @@ class _Worker:
         threading.Thread(target=self._pump, daemon=True).start()
 
     def _pump(self) -> None:
-        """把 worker 的协议行搬进队列，进程结束时放一个 None。/ Move protocol lines into the queue; None when the process ends."""
         try:
             for line in self.proc.stdout:  # type: ignore[union-attr]
                 if line.startswith(PREFIX):
@@ -259,9 +211,6 @@ class _Worker:
             self._messages.put(None)
 
     def _receive(self, timeout_s: float, cancelled=None) -> dict[str, Any] | None:
-        """等下一条消息；超时或取消时结束 worker，返回 None，原因在 error 里；进程自己退出时同样返回 None。
-        Wait for the next message; on a timeout or a cancel kill the worker and return None with the reason in error,
-        and return None when the process exited by itself."""
         deadline = time.monotonic() + timeout_s
         while True:
             try:
@@ -295,8 +244,6 @@ class _Worker:
         return self.error is None and self.proc.poll() is None
 
     def ask(self, message: dict[str, Any], cancelled=None) -> dict[str, Any] | None:
-        """发一个条目并等它的回复；None 表示 worker 已退出或被结束，原因在 error 里。
-        Send one item and wait for its reply; None when the worker exited or was killed, the reason in error."""
         try:
             self.proc.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")  # type: ignore[union-attr]
             self.proc.stdin.flush()  # type: ignore[union-attr]
@@ -328,12 +275,11 @@ class _Worker:
 
 
 class Pool:
-    """后台进程持有的 worker 池。/ The worker pool held by the daemon."""
 
     def __init__(self) -> None:
         self.workers: list[_Worker] = []
         self.refused: list[str] = []
-        self.cap: int | None = None  # 许可证拒绝过之后不再超过的规模
+        self.cap: int | None = None
         self.lock = threading.Lock()
         self.timer: threading.Timer | None = None
         self.next_index = 0
@@ -349,8 +295,6 @@ class Pool:
             self.backend = backend
 
     def ensure(self, count: int) -> dict[str, Any]:
-        """保证至少 count 个可用 worker（许可证允许的范围内），并发启动缺的那些。
-        Make sure count workers are available (as far as the licence allows); missing ones start concurrently."""
         self._cancel_timer()
         self.workers = [w for w in self.workers if w.alive]
         wanted = count if self.cap is None else min(count, self.cap)
@@ -380,7 +324,6 @@ class Pool:
             self.timer = None
 
     def touch(self) -> None:
-        """一次调用结束后重新计时空闲关闭。/ Restart the idle countdown after a call."""
         self._cancel_timer()
         if self.workers:
             self.timer = threading.Timer(idle_seconds(), self._idle_close)
@@ -406,15 +349,6 @@ class Pool:
 
 
 def spare_map(ctx, fn: str, items: list[Any], *, keep_free: int = 2, min_workers: int = 2, label: str = "spare") -> dict[str, Any] | None:
-    """有余量时才借池：已开着的 worker 照用，新开的只用许可证余量减去 keep_free（留给用户的窗口和别的实例），凑不出 min_workers
-    个 worker、池正被分离扫描占用、或后端导不出当前内存状态的副本（export_native）时返回 None，由调用方自己串行算。
-    worker 拿到的是主实例当前内存状态的副本，所以未保存的修改、rebase 时装着的归档镜头都照样测；不写 parallel/ 归档。
-    fn 是 "saos.<模块>:<函数>"。返回值同 dispatch。
-    Borrow the pool only when there is room: running workers are used, new ones only from the free licences minus
-    keep_free; None when fewer than min_workers fit, the pool is busy with a detached scan, or the backend cannot export
-    a copy of its in-memory state (export_native), and the caller then computes serially. Workers get a copy of the main
-    instance's state, so unsaved changes and the archived lens of a rebase are measured as they are; nothing is archived
-    under parallel/. fn is "saos.<module>:<function>". Returns what dispatch returns."""
     from saos import client
 
     if not (isinstance(fn, str) and fn.startswith("saos.") and ":" in fn):
@@ -432,7 +366,6 @@ def spare_map(ctx, fn: str, items: list[Any], *, keep_free: int = 2, min_workers
         return None
     folder: Path | None = None
     try:
-        # 取得锁之后的每一步都在 try 里，出任何错都会释放锁，池不会一直被占着
         folder = Path(tempfile.mkdtemp(prefix="saos-spare-"))
         snapshot = folder / "lens.zmx"
         try:
@@ -451,8 +384,6 @@ def spare_map(ctx, fn: str, items: list[Any], *, keep_free: int = 2, min_workers
 
 def run_map(ctx, fn: str, items: list[Any], workers: int | None = None, reset: bool = True, args: dict[str, Any] | None = None,
             archive: bool = True) -> dict[str, Any]:
-    """把 items 分给池里的 worker 并发执行 fn(w, item)，按条目顺序返回结果。
-    Run fn(w, item) over items on the pool's workers at once; results come back in item order."""
     if ctx.lens is None:
         raise SaosError(ErrorCode.NO_LENS_LOADED, f"job {ctx.job.id} has no lens loaded")
     if ctx.dirty:
@@ -473,7 +404,7 @@ def run_map(ctx, fn: str, items: list[Any], workers: int | None = None, reset: b
     if script is not None and not script.is_file():
         raise SaosError(ErrorCode.FILE_NOT_FOUND, f"cannot read {script}")
     if script is not None:
-        resolve(fn, script)  # 先在本进程里确认函数存在，免得每个 worker 各报一次
+        resolve(fn, script)
     jobs.require_zos_history(ctx.job.root)
     backend = backend_for(ctx.job)
     count = min(len(items), int(workers or default_workers(backend)), config.compute_cores())
@@ -511,14 +442,8 @@ def run_map(ctx, fn: str, items: list[Any], workers: int | None = None, reset: b
 
 def dispatch(pool: Pool, job: jobs.Job, lens: Path | None, fn: str, script: Path | None, items: list[Any], count: int, reset: bool,
              args: dict[str, Any] | None, progress, cancelled) -> dict[str, Any]:
-    """在已拿到锁的池上执行：每个 worker 一份 lens 的副本（lens 为 None 时不加载，由 fn 自己加载或搭建）。progress(stage)
-    报告进度，cancelled() 为真时在当前条目后停止。不碰后台进程的主实例，所以分离运行的扫描可以放在后台线程里。
-    Run on a pool whose lock the caller holds, each worker on its own copy of lens (none loaded when lens is None: fn loads
-    or builds its own). progress(stage) reports, cancelled() stops after the current items. It never touches the daemon's
-    main instance, so a detached scan can run it in a thread."""
     started = time.perf_counter()
     progress(f"parallel: starting {count} workers")
-    # worker 的后端跟着后台进程当前的后端走，由 daemon 切换时设定
     jobs.require_zos_history(job.root)
     startup = pool.ensure(count)
     active = [w for w in pool.workers if w.alive][:count]

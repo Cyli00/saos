@@ -1,5 +1,3 @@
-"""曲面光栅的基底、沟槽计数与切向频率。距离用毫米，间距用微米，沟槽数以波计。"""
-
 import numpy as np
 from numba import njit
 
@@ -66,7 +64,6 @@ def phase(row, x, y):
     u = r / params[13]
     terms = params[14:]
     freq = _frequency(terms, u)
-    # 24.1 的沟槽计数在等距半径点按 Boole 权重累计，方向使用交点的瞬时线密度。
     total = (
         (7 * _frequency(terms, u * 0) + 32 * _frequency(terms, u * 0.25) + 12 * _frequency(terms, u * 0.5) + 32 * _frequency(terms, u * 0.75) + 7 * freq)
         * r

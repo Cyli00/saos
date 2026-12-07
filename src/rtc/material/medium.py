@@ -1,5 +1,3 @@
-"""面后介质的统一相对折射率接口；材料知识集中在此处。"""
-
 from dataclasses import dataclass
 
 import numpy as np
@@ -27,7 +25,6 @@ class Medium:
         return result
 
     def path(self, environment: Environment) -> str:
-        """计算路径的准入键（见 rtc.material.admission）：同一键下的算术完全相同。"""
         raise NotImplementedError
 
 
@@ -42,7 +39,6 @@ class Air(Medium):
 
 
 class MirrorMedium(Medium):
-    """反射面：光不穿过它，折射率取入射侧的值；带符号的记账在 ``rtc.system`` 里做。"""
 
     reflect = True
 
@@ -69,7 +65,6 @@ class CatalogGlass(Medium):
         if g.tref is None or not np.isfinite(g.tref):
             raise MaterialUnsupported(f"{g.name}: 参考温度无效")
         na = n_air(w, ref.temperature, ref.pressure)
-        # 参考空气使用原始系统波长；改为 wr 会在已有样本中超过 1e-8。
         nr = n_air(w, g.tref, 1.0)
         wr = w * na / nr
         n = g.index(wr)
@@ -116,7 +111,6 @@ class ModelGlass(Medium):
 
     def path(self, environment):
         mode = "fixed" if not environment.adjust or environment.pressure == 1.0 else "pressure"
-        # dPgF ≠ 0 单独成键：已有应用级证据只覆盖 dPgF = 0
         return f"model:{mode}" + (":dpgf" if self.spec.dpgf != 0.0 else "")
 
 
@@ -173,14 +167,12 @@ def resolve(spec: MaterialSpec, catalog=None, catalogs=None) -> Medium:
 
 
 def as_model(spec: MaterialSpec, catalog=None, catalogs=None) -> Model:
-    """目录转模型沿用 saos 的约定：nd/Vd 取目录计算值，dPgF 取零。"""
     medium = resolve(spec, catalog, catalogs)
     if isinstance(medium, ModelGlass):
         return medium.spec
     if isinstance(medium, CatalogGlass):
         g = medium.glass
         if g.vd == 0.0:
-            # LD 不覆盖 F–C 线时加载器把 nd/Vd 记为 1/0（红外材料常见），没有可扰动的可见光常数
             raise MaterialUnsupported(f"{g.name}: LD {g.wavelength_range} 不覆盖 F–C 线，没有可转成模型玻璃的 nd/Vd")
         if isinstance(spec, CatalogOffset):
             return Model(g.nd + spec.nd_offset, g.vd + spec.vd_offset, 0.)

@@ -5,7 +5,7 @@ import csv
 import json
 from pathlib import Path
 
-from saos.library import refractive_index  # 色散计算只有这一份实现 / the one dispersion implementation
+from saos.library import refractive_index
 from saos.protocol import SaosError
 
 ROOT = Path(__file__).resolve().parent
@@ -26,7 +26,6 @@ def export_agf(materials):
         if model['formula'] == 'sellmeier1_um':
             formula, coefficients = 2, model['coefficients']
         elif model['formula'] == 'cauchy_nm':
-            # 将 n 的 Cauchy 式平方后精确转为 n² 的 Schott 式，且将 nm 换成 µm。
             a, b, c = model['coefficients']
             b, c = b / 1e6, c / 1e12
             formula, coefficients = 1, [a*a, 0, 2*a*b, b*b+2*a*c, 2*b*c, c*c]

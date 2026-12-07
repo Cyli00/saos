@@ -25,12 +25,10 @@ from rtc.trace import trace
 from saos.backend import rtc_lens
 from saos.kit import KitMethods
 
-# AUT 的正常输出有小节标题 ERROR FUNCTION CONSTRUCTION，不算失败
 FAILED = re.compile(r"(?im)^\s*\**\s*(error(?!\s+function)|fatal)\b")
 
 
 class CodeV:
-    """用已有 pythonnet 依赖做 COM 晚绑定；同步调用限时，AUT 异步并支持取消。"""
 
     def __init__(self, directory: Path, timeout: float):
         self.directory, self.timeout = directory, timeout
@@ -175,7 +173,6 @@ class TimedDesign(Design):
 
 
 def lm(design: Design, x0, *, max_iter: int, tol: float = 1e-12, lam0: float = 1e-3):
-    """基准里 rtc 一侧的无约束阻尼最小二乘，只负责走到 ``design.best``。"""
     x = np.asarray(x0, dtype=float).copy()
     cost = float(np.sum(design.residual(x) ** 2))
     lam = lam0
@@ -268,7 +265,6 @@ def run(case: str, output: Path, seconds: float, iterations: int, codev_home: Pa
                 surface.raw.pop(key, None)
         start_path = output / "start.zmx"
         waves = lens.active_wavelengths
-        # 转换宏收到第 N+1 个 WAVM 才提交已缓存的 N 个活动波长。
         text = rtc_lens.dump(lens).replace("\nPWAV ", f"\nWAVM {len(waves) + 1} 0.55 0\nPWAV ", 1)
         start_path.write_bytes(rtc_lens.BOM + text.encode("utf-16-le"))
         system = OpticalSystem(lens)
@@ -291,7 +287,6 @@ def run(case: str, output: Path, seconds: float, iterations: int, codev_home: Pa
             cv.command("frz sa")
             cv.command("ca ape")
             cv.command(f"cir s{lens.stop_index} 1000000")
-            # 导入不是等价性的证据：先核对每个面的曲率、厚度及一阶量，再进行优化。
             for s in lens.surfaces[1:-1]:
                 for code, want in (("CUY", s.curvature), ("THI", s.thickness)):
                     got = cv.number(f"({code} S{s.index})")

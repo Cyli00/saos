@@ -1,5 +1,3 @@
-"""在本进程内直接调用 Daemon.handle，检查请求处理逻辑，不启动子进程。"""
-
 from __future__ import annotations
 
 import json
@@ -60,7 +58,6 @@ def test_set_marks_dirty_and_save_verifies(daemon, loaded):
     assert saved == {"job": loaded.id, "file": "r001.zmx", "verified": True, "surfaces_checked": 4}
     state = loaded.read_state()
     assert state["current_lens"] == "r001.zmx" and state["last_saved"] == "r001.zmx"
-    # 原文件不受影响
     start = json.loads((loaded.lenses_dir / "start.zmx").read_text(encoding="utf-8"))
     assert start["surfaces"][1]["radius"] == 50.0
 
@@ -72,7 +69,7 @@ def test_save_as_existing_requires_overwrite(daemon, loaded, fake_lens_file):
     ok_result(call(daemon, "lens.import", job=loaded.id, src=str(fake_lens_file), name="other.zmx"))
     assert err_code(call(daemon, "lens.save", job=loaded.id, file="other.zmx")) == ErrorCode.FILE_EXISTS
     ok_result(call(daemon, "lens.save", job=loaded.id, file="other.zmx", overwrite=True))
-    ok_result(call(daemon, "lens.save", job=loaded.id))  # 覆盖当前文件不需要 overwrite
+    ok_result(call(daemon, "lens.save", job=loaded.id))
     assert err_code(call(daemon, "lens.import", job=loaded.id, src=str(fake_lens_file), name="other.zmx", overwrite=True)) == ErrorCode.BAD_ARGS
 
 
@@ -83,7 +80,6 @@ def test_set_errors(daemon, loaded):
     assert err_code(call(daemon, "lens.set", job=loaded.id, surface=1, param="radius", value="abc")) == ErrorCode.BAD_ARGS
     assert err_code(call(daemon, "lens.set", job=loaded.id, surface=1, param="tilt", value=1)) == ErrorCode.BAD_ARGS
     assert err_code(call(daemon, "lens.set", job=loaded.id, surface="1", param="radius", value=1)) == ErrorCode.BAD_ARGS
-    # 失败的修改不把镜头标为已修改
     assert ok_result(call(daemon, "lens.info", job=loaded.id))["dirty"] is False
 
 
@@ -124,13 +120,12 @@ def test_unexpected_exception_keeps_daemon_alive(daemon, loaded):
 
 
 def test_connection_lost_stops_daemon(daemon, loaded):
-    daemon.backend.started = False  # 模拟 OpticStudio 进程已退出
+    daemon.backend.started = False
     response = call(daemon, "lens.surfaces", job=loaded.id)
     assert err_code(response) == ErrorCode.ZOS_CONNECTION_LOST
     assert response["error"]["details"]["lost_lens"]["job"] == loaded.id
     assert response["error"]["details"]["daemon_exiting"] is True
     assert daemon.stopping is True and daemon.loaded is None
-    # ping 仍可回答，并如实报告连接状态
     assert ok_result(call(daemon, "ping"))["backend_healthy"] is False
 
 

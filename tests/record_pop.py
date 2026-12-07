@@ -1,5 +1,3 @@
-"""以公开 ZOS-API 保存各面 POP 复场、功率、光纤重叠及像元读数。"""
-
 import re
 import shutil
 import math

@@ -31,7 +31,6 @@ def mfe_residual(ctx):
     边界操作数（OPGT、OPLT、MNCT 等）满足时贡献为 0，value-target 却不为 0，所以不能按权重直接重算；
     贡献合计须为 100%，否则要求 residual(ctx)，不从单个 merit 猜雅可比。"""
     value = merit(ctx)
-    # DMFS 等标记行读出的权重是 inf，不是操作数
     rows = [r for r in ctx.backend.merit_rows() if 0 < r["weight"] < math.inf]
     if not rows:
         raise SaosError(ErrorCode.BAD_ARGS, "asphere ranking needs a nonempty weighted MFE or residual(ctx)")
@@ -120,7 +119,6 @@ class AsphereExpert:
             raise SaosError(ErrorCode.BAD_ARGS, "a non-default profile needs a calibrated slope_vector(ctx, surface)")
         self.constraints, self.slope_vector = constraints, slope_vector
         if engine == "rtc":
-            # rtc 排名用光线残差和 AD 雅可比：只接默认偶次非球面系数，不接 OpticStudio 侧的回调
             if p.surface_type != "EvenAspheric" or any(not k.startswith("par") or not k[3:].isdigit() or not 2 <= int(k[3:]) <= 12
                                                         for k in p.coefficients):
                 raise SaosError(ErrorCode.BAD_ARGS, "engine='rtc' ranks EvenAspheric par2..par12 coefficients only")
@@ -182,8 +180,6 @@ class AsphereExpert:
         if self.slope_vector is not None:
             values = np.asarray(self.slope_vector(self.ctx, surface), dtype=float)
         else:
-            # EvenAspheric 的 par2 起是 r^4、r^6…；度量是相对于当前基底 conic 的
-            # 面积 RMS 径向斜率外推深度（waves/radius），不包含重新拟合基底 conic 的步骤。
             orders = []
             for key in self.profile.coefficients:
                 if not key.startswith("par") or not key[3:].isdigit() or int(key[3:]) < 2:
@@ -229,8 +225,6 @@ class AsphereExpert:
         candidates, excluded = self._candidates()
         base = session.save()
         try:
-            # 候选面先在 OpticStudio 上转成零系数的非球面（光学上不变），整份交给 rtc；副本建立时已与 OpticStudio 对照追迹。
-            # rtc 实例直接用它自己的镜头
             for surface in candidates:
                 self._convert(surface)
             if getattr(self.ctx.backend, "standalone", False):
@@ -246,7 +240,6 @@ class AsphereExpert:
             values, rows, focus, blocks = [], [], [], []
             configurations = engine.configuration_count()
             start = engine.current_configuration()
-            # 各结构的残差叠在一起，对焦列见 _focus_column
             for config in range(1, configurations + 1):
                 engine.select_configuration(config)
                 primary = engine.optical_system(lens.primary_wave)
@@ -276,7 +269,6 @@ class AsphereExpert:
             session.restore(base)
         e, J, F = np.concatenate(values), np.vstack(rows), np.vstack(focus)
         usable = np.isfinite(e) & np.isfinite(J).all(axis=1) & np.isfinite(F).all(axis=1)
-        # 丢失或瞄准不收敛的光线不进残差；数目随设计变，排名要带上这个信息才能比较
         dropped: dict[tuple, int] = {}
         start = 0
         for block, part in zip(blocks, values):
@@ -287,7 +279,6 @@ class AsphereExpert:
         e, J, F = e[usable], J[usable], F[usable]
         if not e.size:
             raise SaosError(ErrorCode.BAD_ARGS, "no ray reached the image in the rtc copy")
-        # 对焦补偿：把残差和各系数列投影到对焦列张成空间的正交补上
         u, sigma, _ = np.linalg.svd(F, full_matrices=False)
         if sigma.size and sigma[0] > 0:
             q = u[:, sigma > 1e-12*sigma[0]]
@@ -407,7 +398,6 @@ class AsphereExpert:
                     self._convert(surface, variable=True)
                     if self.constraints is not None:
                         self.constraints(self.ctx, surface, self.limit)
-                    # 新增约束会改变 MFE 的归一化，必须在同一个修改后 MFE 上比较前后。
                     before = merit(self.ctx)
                     for key, value in zip(self.profile.coefficients, candidate["step"]):
                         self.ctx.backend.set_param(f"{surface}.{key}", value)

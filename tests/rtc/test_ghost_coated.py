@@ -1,5 +1,3 @@
-"""镀膜鬼像的同孔径、同波长通量，用独立折返处方的 OpticStudio CODA 核对。"""
-
 import json
 from pathlib import Path
 

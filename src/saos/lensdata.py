@@ -1,20 +1,3 @@
-"""镜头数据的基础约定：参数键语法、面引用的解析、批量追迹结果与光瞳采样。后端和测量库都用它，它只依赖 protocol。
-Lens-data conventions shared by the backends and the measurement library: the parameter-key grammar, resolving surface
-references, batch trace results and pupil sampling. It depends on protocol only.
-
-参数键 / parameter keys:
-    "<面>.<参数>"   面是序号（"3"、"-1" 为像面）或 Lens Data 的注释（"lens1 back"）；
-                    参数：radius、curvature（1/R，0 为平面）、thickness、conic、semi_diameter、mech_semi_diameter（零件外缘）、
-                    material、comment、nd、vd、dpgf、par<N>；rtc 的 grid<N> 按行索引格点，首点为 grid0
-    "aperture"      系统孔径值 / the system aperture value
-    "field.<n>.x"、"field.<n>.y"、"wave.<n>"   第 n 个视场坐标、第 n 个波长（µm）/ field n coordinates, wavelength n (µm)
-    "config.<c>.<r>" 多重结构第 r 行在结构 c 的值（变焦间隔、温度等）/ multi-configuration row r in configuration c
-    "object.<物体>.<参数>" 非序列物体：物体是序号或注释；参数为 x、y、z、tilt_x、tilt_y、tilt_z、material、comment、
-                    par<N> 或参数列标题（"Z Length"）、mean_path（体散射平均自由程）、vp.<DLL 参数名>（"vp.g"）
-                    / a non-sequential object by number or comment: position, tilt, material, comment, a parameter by
-                    par<N> or column header, mean_path, or vp.<DLL parameter name>
-"""
-
 from __future__ import annotations
 
 import re
@@ -26,7 +9,6 @@ import numpy as np
 from saos.protocol import ErrorCode, SaosError
 
 PARAMS = ("radius", "curvature", "thickness", "conic", "semi_diameter", "mech_semi_diameter", "material", "comment", "nd", "vd", "dpgf")
-# 面型参数列（非球面系数、坐标断点的偏心和倾斜、菲涅尔基底等），按 Lens Data 的 Par 列号
 PAR_RE = re.compile(r"^par([1-9]\d{0,2})$")
 GRID_RE = re.compile(r"^grid(0|[1-9][0-9]*)$")
 INT_RE = re.compile(r"^-?\d+$")
@@ -34,8 +16,6 @@ _SYSTEM_RE = re.compile(r"^(aperture|wave\.(\d+)|field\.(\d+)\.([xy])|config\.(\
 
 
 def parse_key(key: str, *, grid_nodes: bool = False) -> tuple[str, Any, str]:
-    """("system", 名, 序号)、("surface", 面, 参数) 或 ("object", 物体, 参数)。
-    ("system", name, n), ("surface", ref, param) or ("object", ref, param)."""
     key = str(key).strip()
     if key.startswith("object."):
         ref, sep, param = key[len("object."):].partition(".")
@@ -59,9 +39,6 @@ def parse_key(key: str, *, grid_nodes: bool = False) -> tuple[str, Any, str]:
 
 
 def surface(backend, ref: int | str, names: dict[str, int] | None = None) -> int:
-    """面序号：整数原样（负数从像面倒数，-1 为像面），字符串按注释查找（names 是已读好的注释表，省一次读取）。
-    Surface index: an int as is (negative counts back from the image, -1 is the image), a string by its comment
-    (names is a comment table already read, saving one read)."""
     count = backend.surface_count()
     if isinstance(ref, str) and INT_RE.match(ref.strip()):
         ref = int(ref)
@@ -78,9 +55,6 @@ def surface(backend, ref: int | str, names: dict[str, int] | None = None) -> int
 
 @dataclass
 class Rays:
-    """批量追迹的结果，每个量是一维数组；坐标在目标面的局部坐标系、镜头单位。ok = 没有错误、没有渐晕、数值有限。
-    Batch trace results, one array per quantity; coordinates in the target surface's local frame, lens units.
-    ok = no error, not vignetted, finite."""
 
     wave: np.ndarray
     hx: np.ndarray
@@ -92,7 +66,7 @@ class Rays:
     x: np.ndarray
     y: np.ndarray
     z: np.ndarray
-    l: np.ndarray  # 方向余弦沿用 ZOS-API 的名字
+    l: np.ndarray
     m: np.ndarray
     n: np.ndarray
     intensity: np.ndarray
@@ -114,9 +88,7 @@ class Rays:
 
 
 def pupil(n: int = 21) -> list[tuple[float, float]]:
-    """单位圆内的 n×n 方格光瞳采样点（归一化坐标）。/ An n×n square grid of normalised pupil points inside the unit circle."""
     if n < 2:
         return [(0.0, 0.0)]
-    # 与各任务原有的写法逐位一致：-1 + 2i/(n-1)，外层 px
     grid = [-1 + 2 * i / (n - 1) for i in range(n)]
     return [(px, py) for px in grid for py in grid if px * px + py * py <= 1 + 1e-12]

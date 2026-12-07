@@ -1,5 +1,3 @@
-"""用评价函数的波前切向估计独立均匀制造偏差引起的 RMS 波前变化。"""
-
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -14,7 +12,6 @@ from saos.backend.rtc_merit import Segment
 
 
 def wizard(lens, settings, glasses):
-    """以主波长名义 RMS 配合制造灵敏度；TOLR 直接采用设置文件的预计准则。"""
     from rtc.system import OpticalSystem
     from saos.backend.rtc_merit import Row, _padded
     from saos.protocol import ErrorCode, SaosError
@@ -83,7 +80,6 @@ def _direction(lens, row, wavelength):
 
 
 def wavefront_sensitivities(backend, nrd, wave):
-    """返回各视场的去活塞波前与单位公差、补偿器切向，波数为单位。"""
     if not 4 <= nrd <= 128:
         raise ValueError("ASBL pupil grid must be between 4 and 128 rays across")
     lens = backend._lens_view()
@@ -121,7 +117,6 @@ def wavefront_sensitivities(backend, nrd, wave):
     if isinstance(p.system.packed().P, tuple):
         from rtc.kernel import PARALLEL_MIN_RAYS
 
-        # numba 的并行包装器不能传递内含系数池与偏移表的嵌套元组。
         chunk = min(chunk, PARALLEL_MIN_RAYS - 2)
     blocks = []
     for field in range(1, len(lens.fields) + 1):
@@ -145,7 +140,6 @@ def wavefront_sensitivities(backend, nrd, wave):
 
 
 def as_built(backend, nrd, wave, field, *, sab=False):
-    """ASBL 单位为波。SABR 为波前方差均值加两倍标准差，平方后给出 SAB 评价贡献。"""
     lens = backend._lens_view()
     wave = wave or lens.primary_wave
     if not 1 <= wave <= len(lens.active_wavelengths) or int(field) != field or not 0 <= field <= len(lens.fields):

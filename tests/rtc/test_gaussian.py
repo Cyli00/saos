@@ -1,5 +1,3 @@
-"""近轴高斯束文本列和双精度操作数的离线对账。"""
-
 import json
 import math
 from functools import lru_cache

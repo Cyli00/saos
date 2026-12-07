@@ -1,5 +1,3 @@
-"""ABCD 的两轴矩阵先作用于高度和折射率加权斜率，然后经平面 Snell 折射。"""
-
 import math
 
 from numba import njit

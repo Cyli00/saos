@@ -1,9 +1,3 @@
-"""分项耗时：关键入口累计调用次数和耗时，daemon 把每次操作期间的增量写进执行记录的 phases。
-
-各分项是包含式计时：optimize 的耗时包含其中的 trace 和 merit，所以分项之间不互斥，不能直接相加。
-Phases are inclusive: an optimize includes its traces and merits, so the phases overlap and must not be summed.
-"""
-
 from __future__ import annotations
 
 import functools
@@ -12,7 +6,7 @@ import time
 from typing import Any, Callable
 
 _lock = threading.Lock()
-_totals: dict[str, list[float]] = {}  # 名称 -> [调用次数, 秒]
+_totals: dict[str, list[float]] = {}
 
 
 def add(name: str, seconds: float) -> None:
@@ -43,7 +37,6 @@ def snapshot() -> dict[str, tuple[int, float]]:
 
 
 def delta(before: dict[str, tuple[int, float]], after: dict[str, tuple[int, float]]) -> dict[str, dict[str, float]]:
-    """两次快照之间的增量，只保留有变化的分项。注意多个线程同时计时时，增量会包含别的操作的调用。"""
     out: dict[str, dict[str, float]] = {}
     for name, (calls, seconds) in after.items():
         base_calls, base_seconds = before.get(name, (0, 0.0))

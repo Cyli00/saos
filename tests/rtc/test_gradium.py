@@ -1,5 +1,3 @@
-"""Gradium 轴向折射率与真机 I1VA 的独立波长、材料和偏移采样对账。"""
-
 import json
 from pathlib import Path
 

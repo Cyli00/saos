@@ -1,5 +1,3 @@
-"""用真实虚拟环境子进程检查后台启动时的控制台与日志。"""
-
 from __future__ import annotations
 
 import json
@@ -94,7 +92,6 @@ def test_instance_daemons_reads_state_files_only(tmp_path, monkeypatch):
 
 
 def _machine(tmp_path, monkeypatch):
-    """work/ 下实例 a（活着，pid 为本进程）、b（进程已不在）；登记目录里 work/ 之外的一个活着、一个进程号被复用（状态文件已没了）。"""
     import os
 
     work = tmp_path / "work"
@@ -105,11 +102,9 @@ def _machine(tmp_path, monkeypatch):
         (work / name / "daemon" / "state.json").write_text(json.dumps({"pid": pid}), encoding="utf-8")
     elsewhere = tmp_path / "pytest-home"
     (elsewhere / "daemon").mkdir(parents=True)
-    # work/ 之外那个用父进程的 pid：同样活着，又与 work/a 的不同
     (elsewhere / "daemon" / "state.json").write_text(json.dumps({"pid": os.getppid()}), encoding="utf-8")
     (registry / f"{os.getppid()}.json").write_text(json.dumps({"pid": os.getppid(), "home": str(elsewhere)}), encoding="utf-8")
     (registry / "4.json").write_text(json.dumps({"pid": 4, "home": str(tmp_path / "gone")}), encoding="utf-8")
-    # 与 work/a 同一 home 的登记不应重复列出
     (registry / "1.json").write_text(json.dumps({"pid": os.getpid(), "home": str(work / "a")}), encoding="utf-8")
     monkeypatch.setattr(config, "WORK_ROOT", work)
     monkeypatch.setenv("SAOS_HOME", str(work / "a"))
@@ -120,10 +115,8 @@ def _machine(tmp_path, monkeypatch):
 def test_all_daemons_adds_registered_homes_outside_work(tmp_path, monkeypatch):
     work, registry, elsewhere = _machine(tmp_path, monkeypatch)
     found = client.all_daemons()
-    # 登记按 pid 数值排：4 总在父进程之前，与父进程 pid 的位数、首位无关
     assert [(d["instance"], d["alive"]) for d in found] == [("a", True), ("b", False), (None, False), (None, True)]
     assert found[3]["home"] == str(elsewhere) and not found[3]["current"]
-    # pid 4 是系统进程：仍然存在，但它的 home 没有指向它的状态文件，所以不算活着
     assert found[2]["pid"] == 4 and not found[2]["alive"]
 
 
@@ -149,7 +142,6 @@ def test_stop_all_stops_live_ones_and_clears_leftovers(tmp_path, monkeypatch):
     assert [f["home"] for f in summary["failed"]] == [str(elsewhere)]
     assert sorted(s["pid"] for s in summary["stale_removed"]) == [0, 4]
     assert not (work / "b" / "daemon" / "state.json").exists() and not (registry / "4.json").exists()
-    # 每次调用都落在对应实例上，之后 SAOS_HOME 恢复
     assert calls == [("a", False, False), ("pytest-home", False, False)] and config.saos_home() == (work / "a").resolve()
     calls.clear()
     assert client.stop_all(force=True)["failed"] == []

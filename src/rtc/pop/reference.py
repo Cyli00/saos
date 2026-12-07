@@ -1,10 +1,7 @@
-"""探测光线与导引波面交点的光程，及采样网格映射的面积权重。"""
-
 import numpy as np
 
 
 def reference_path(x, y, u, v, pilots, *, direction=None):
-    """以顶点切平面为零的导引参考光程。u、v 为出射光线回溯到切平面的交点。"""
     px, py = pilots
     cx, cy = ((1/complex(p.position, p.rayleigh)).real for p in pilots)
     if direction is not None and cx == cy:
@@ -21,12 +18,10 @@ def reference_path(x, y, u, v, pilots, *, direction=None):
 
 
 def sample_area_ratio(u, v, dx, dy):
-    """按 OpticStudio 的两个轴向像元伸缩量相乘；仅保留各自方向上的导数。"""
     return np.gradient(u, dx, axis=1)*np.gradient(v, dy, axis=0)
 
 
 def surface_power_scale(ex, ey, illuminated, area_ratio, grid_scale):
-    """按透过光线的功率检查重新采样后的总通量。振幅偏差超过 1e−5 时统一校正。"""
     intensity = abs(ex)**2
     if ey is not None:
         intensity += abs(ey)**2

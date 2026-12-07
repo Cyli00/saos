@@ -1,16 +1,3 @@
-"""saos ui 的本机 HTTP 服务：只读任务目录给出流程状态和每轮可视化数据，并把指标查询与选择转给后台进程。
-Local HTTP service of saos ui: serves the workflow state and per-round visual data from the job folder (read only)
-and forwards metric queries and selections to the daemon.
-
-与持有 OpticStudio 的后台进程分开运行，界面轮询不占后台进程。后台进程一次只处理一个请求，
-它正在跑长操作时，转发的请求返回 BUSY。
-Runs apart from the daemon that holds OpticStudio. The daemon serves one request at a time; a forwarded request
-returns BUSY while a long operation runs.
-
-只监听 127.0.0.1；/api/ 要带启动时生成的令牌（X-Saos-Token），并核对 Host，防止其他网页借浏览器调用。
-Listens on 127.0.0.1 only; /api/ needs the token made at start (X-Saos-Token) and a matching Host header.
-"""
-
 from __future__ import annotations
 
 import json
@@ -35,7 +22,6 @@ log = logging.getLogger("saos.ui")
 STATIC = Path(__file__).resolve().parent / "static"
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                 ".svg": "image/svg+xml"}
-# 窗口每 1.5 s 轮询一次；这么久没有请求说明窗口已关，服务自行退出
 IDLE_EXIT_S = 900
 MAX_BODY_BYTES = 1 << 16
 
@@ -45,12 +31,10 @@ def state_file() -> Path:
 
 
 def endpoint_file() -> Path:
-    # 上次的端口和令牌，退出后保留：重启时沿用，已经开着的窗口不用换地址就能重连
     return config.daemon_dir() / "ui-endpoint.json"
 
 
 def closed_file() -> Path:
-    # 用户关掉了窗口的任务；窗口再来轮询时去掉
     return config.daemon_dir() / "ui-closed.json"
 
 
@@ -94,11 +78,6 @@ def viz_of(job: jobs.Job, number: int) -> dict[str, Any]:
 
 
 def gate_of(job: jobs.Job, current: str | None = None) -> dict[str, Any]:
-    """窗口里要用户点确认的关卡：当前步骤是确认需求时给出需求单（demand.confirm_gate），是确认建模说明时给出那份说明
-    （model_gate.approval_gate）；都不是时两项为 None。
-    The gate the window asks the user to press: the demand (demand.confirm_gate) at demand_confirm, the description
-    (model_gate.approval_gate) at model_approve; both None otherwise. current is the snapshot's step when the caller
-    already has it, which spares a second snapshot on every poll."""
     from saos import demand, model_gate
 
     if current is None:
@@ -108,8 +87,6 @@ def gate_of(job: jobs.Job, current: str | None = None) -> dict[str, Any]:
 
 
 def confirm_of(job: jobs.Job, args: dict[str, Any]) -> dict[str, Any]:
-    """用户在窗口里按下确认：记录窗口确认（via=window），备注可空；sha 须是窗口显示的那一版。
-    The user pressed confirm in the window: record a window confirmation with an optional note; sha must be the version shown."""
     from saos import demand, model_gate
 
     note = str(args.get("note") or "").strip()[:2000]
@@ -126,8 +103,6 @@ def confirm_of(job: jobs.Job, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def revise_of(job: jobs.Job, args: dict[str, Any]) -> dict[str, Any]:
-    """用户在窗口里对关卡要求修改（只在参与任务里）：记下原话，关卡保持等待，agent 出新版后再确认。
-    The user asked for changes at a gate (interactive jobs): their words are kept and the gate keeps waiting."""
     if job.mode != "interactive":
         raise SaosError(ErrorCode.BAD_ARGS, "this job runs autonomously; switch it to interactive in the window first")
     gate = args.get("gate")
@@ -143,8 +118,6 @@ def revise_of(job: jobs.Job, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def open_page(job: jobs.Job, args: dict[str, Any]) -> dict[str, Any]:
-    """用系统默认浏览器打开这个任务的一份建模说明页（models/<文件夹>/index.html），别的文件一律拒绝。
-    Open one of the job's model pages (models/<folder>/index.html) in the default browser; any other file is refused."""
     import webbrowser
 
     rel = str(args.get("page") or "")
@@ -156,7 +129,6 @@ def open_page(job: jobs.Job, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _with_section(viz: dict[str, Any]) -> dict[str, Any]:
-    # 2D 剖面所在的平面；折转系统也能画 2D
     if viz.get("surfaces"):
         viz["section"] = section.section_plane(viz)
     return viz
@@ -165,7 +137,7 @@ def _with_section(viz: dict[str, Any]) -> dict[str, Any]:
 class Handler(BaseHTTPRequestHandler):
     server: "UiServer"
 
-    def log_message(self, fmt: str, *args: Any) -> None:  # 不往标准错误刷访问日志
+    def log_message(self, fmt: str, *args: Any) -> None:
         log.debug(fmt, *args)
 
     def _send(self, code: int, body: bytes, kind: str) -> None:
@@ -184,8 +156,6 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
     def _body(self) -> dict[str, Any]:
-        """POST 的 JSON 对象；长度不明、超过 MAX_BODY_BYTES、不是 JSON 对象时报 BAD_ARGS。
-        The POST body as a JSON object; BAD_ARGS when its length is unknown or over MAX_BODY_BYTES, or it is not an object."""
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError as exc:
@@ -220,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
         except SaosError as exc:
             self._json(fail(exc))
             return
-        except Exception as exc:  # 单个请求出错不影响服务
+        except Exception as exc:
             log.exception("ui request failed")
             self._json(fail(SaosError(ErrorCode.INTERNAL_ERROR, f"{type(exc).__name__}: {exc}")))
             return
@@ -228,7 +198,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method: str, path: str, args: dict[str, Any]) -> Any:
         if path == "/api/ping":
-            # 各任务的窗口多久之前来轮询过、当时是否隐藏（最小化），命令行据此判断窗口是否开着
             now = time.monotonic()
             return {"pid": os.getpid(), "seen_s": {k: round(now - v, 1) for k, v in self.server.seen.items()},
                     "hidden": sorted(self.server.hidden)}
@@ -246,10 +215,8 @@ class Handler(BaseHTTPRequestHandler):
             _mark_closed(job.id, False)
             (self.server.hidden.add if args.get("hidden") == "1" else self.server.hidden.discard)(job.id)
             snap = stage.snapshot(job)
-            # 关卡内容随状态一起给，窗口不用每次轮询再要一遍
             return {**snap, "gate": gate_of(job, snap["current"]), "notice": self.server.notices.get(job.id)}
         if path == "/api/notice" and method == "POST":
-            # agent 停下来问用户时留的话（saos ui notify），用户在窗口里点掉
             message = str(args.get("message") or "").strip()
             if message:
                 self.server.notices[job.id] = {"message": message[:2000], "time": datetime.now().astimezone().isoformat(timespec="seconds")}
@@ -257,14 +224,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.notices.pop(job.id, None)
             return {"notice": self.server.notices.get(job.id)}
         if path == "/api/closed" and method == "POST":
-            # 窗口关闭（或刷新）时发来；刷新后的页面马上轮询，标记随即去掉
             self.server.seen.pop(job.id, None)
             _mark_closed(job.id, True)
             return {"closed": job.id}
         if path == "/api/gate":
             return gate_of(job)
         if path == "/api/confirm" and method == "POST":
-            # 连点两下只记一次：第二次时关卡已过，sha 对不上
             with self.server.confirm_lock:
                 return confirm_of(job, args)
         if path == "/api/open" and method == "POST":
@@ -273,7 +238,6 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.confirm_lock:
                 return revise_of(job, args)
         if path == "/api/mode" and method == "POST":
-            # 只能从自主改为参与：agent 不能借窗口把任务切成自主
             if args.get("mode") != "interactive":
                 raise SaosError(ErrorCode.BAD_ARGS, "the window can only make a job interactive")
             return jobs.make_interactive(job)
@@ -310,7 +274,6 @@ class Handler(BaseHTTPRequestHandler):
 
 class UiServer(ThreadingHTTPServer):
     daemon_threads = True
-    # Windows 的 SO_REUSEADDR 允许两个进程绑同一端口；沿用旧端口时要在被占用时报错
     allow_reuse_address = sys.platform != "win32"
 
     def __init__(self, port: int = 0, token: str | None = None, idle_exit_s: float = IDLE_EXIT_S) -> None:
@@ -336,8 +299,6 @@ class UiServer(ThreadingHTTPServer):
 
 
 def _make_server() -> UiServer:
-    """沿用上次的端口和令牌；第一次启动或那个端口被占了就换新的，并记下来。
-    Reuse the last port and token; take new ones on the first start or when that port is taken, and record them."""
     try:
         last = json.loads(endpoint_file().read_text(encoding="utf-8"))
         server = UiServer(int(last["port"]), str(last["token"]))
@@ -348,7 +309,6 @@ def _make_server() -> UiServer:
 
 
 def serve() -> int:
-    """前台运行服务（saos ui 以后台进程方式调用它）；写 daemon/ui.json，退出时删掉。"""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     server = _make_server()
     port = server.server_address[1]

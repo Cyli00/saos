@@ -1,5 +1,3 @@
-"""从等间距 POP 终面复场计算单模光纤重叠。场、相位参考和发射功率均由调用方提供。"""
-
 from __future__ import annotations
 
 import math
@@ -14,10 +12,6 @@ import numpy as np
 
 @dataclass(frozen=True)
 class PopField:
-    """POP 面上复振幅按 [y,x] 排列，模方为辐照度。原点为首个采样点，步长、介质波长和参考半径用 mm。
-
-    两轴参考半径取有符号值，平面用无穷大。发射功率与输出辐照度积分须用同一功率单位。
-    """
 
     ex: np.ndarray
     dx: float
@@ -48,10 +42,6 @@ class PopField:
 
 
 def read_zbf(path, *, input_power: float) -> PopField:
-    """读 OpticStudio v1 二进制或文本 ZBF 终面场，input_power 为发射功率（W）。返回 mm 网格和 √W/mm 复振幅。
-
-    采样的复相位已相对于各轴的导引光束参考面。瑞利范围内取平面，范围外取束腰至本面的有符号距离。
-    """
     return _read_zbf(path, input_power)[0]
 
 
@@ -111,7 +101,6 @@ def _read_zbf(path, input_power):
 
 
 def gaussian_receiver(field: PopField, waist_x, waist_y):
-    """终面上居中的高斯腰模。腰半径为 1/e 振幅半径，返回与 POP 输入复场同相位参考的样点。"""
     if not all(math.isfinite(v) and v > 0 for v in (waist_x, waist_y)):
         raise ValueError("receiver waists must be finite and positive")
     ny, nx = field.ex.shape
@@ -125,7 +114,6 @@ def gaussian_receiver(field: PopField, waist_x, waist_y):
 
 @dataclass(frozen=True)
 class PopFiberCoupling:
-    """系统效率、接收效率、总耦合效率及 FICP 的两个复振幅。"""
 
     system_efficiency: float
     receiver_efficiency: float
@@ -134,7 +122,6 @@ class PopFiberCoupling:
     ey: complex
 
     def operand(self, data):
-        """返回 FICP 的 Data 0–6。"""
         data = operator.index(data)
         if not 0 <= data <= 6:
             raise ValueError("FICP data must be in [0, 6]")
@@ -142,10 +129,6 @@ class PopFiberCoupling:
 
 
 def pop_fiber_overlap(field: PopField, receiver_x, receiver_y=None) -> PopFiberCoupling:
-    """在终面等间距网格上计算复重叠。接收模式须与光场共用相位参考；省略 receiver_y 时两偏振使用同一模式。
-
-    FICP 的复振幅按系统效率缩放，接收效率按两偏振的输出功率加权。
-    """
     receiver_y = receiver_x if receiver_y is None else receiver_y
     powers, amplitudes = [], []
     for beam, receiver in ((field.ex, receiver_x), (field.ey, receiver_y)):

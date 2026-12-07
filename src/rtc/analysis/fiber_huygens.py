@@ -1,5 +1,3 @@
-"""在接收光纤的像面网格上，归一化 Huygens 复场与高斯模式的重叠积分。"""
-
 import math
 
 import numpy as np
@@ -34,7 +32,6 @@ def _spherical_field(coordinate, wavelength, wavelets, axial, amplitudes, radius
 
 
 def evaluate(system, settings):
-    """对当前场点和波长积分。像面每轴至少取 32 点，随入瞳采样增至 128 点。"""
     hx, hy = field_xy(system, settings.field)
     if system.items[-1].surface.curvature:
         raise NotImplementedError("Huygens fiber coupling at a curved image surface")

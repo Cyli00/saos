@@ -1,5 +1,3 @@
-"""通过公开 ZOS-API 录制单模耦合分析和 FICL、FICP 的双精度值。"""
-
 import re
 from pathlib import Path
 from shutil import copyfile

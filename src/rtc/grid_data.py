@@ -1,5 +1,3 @@
-"""顺序网格的 GDAT/GARR 和 ASCII DAT 交换格式。格点按先行后列、从左上开始排列。"""
-
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -39,7 +37,6 @@ def dat_output(path):
 
 @dataclass(eq=False)
 class GridData:
-    """数值以镜头单位或相位弧度计；每行依次存值、两向导数、混合导数和无效标志。"""
 
     nx: int
     ny: int
@@ -101,7 +98,6 @@ class GridData:
 
     @classmethod
     def read_dat(cls, path, *, lens_units="MM", phase=False, grid_directory=None):
-        """导入一次 DAT。文件选择器中的相对文件名由 Grid Files 目录解析。"""
         path = dat_path(path, grid_directory, Path("Objects") / "Grid Files")
         with path.open(encoding="ascii") as source:
             lines = (s.strip() for s in source if s.strip() and not s.lstrip().startswith("!"))
@@ -124,7 +120,6 @@ class GridData:
         return grid
 
     def write_dat(self, path, *, lens_units="MM", unitflag=0, phase=False):
-        """按指定长度单位导出 DAT，目标文件原子替换。"""
         if unitflag not in range(4) or lens_units not in _LENS_MM:
             raise ValueError("invalid DAT output units")
         path = Path(path)

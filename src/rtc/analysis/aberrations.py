@@ -1,5 +1,3 @@
-"""同轴有焦系统的 Buchdahl–Rimmer 逐面像差，用 CODE V 2026 FORDER 交叉核对。"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -14,7 +12,6 @@ WAVE = ("W060", "W151", "W240", "W242", "W331", "W333", "W420", "W422", "W511", 
 
 @dataclass
 class HigherOrder:
-    """按实际折射、反射面编号排列的横向像差（镜头单位）与波像差（波）；逐面相加得到系统值。"""
 
     surfaces: tuple[int, ...]
     transverse: dict[str, np.ndarray]
@@ -23,7 +20,6 @@ class HigherOrder:
 
 
 def _asphere(curvature, conic, deformation):
-    """轴上矢高到八次项在基准球面上的三个微分系数。"""
     a4, a6, a8 = deformation
     c = curvature
     p = 8 * a4 + conic * c**3
@@ -95,7 +91,6 @@ def _local(curvature, n, after, marginal, chief, invariant, departures):
 
 
 def _transfer(primary, local, fifth_before, fifth, invariant):
-    """已累积的三阶像差改变后续面上的光线，五阶球差也会进入七阶。"""
     b, f, a, d, p, rb, rf, ra, rd = primary
     B, F, A, D, P, RB, RF, RA, RD = local
     spherical, coma = fifth[:2]
@@ -116,7 +111,6 @@ def _transfer(primary, local, fifth_before, fifth, invariant):
 
 
 def higher_order_aberrations(system: OpticalSystem):
-    """CODE V FORDER 的像空间五阶贡献与七阶球差。以最后一个视场的径向斜率、当前波长和近轴焦面为基准。"""
     surfaces = system.items[:-1]
     if not surfaces:
         raise ValueError("higher-order aberrations require at least one optical interface")

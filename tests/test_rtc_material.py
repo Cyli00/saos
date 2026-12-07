@@ -1,9 +1,3 @@
-"""saos 材料集成的独立夹具；数值观测注明来源，不依赖本机玻璃库。
-
-夹具镜头在 −40 °C、0 atm、打开 Adjust Index，目录玻璃走 catalog:N:thermal 路径。这些路径尚未准入，
-所以材料算术类测试用 ``fast``（显式放开准入）；准入本身用 ``strict_*`` 测试按真实准入表检查。
-"""
-
 import copy
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -73,7 +67,6 @@ SURF 3
 """
 
 
-# 拒绝机制的测试用固定的小准入表，不随 rtc_admitted.json 扩充而变
 NARROW = frozenset({"air", "catalog:1:fixed", "catalog:2:fixed", "model:fixed"})
 
 
@@ -92,7 +85,6 @@ def fast(lens_path, monkeypatch):
 
 
 def _description(backend):
-    """与 OpticStudio describe_model 同形的描述；INDX 取 rtc 材料层的值（相当于 OpticStudio 与之一致）。"""
     from rtc.material import resolve
 
     lens = backend.lens
@@ -124,7 +116,6 @@ def test_warm_herzberger_swap_uses_parsed_environment(fast):
 @pytest.mark.parametrize("value,code", [("NARROW", ErrorCode.BACKEND_UNSUPPORTED), ("UNKNOWN", ErrorCode.BACKEND_UNSUPPORTED),
                                         ("MIRROR", ErrorCode.BACKEND_UNSUPPORTED), ("MISSING", ErrorCode.BAD_ARGS)])
 def test_bad_material_preserves_state_and_existing_cached_system(fast, value, code):
-    # 越过 LD、未实现的公式、反射镜是能力缺口；目录里没有的牌号是参数错误
     before = fast.backend.operand("INDX", 1, 1, [])
     with pytest.raises(SaosError) as exc:
         fast.set({"1.material": value})
@@ -142,7 +133,6 @@ def test_invalid_model_material_is_bad_args(fast, value):
 
 def test_model_glass_uses_formula_without_lookup_table(fast):
     fast.set({"1.material": {"nd": 1.5168, "vd": 64.17, "dpgf": 0.0}})
-    # rtc fixtures/material 的 ZOS-API 实测：λ=.36、T=-40、P=0、Adjust=1
     assert fast.backend.optical_system(1).items[0].n_after == pytest.approx(1.5378765180018454, rel=0, abs=1e-14)
     fast.set({"1.nd": 1.637, "1.vd": 57.3, "1.dpgf": .027})
     assert fast.get("1.material") == {"nd": 1.637, "vd": 57.3, "dpgf": .027}
@@ -166,7 +156,6 @@ def test_model_material_push_preserves_all_three_parameters(fast):
 
 
 def test_push_merges_a_single_nd_change_into_the_whole_model(fast):
-    # 只写 1.nd 时 OpticStudio 会用它自己目录的 Vd 补齐，与副本的 Vd 未必相同，所以整块写 material
     fast.set({"1.nd": 1.6})
     written = {}
     fast.push(SimpleNamespace(set=written.update))
@@ -180,7 +169,6 @@ def test_surfaces_report_model_material_as_text(fast):
 
 
 def test_strict_copy_refuses_unadmitted_paths_without_opticstudio_evidence(lens_path, monkeypatch):
-    # 夹具环境下的 catalog:2:thermal 不在准入表里，也没有 OpticStudio INDX 可确认
     monkeypatch.setattr(rtc_backend, "admitted_paths", lambda: NARROW)
     with pytest.raises(SaosError) as exc:
         RtcBackend(lens_path, glass_dir=lens_path.parent)
@@ -197,7 +185,6 @@ def test_strict_copy_uses_indx_confirmation_but_refuses_unconfirmed_swaps(fast, 
         strict.set({"1.material": "WARM"})
     assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED and "catalog:3:thermal" in exc.value.message
     assert strict.get("1.material") == "REF"
-    # 已确认的材料在别的波长上没有证据
     with pytest.raises(SaosError) as exc:
         strict.set({"wave.2": .6})
     assert exc.value.code == ErrorCode.BACKEND_UNSUPPORTED and strict.get("wave.2") == .55
@@ -254,8 +241,6 @@ def test_load_keeps_the_explicit_catalog_directory(fast):
 
 
 def test_a_catalog_may_write_integer_fields_in_scientific_notation():
-    """APEL.AGF 的 NM 行整行都是科学计数法；只作废牌号的话，这家的树脂全都用不了。
-    APEL.AGF writes its whole NM line in scientific notation; failing on it would lose every one of its resins."""
     from rtc.material.agf import parse_agf
 
     text = "NM APL5014CL 1.00000000E+00 0.00000000E+00 1.54450000E+00 5.60000000E+01 0.00000000E+00 2.00000000E+00 1.00000000E+00\nED 6.50000000E+01 0.00000000E+00 1.04890000E+00 0.00000000E+00 1.00000000E+00 0.00000000E+00\nCD 1 0 0 0 0 0\nLD .4 1.1\n"

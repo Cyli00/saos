@@ -1,5 +1,3 @@
-"""对照 OpticStudio 顺序衍射面与 Fresnel 面的入射位置、偏转、光程和焦距。"""
-
 import json
 from pathlib import Path
 

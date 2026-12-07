@@ -23,7 +23,6 @@ def test_pop_operands_from_opticstudio_fields(case):
         for code, extra, expected in row["POPD"]:
             actual = pop_data(plane, code, extra, receiver_waists=record["receiver_waists"])
             if code == 29 and abs(expected) < 1e-8:
-                # 有符号平方根使数值噪声放大；在原二阶矩单位内比较。
                 actual, expected = (np.sign(v)*v*v for v in (actual, expected))
             assert actual == pytest.approx(expected, rel=1e-9, abs=1e-10), (row["surface"], code, extra)
 

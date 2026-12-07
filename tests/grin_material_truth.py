@@ -1,5 +1,3 @@
-"""用 iris 处方记录材料、局部环境、热拾取和多波长实光线的 OpticStudio 真值。"""
-
 import json
 import tempfile
 from contextlib import ExitStack

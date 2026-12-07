@@ -1,5 +1,3 @@
-"""在产玻璃目录：只留 Standard、Preferred 的牌号，每个牌号的数据行原样保留。"""
-
 from __future__ import annotations
 
 from saos import glasscat
@@ -31,7 +29,6 @@ def test_in_production_keeps_standard_and_preferred_glasses_verbatim(tmp_path):
 
 
 def _zos_backend(glass_dir, monkeypatch, in_use=("SCHOTT",), broken=()):
-    """不连 OpticStudio 的 ZosBackend：在用目录是个替身，玻璃目录文件夹指向 glass_dir。"""
     from types import SimpleNamespace
 
     from saos.backend.zos import ZosBackend
@@ -40,7 +37,7 @@ def _zos_backend(glass_dir, monkeypatch, in_use=("SCHOTT",), broken=()):
         def __init__(self):
             self.used = set(in_use)
 
-        def IsCatalogInUse(self, name):  # ZOS-API 的名字
+        def IsCatalogInUse(self, name):
             return name in self.used
 
         def AddCatalog(self, name):
@@ -66,14 +63,14 @@ def test_substitution_catalog_defaults_to_in_production_and_is_added_only_when_u
     from saos.protocol import SaosError
 
     backend = _zos_backend(tmp_path, monkeypatch, broken={"BROKEN"})
-    assert backend.substitute_catalog(None) == ""  # 没装在产目录：全部在用目录
+    assert backend.substitute_catalog(None) == ""
     (tmp_path / "SAOS_CDGM_INPROD.AGF").write_bytes(glasscat.in_production(AGF, "test")[0].encode("utf-16"))
     assert backend.substitute_catalog(None) == "SAOS_CDGM_INPROD" and backend.substitute_catalog("schott") == "SCHOTT"
     used = backend.system.SystemData.MaterialCatalogs.used
-    assert used == {"SCHOTT"}  # 解析目录名不改镜头
+    assert used == {"SCHOTT"}
     assert backend.catalog_has("SK16", "SAOS_CDGM_INPROD") is False
     assert backend.catalog_has("SK16", "NOPE") is None and backend.catalog_has("SK16", "") is None
-    assert backend.catalog_has("1.62,60.3", "SAOS_CDGM_INPROD") is None  # 模型玻璃不算
+    assert backend.catalog_has("1.62,60.3", "SAOS_CDGM_INPROD") is None
     backend._use_catalog("SAOS_CDGM_INPROD")
     assert backend.catalog_has("H-K9L", "SAOS_CDGM_INPROD") is True
     backend._use_catalog("")
@@ -100,7 +97,7 @@ def test_inprod_refuses_a_maker_file_that_does_not_match_the_manifest(tmp_path, 
     monkeypatch.setattr("sys.argv", ["inprod.py", "--glasscat", str(tmp_path)])
     assert inprod.main() == 0
     assert [g.name for g in glasscat.load_catalog(tmp_path / "TEST_INPROD.AGF")] == ["H-K9L", "H-ZF52"]
-    (tmp_path / "MAKER.AGF").write_bytes(raw + b"\x00\x00")  # 文件换了
+    (tmp_path / "MAKER.AGF").write_bytes(raw + b"\x00\x00")
     (tmp_path / "TEST_INPROD.AGF").unlink()
     assert inprod.main() == 1 and not (tmp_path / "TEST_INPROD.AGF").exists()
 
@@ -130,9 +127,7 @@ def test_inprod_merges_makers_and_filters_a_mixed_catalog(tmp_path, monkeypatch)
     monkeypatch.setattr(inprod, "ROOT", tmp_path)
     monkeypatch.setattr("sys.argv", ["inprod.py", "--glasscat", str(tmp_path)])
     assert inprod.main() == 0
-    # 第二家只取点名的在产牌号，停产的 H-OLD 仍被去掉
     assert [g.name for g in glasscat.load_catalog(tmp_path / "TEST_MIX.AGF")] == ["H-K9L", "H-ZF52", "H-OTHER"]
     (tmp_path / "TEST_MIX.AGF").unlink()
-    # 同名牌号可能光学参数不同，不能静默合并
     write([part("ONE.AGF", one), part("ONE.AGF", one)])
     assert inprod.main() == 1 and not (tmp_path / "TEST_MIX.AGF").exists()

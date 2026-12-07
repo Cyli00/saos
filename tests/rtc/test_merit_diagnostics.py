@@ -1,5 +1,3 @@
-"""检查行灵敏度、奇异值与边界上的乘子。"""
-
 import json
 from pathlib import Path
 

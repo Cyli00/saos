@@ -1,5 +1,3 @@
-"""元件公差的成对坐标断点、厚度回位及嵌套组的面号映射。"""
-
 from ..coordinates import label_surfaces
 from ..solves import Solve
 from ..tools import new_surface, update_editor

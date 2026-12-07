@@ -1,5 +1,3 @@
-"""公差分析在指定空间频率使用的稀疏光瞳积分。"""
-
 import numpy as np
 
 from ..analysis.energy import geometric_cutoff

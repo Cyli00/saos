@@ -1,5 +1,3 @@
-"""以 OpticStudio 24.1 公开编辑器工具录制前后原生处方和像面实光线。"""
-
 from __future__ import annotations
 
 import json

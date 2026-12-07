@@ -1,5 +1,3 @@
-"""检查光束与光纤操作数经实际后端及已保存终面场入口求值。"""
-
 import json
 from pathlib import Path
 

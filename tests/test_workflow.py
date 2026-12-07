@@ -25,7 +25,6 @@ DEMAND = {
 }
 
 
-# 深度优化要求结构已由用户指定，或本需求版本下有已封存的结构比较
 FIXED_STRUCTURE = {"structure": {"mode": "prescribed", "reason": "测试样品的结构由用户指定"}}
 OPT_DEMAND = {**DEMAND, **FIXED_STRUCTURE}
 
@@ -48,22 +47,22 @@ def test_shortfall_and_validation():
     assert demand.shortfall({"goal": {"max": 1.0}}, None) == math.inf
     demand.validate(DEMAND)
     bad = [
-        demand_with({k: v for k, v in LENGTH.items() if k != "scale"} | {"must": {"max": 0.0}}),  # 界限为 0 时必须给尺度
-        {**DEMAND, "summary": " "},                                          # 总结不能为空
+        demand_with({k: v for k, v in LENGTH.items() if k != "scale"} | {"must": {"max": 0.0}}),
+        {**DEMAND, "summary": " "},
         {**DEMAND, "stop": {"tiers": ["magic"]}},
-        {**DEMAND, "tissue": {"source": "paper"}},                          # 不收需求以外的字段
+        {**DEMAND, "tissue": {"source": "paper"}},
         {**DEMAND, "request": "用户原话"},
-        demand_with({**LENGTH, "goal": {"max": 1.0}}),                      # 目标用 must / wish，不用 goal
-        demand_with({k: v for k, v in LENGTH.items() if k != "check"}),     # 目标必须能测
-        {**DEMAND, "constants": [{"id": "na", "description": "fiber NA", "value": 0.5}]},             # 常量要有来源
-        {**DEMAND, "variables": [{"id": "n", "description": "lens index", "range": {"max": 1.6}}]},  # 范围要能测
+        demand_with({**LENGTH, "goal": {"max": 1.0}}),
+        demand_with({k: v for k, v in LENGTH.items() if k != "check"}),
+        {**DEMAND, "constants": [{"id": "na", "description": "fiber NA", "value": 0.5}]},
+        {**DEMAND, "variables": [{"id": "n", "description": "lens index", "range": {"max": 1.6}}]},
         {**DEMAND, "variables": [{"id": "length", "description": "same id as an objective"}]},
         {**DEMAND, "objectives": []},
         {**DEMAND, "open_questions": [{"question": "脑区？", "blocking": "yes"}]},
-        demand_with({k: v for k, v in LENGTH.items() if k != "origin"}),   # 目标要写明来源
+        demand_with({k: v for k, v in LENGTH.items() if k != "origin"}),
         demand_with({**LENGTH, "weight": 0}),
-        demand_with({k: v for k, v in LENGTH.items() if k not in ("must", "scale")} | {"weight": 2.0}),  # 没有达标线就没有权重
-        demand_with(LENGTH, {**LENGTH, "id": "extra", "origin": "agent", "weight": 1.5}),                # agent 的目标不能比用户的重
+        demand_with({k: v for k, v in LENGTH.items() if k not in ("must", "scale")} | {"weight": 2.0}),
+        demand_with(LENGTH, {**LENGTH, "id": "extra", "origin": "agent", "weight": 1.5}),
     ]
     for data in bad:
         with pytest.raises(SaosError):
@@ -71,26 +70,24 @@ def test_shortfall_and_validation():
 
 
 def test_as_small_as_possible_is_minimize_not_a_pass_line_of_zero():
-    """“越小越好”写 minimize（可以同时有真实的达标线），不能写成 must ≤ 0；maximize 要给理想值；两者都要尺度。"""
     shorter = {**LENGTH, "minimize": True}
     demand.validate(demand_with(shorter))
     demand.validate(demand_with({**shorter, "weight": 2.0}))
     demand.validate(demand_with({**LENGTH, "id": "rate", "must": {"min": 80.0}, "maximize": True, "ideal": 100.0}))
     only = {k: v for k, v in shorter.items() if k not in ("must", "wish")}
-    demand.validate(demand_with(only))  # 没有达标线、只求越小越好
+    demand.validate(demand_with(only))
     with pytest.raises(SaosError, match=r"must \{max: 0\}.*minimize: true"):
         demand.validate(demand_with({**LENGTH, "must": {"max": 0.0}}))
-    for bad in ({**LENGTH, "maximize": True},                                  # 没有理想值
-                {**shorter, "maximize": True, "ideal": 1.0},                    # 两个方向
+    for bad in ({**LENGTH, "maximize": True},
+                {**shorter, "maximize": True, "ideal": 1.0},
                 {**shorter, "minimize": "yes"},
-                {**LENGTH, "ideal": 1.0},                                      # 理想值要配方向
-                {k: v for k, v in only.items() if k != "scale"}):              # 没有尺度
+                {**LENGTH, "ideal": 1.0},
+                {k: v for k, v in only.items() if k != "scale"}):
         with pytest.raises(SaosError):
             demand.validate(demand_with(bad))
 
 
 def test_stop_rule_keeps_pursuing_after_the_pass_lines():
-    """有越小/越大越好的目标：达标后继续，直到各层级都不再明显进步（或到 max_rounds）才判达成。"""
     rows = [{**r, "pursuing": True} for r in rounds_of([21, 18, 18], ["baseline", "local", "local"])]
     for r in rows[1:]:
         r["achieved"] = True
@@ -100,12 +97,11 @@ def test_stop_rule_keeps_pursuing_after_the_pass_lines():
     rows = [{**r, "pursuing": True, "achieved": k > 0} for k, r in enumerate(rounds_of([21, 17, 17, 17, 17, 17, 17], tiers))]
     assert ledger.decide(rows, STOP)["status"] == "achieved"
     assert ledger.decide(rows[:4], {**STOP, "max_rounds": 3})["status"] == "achieved"
-    rows[-1]["achieved"] = False  # 最后一轮又掉出达标线：照常判
+    rows[-1]["achieved"] = False
     assert ledger.decide(rows, STOP)["status"] == "exhausted"
 
 
 def test_digest_covers_meaning_not_wording():
-    """总结、待确认问题和语言不改变需求版本；三类条目变了才变。"""
     base = demand.digest(demand.validate(DEMAND))
     reworded = {**DEMAND, "summary": f"换个说法。{LINE}", "lang": "en", "open_questions": [{"question": "染料？", "blocking": False}]}
     assert demand.digest(demand.validate(reworded)) == base
@@ -116,15 +112,12 @@ def test_digest_covers_meaning_not_wording():
 def test_stop_rule_requires_escalation_before_exhausted():
     tiers = ["baseline", "local", "local", "local", "local", "local", "local"]
     d = ledger.decide(rounds_of([10, 5, 5, 5, 5, 5, 5], tiers), STOP)
-    # 只在同一层级上停滞，不算无法再优化，建议升级到放开变量
     assert d["status"] == "continue" and d["next_tier"] == "variables" and d["rounds_without_gain"] == 5
     tiers = ["baseline", "local", "local", "variables", "materials", "global", "structure"]
     d = ledger.decide(rounds_of([10, 5, 5, 5, 5, 5, 5], tiers), STOP)
     assert d["status"] == "exhausted" and d["untried_tiers"] == []
-    # 升级后又有明显进步：重新计数，不判停
     d = ledger.decide(rounds_of([10, 5, 5, 5, 5, 3, 3], tiers), STOP)
     assert d["status"] == "continue" and d["last_gain_round"] == 5
-    # 需求只允许部分层级时，用完这些层级即可判停
     d = ledger.decide(rounds_of([10, 5, 5, 5], ["baseline", "local", "local", "variables"]), {**STOP, "tiers": ["local", "variables"]})
     assert d["status"] == "exhausted"
 
@@ -134,7 +127,7 @@ def test_stop_rule_achieved_limit_and_demand_change():
     assert ledger.decide(rounds_of([10, 9, 8], ["baseline", "local", "local"]), {**STOP, "max_rounds": 2})["status"] == "limit"
     assert ledger.decide(rounds_of([math.inf, math.inf, 5], ["baseline", "local", "local"]), STOP)["last_gain_round"] == 2
     rows = rounds_of([10, 5, 5, 5, 5, 5, 5], ["baseline", "local", "variables", "materials", "global", "structure", "local"])
-    rows[-1]["demand_sha"] = "b"  # 需求改过：从改动后重新算
+    rows[-1]["demand_sha"] = "b"
     assert ledger.decide(rows, STOP)["status"] == "continue"
 
 
@@ -150,7 +143,6 @@ def setup(saos_home, fake_lens_file):
 
 
 def approve_model(daemon, job, quote="模型可以"):
-    """建模说明并记录确认 / describe the model and record the user's approval."""
     folder = daemon.handle({"op": "lens.describe", "args": {"job": job.id, "notes": NOTES}})["result"]["folder"]
     assert daemon.handle({"op": "lens.approve", "args": {"job": job.id, "model": folder, "quote": quote, "rebuild_reason": "自动化测试夹具：结构调整"}})["ok"]
     return folder
@@ -166,7 +158,6 @@ def write_demand(job, data, confirm="确认，开始吧"):
 
 
 def call(daemon, op, **args):
-    """同 serve 循环：回复之后做刷新（view.json、metrics.json）/ as the serve loop: refresh after the reply"""
     reply = daemon.handle({"op": op, "args": args})
     daemon.idle()
     return reply
@@ -185,7 +176,6 @@ def test_round_confirmation_handles_unsaved_changes_like_lens_load_and_blocks_a_
     loaded = daemon.loaded
     call(daemon, "lens.set", job=job.id, surface=1, param="radius", value=75.0)
     edited = daemon.backend.surfaces()
-    # 同 lens load：未保存修改要先保存或放弃
     refused = call(daemon, "round.confirm", job=job.id, of=recorded["round"], viz=False)["error"]
     assert refused["code"] == ErrorCode.UNSAVED_CHANGES
     assert daemon.backend.surfaces() == edited and loaded.dirty and len(ledger.load(path, raw=True)) == 1
@@ -194,7 +184,6 @@ def test_round_confirmation_handles_unsaved_changes_like_lens_load_and_blocks_a_
             raise RuntimeError("复测中断")
         monkeypatch.setattr(workflow.demand, "evaluate", broken)
     result = call(daemon, "round.confirm", job=job.id, of=recorded["round"], viz=False, discard=True)
-    # 结束（含失败）时从文件重载原镜头，后端的文件路径不变
     assert daemon.backend.surfaces() == saved
     assert daemon.loaded is loaded and not loaded.dirty
     assert same_path(daemon.backend.native_file(), loaded.path)
@@ -208,7 +197,6 @@ def test_round_confirmation_handles_unsaved_changes_like_lens_load_and_blocks_a_
             report.build(job)
         again = call(daemon, "round.confirm", job=job.id, of=recorded["round"], viz=False)
         assert again["ok"] and not again["result"]["agrees"]
-        # 用户停止后照常出报告，用的是 OpticStudio 复测的数
         ledger.record_stop(job.root, demand.compute_digest(demand.validate(DEMAND)), "复测不符，按现结构交付", "就交付这一版")
         built = report.build(job)
         assert built["decision"]["status"] == "stopped" and built["deliver"]["confirmed_by"] is not None
@@ -234,7 +222,6 @@ def test_search_waits_for_a_save_after_a_restore_from_a_temporary_copy(setup):
     write_demand(job, DEMAND)
     source = "def run(ctx):\n    with ctx.restored():\n        pass\n"
     assert call(daemon, "script.exec", job=job.id, name="restore", source=source, args={})["ok"]
-    # 后端的文件路径停在 %TEMP% 的副本上：搜索结果会写到任务目录之外
     assert not same_path(daemon.backend.native_file().parent, daemon.loaded.path.parent)
     refused = call(daemon, "opt.hammer", job=job.id, max_seconds=5)["error"]
     assert refused["code"] == ErrorCode.BAD_ARGS and "native_file" in refused["details"]
@@ -246,30 +233,29 @@ def test_workflow_rounds_until_achieved_and_report(setup):
     daemon, job = setup
     assert call(daemon, "demand.check", job=job.id)["error"]["code"] == ErrorCode.FILE_NOT_FOUND
     write_demand(job, DEMAND, confirm=None)
-    check = call(daemon, "demand.check", job=job.id)["result"]  # 框定阶段可以先取值
+    check = call(daemon, "demand.check", job=job.id)["result"]
     assert check["items"][0]["value"] == 100.0 and check["shortfall"] == pytest.approx(1.0) and not check["achieved"]
     assert not check["items"][0]["wish_met"]
-    assert call(daemon, "round.record", job=job.id)["error"]["code"] == ErrorCode.DEMAND_NOT_CONFIRMED  # 未确认不能记录轮次
-    assert call(daemon, "opt.local", job=job.id)["error"]["code"] == ErrorCode.DEMAND_NOT_CONFIRMED  # 也不能开始优化
+    assert call(daemon, "round.record", job=job.id)["error"]["code"] == ErrorCode.DEMAND_NOT_CONFIRMED
+    assert call(daemon, "opt.local", job=job.id)["error"]["code"] == ErrorCode.DEMAND_NOT_CONFIRMED
     demand.confirm(job.root, "确认，开始吧")
     r0 = call(daemon, "round.record", job=job.id, note="start")["result"]
     assert r0["record"]["tier"] == "baseline" and r0["decision"]["status"] == "continue"
     assert call(daemon, "round.record", job=job.id, tier="magic")["error"]["code"] == ErrorCode.BAD_ARGS
-    call(daemon, "lens.set", job=job.id, surface=2, param="thickness", value=85.0)  # 由 MarginalRayHeight 求解覆盖
+    call(daemon, "lens.set", job=job.id, surface=2, param="thickness", value=85.0)
     daemon.backend.lens["surfaces"][2]["thickness"] = 85.0
     glass = next(s for s in daemon.backend.lens["surfaces"] if s.get("material"))
     glass["material_source"] = {"kind": "catalog", "name": glass["material"], "catalogs": ["FAKE"], "status": "Obsolete"}
     r1 = call(daemon, "round.record", job=job.id, tier="local", note="shorter")["result"]
     assert r1["record"]["achieved"] and r1["decision"]["status"] == "achieved"
-    assert [m["status"] for m in r1["record"]["materials"] if m["kind"] == "catalog"] == ["Obsolete"]  # 目录状态随轮记录
-    assert call(daemon, "round.record", job=job.id, tier="local")["error"]["code"] == ErrorCode.BAD_ARGS  # 已停止
+    assert [m["status"] for m in r1["record"]["materials"] if m["kind"] == "catalog"] == ["Obsolete"]
+    assert call(daemon, "round.record", job=job.id, tier="local")["error"]["code"] == ErrorCode.BAD_ARGS
     assert (job.root / "lenses" / "rounds" / "r001.zmx").is_file() and (job.root / r1["record"]["evaluation"]).is_file()
     out = report.write(job, lang="zh")
     html = (job.root / "report" / "index.html").read_text(encoding="utf-8")
     assert out["status"] == "achieved" and out["deliver"] == "rounds/r001.zmx" and out["lang"] == "zh"
     assert "达成" in html and "总长不超过 95 mm" in html and "TOTR" in html and "<svg" in html and LINE in html
     assert "确认，开始吧" in html and "a.zmx" in html and "期望 ≤ 90" in html and "Obsolete（停产" in html
-    # 语言由需求的 lang 决定，--lang 优先；切换语言不改变需求的哈希，不需要重新确认
     write_demand(job, {**DEMAND, "lang": "en"}, confirm=None)
     assert report.write(job)["lang"] == "en"
     html = (job.root / "report" / "index.html").read_text(encoding="utf-8")
@@ -285,7 +271,6 @@ def test_demand_change_needs_new_confirmation(setup):
     write_demand(job, changed, confirm=None)
     refused = call(daemon, "round.record", job=job.id, tier="local")["error"]
     assert refused["code"] == ErrorCode.DEMAND_NOT_CONFIRMED and refused["details"]["demand_sha"] == demand.digest(demand.validate(changed))
-    # 只改写总结不需要重新确认
     write_demand(job, {**changed, "summary": f"放宽到 99 mm。{LINE}"}, confirm="改成 99 mm 也可以")
     assert call(daemon, "round.record", job=job.id, tier="local")["ok"]
     write_demand(job, {**changed, "summary": f"换个说法。{LINE}"}, confirm=None)
@@ -349,7 +334,6 @@ def test_failed_measurement_still_generates_report(setup, check):
     write_demand(job, demand_with({**LENGTH, "check": check}))
     result = call(daemon, "round.record", job=job.id)["result"]
     assert result["record"]["shortfall"] == math.inf and not result["record"]["achieved"]
-    # 判定执行出错：本轮无效，不是设计结论
     assert result["record"]["measurement_errors"] == ["length"] and "fix them" in result["decision"]["reason"]
     data = report.build(job)
     for lang in ("zh", "en"):
@@ -368,7 +352,6 @@ def test_script_versions_reset_comparison_and_preserve_source(setup):
     write_demand(job, demand_with({**LENGTH, "check": {"script": "checks/check.py"}},
                         stop={"tiers": ["local"]}))
     first = call(daemon, "round.record", job=job.id)["result"]
-    # 同一镜头再记一轮被拒绝；改一个不影响总长的半径后再记
     assert call(daemon, "round.record", job=job.id, tier="local")["error"]["code"] == ErrorCode.DUPLICATE_ROUND
     daemon.backend.lens["surfaces"][1]["radius"] = 45.0
     assert call(daemon, "round.record", job=job.id, tier="local")["result"]["decision"]["status"] == "exhausted"
@@ -378,7 +361,6 @@ def test_script_versions_reset_comparison_and_preserve_source(setup):
     changed = call(daemon, "round.record", job=job.id, tier="local")["result"]
     assert changed["record"]["demand_sha"] == first["record"]["demand_sha"]
     assert changed["record"]["method_sha"] != first["record"]["method_sha"]
-    # 新窗口从对最好一轮（r0）的重测开始，本轮试了 local 仍没有进步
     assert changed["rebase"]["rebase_of"] == 0 and not changed["rebase"]["equivalent"] and changed["record"]["round"] == 3
     assert changed["decision"]["status"] == "exhausted" and changed["decision"]["last_gain_round"] == 2
     assert report.build(job)["deliver"]["round"] == 2
@@ -407,7 +389,7 @@ def test_legacy_stopped_round_can_be_remeasured_without_reconfirmation(setup):
     with pytest.raises(SaosError):
         report.build(job)
     assert call(daemon, "round.record", job=job.id, tier="local")["result"]["record"]["achieved"]
-    assert report.build(job)["deliver"]["round"] == 2  # r1 是对 r0 的重测
+    assert report.build(job)["deliver"]["round"] == 2
 
 
 def test_evidence_names_cannot_collide_on_windows(setup):
@@ -436,7 +418,6 @@ def test_connection_loss_during_check_does_not_record_an_infinite_round(setup, m
 
 
 def test_rounds_need_an_approved_model_matching_the_structure(saos_home, fake_lens_file):
-    """模型确认关卡 / the model gate."""
     backend = FakeBackend()
     daemon = Daemon(backend, backend.start())
     job = jobs.create_job("gate")
@@ -446,7 +427,7 @@ def test_rounds_need_an_approved_model_matching_the_structure(saos_home, fake_le
     refused = call(daemon, "round.record", job=job.id)["error"]
     assert refused["code"] == ErrorCode.MODEL_NOT_APPROVED and "latest_approved" not in refused["details"]
     bare = daemon.handle({"op": "lens.describe", "args": {"job": job.id}})["result"]["folder"]
-    assert call(daemon, "lens.approve", job=job.id, model=bare, quote="ok")["error"]["code"] == ErrorCode.FILE_NOT_FOUND  # 没有 notes
+    assert call(daemon, "lens.approve", job=job.id, model=bare, quote="ok")["error"]["code"] == ErrorCode.FILE_NOT_FOUND
     folder = daemon.handle({"op": "lens.describe", "args": {"job": job.id, "notes": NOTES}})["result"]["folder"]
     assert (job.root / "notes" / f"model-{folder.split('/')[1][:3]}.json").is_file()
     assert call(daemon, "lens.approve", job=job.id, model=folder, quote=" ")["error"]["code"] == ErrorCode.BAD_ARGS
@@ -454,11 +435,9 @@ def test_rounds_need_an_approved_model_matching_the_structure(saos_home, fake_le
     approval = call(daemon, "lens.approve", job=job.id, model=folder, quote="可以")["result"]
     assert approval["quote"] == "可以" and (job.root / folder / "approval.json").is_file()
     assert call(daemon, "round.record", job=job.id)["result"]["record"]["model"] == folder
-    # 换真实材料、改半径不需要重新确认
     call(daemon, "lens.set", job=job.id, surface=1, param="material", value="SF2")
     call(daemon, "lens.set", job=job.id, surface=1, param="radius", value=40.0)
     assert call(daemon, "round.record", job=job.id, tier="local")["ok"]
-    # 改面型（结构）要重新确认
     daemon.backend.lens["surfaces"][1]["type"] = "Even Asphere"
     refused = call(daemon, "round.record", job=job.id, tier="structure")["error"]
     assert refused["code"] == ErrorCode.MODEL_NOT_APPROVED and refused["details"]["latest_approved"] == folder
@@ -468,7 +447,6 @@ def test_rounds_need_an_approved_model_matching_the_structure(saos_home, fake_le
 
 
 def test_model_glass_is_never_achieved_or_delivered():
-    """含模型玻璃：指标达标也只算继续，报告不交付 / a model glass never counts as achieved or delivered."""
     rounds = rounds_of([1.0, 0.0], ["baseline", "local"])
     rounds[1]["model_glass"] = [3]
     d = ledger.decide(rounds, STOP)
@@ -483,7 +461,6 @@ def test_report_marks_exploration_only_rounds(setup):
     daemon, job = setup
     write_demand(job, DEMAND)
     call(daemon, "round.record", job=job.id)
-    # 手工把这一轮标成含模型玻璃，模拟只做了探索
     path = job.root / ledger.LEDGER_FILE
     rows = ledger.load(path)
     rows[0]["model_glass"] = [1]
@@ -495,13 +472,11 @@ def test_report_marks_exploration_only_rounds(setup):
 
 
 def test_round_archive_is_write_once_and_sealed(setup):
-    """归档镜头只由工具写一次，工作文件仍是当前镜头；封存能发现改动。
-    Round archives are written once by the tools, the working file stays current, and seals detect edits."""
     daemon, job = setup
     write_demand(job, DEMAND)
     rec = call(daemon, "round.record", job=job.id)["result"]["record"]
     assert rec["file"] == "rounds/r000.zmx"
-    assert daemon.loaded.path == job.lenses_dir / "a.zmx"  # 回到工作文件
+    assert daemon.loaded.path == job.lenses_dir / "a.zmx"
     saved = call(daemon, "lens.save", job=job.id)["result"]
     assert saved["file"] == "a.zmx"
     assert call(daemon, "lens.save", job=job.id, file="rounds/r000.zmx", overwrite=True)["error"]["code"] == ErrorCode.BAD_ARGS
@@ -514,7 +489,6 @@ def test_round_archive_is_write_once_and_sealed(setup):
 
 
 def test_check_that_changes_the_lens_blocks_the_round(setup):
-    """判定改了镜头：check 给出提示，round 拒绝且不留轮次。 / A check that edits the lens: check warns, round refuses."""
     daemon, job = setup
     (job.root / "checks").mkdir()
     (job.root / "checks" / "edit.py").write_text(
@@ -528,7 +502,6 @@ def test_check_that_changes_the_lens_blocks_the_round(setup):
 
 
 def test_support_files_are_versioned_and_copied(setup):
-    """checks/ 下的辅助文件计入判定版本并随每次判定留副本。 / Helper files under checks/ are versioned and copied."""
     daemon, job = setup
     (job.root / "checks").mkdir()
     (job.root / "checks" / "limits.json").write_text('{"extra": 0}', encoding="utf-8")
@@ -544,7 +517,7 @@ def test_support_files_are_versioned_and_copied(setup):
     assert set(first["evaluation"]["support_files"]) == {"checks/limits.json", "checks/track.py"}
     assert "saos_code_sha256" in first["evaluation"]["environment"]
     (job.root / "checks" / "limits.json").write_text('{"extra": 1}', encoding="utf-8")
-    second = call(daemon, "round.record", job=job.id, tier="local")["result"]  # 同一镜头，但判定版本变了
+    second = call(daemon, "round.record", job=job.id, tier="local")["result"]
     assert second["record"]["method_sha"] != first["record"]["method_sha"]
 
 
@@ -564,7 +537,6 @@ def test_invalid_rounds_neither_count_as_tried_nor_as_progress():
     rounds[1]["measurement_errors"] = ["length"]
     d = ledger.decide(rounds, {**STOP, "tiers": ["local"]})
     assert d["status"] == "continue" and d["untried_tiers"] == ["local"] and "fix them" in d["reason"]
-    # 轮次上限按需求版本计
     many = rounds_of([5.0] * 4, ["baseline", "local", "local", "local"])
     for r in many[2:]:
         r["demand_sha"] = "b"
@@ -573,23 +545,20 @@ def test_invalid_rounds_neither_count_as_tried_nor_as_progress():
 
 
 def test_blocking_question_stops_rounds_and_optimisation(setup):
-    """blocking 的待确认问题：不记录轮次、不跑优化；非阻塞问题不拦。"""
     daemon, job = setup
     asked = {**OPT_DEMAND, "open_questions": [{"question": "目标脑区是哪里？", "blocking": True}, {"question": "染料？", "blocking": False}]}
     write_demand(job, asked)
     for op in ("round.record", "opt.local"):
         refused = call(daemon, op, job=job.id)["error"]
         assert refused["code"] == ErrorCode.DEMAND_BLOCKED and refused["details"]["blocking_questions"] == ["目标脑区是哪里？"]
-    # 问题不改变需求版本：用户回答后去掉 blocking，原确认仍有效
     write_demand(job, {**asked, "open_questions": asked["open_questions"][1:]}, confirm=None)
-    daemon.backend.optimize = lambda cycles, cores, **kw: {"merit": 1.0}  # 假后端没有优化器
+    daemon.backend.optimize = lambda cycles, cores, **kw: {"merit": 1.0}
     assert call(daemon, "opt.local", job=job.id)["ok"]
     result = call(daemon, "round.record", job=job.id)["result"]
-    assert result["brief"]["open_questions"] == ["染料？"] and "reminder" not in result["brief"]  # 没有证据就不提醒
+    assert result["brief"]["open_questions"] == ["染料？"] and "reminder" not in result["brief"]
 
 
 def test_broken_constant_or_variable_range_is_never_delivered(setup):
-    """常量、变量范围是硬条件：G 再小也不能交付。"""
     daemon, job = setup
     hard = {**DEMAND, "variables": [{"id": "track_cap", "description": "track must stay under 99", "check": {"operand": {"type": "TOTR"}},
                                      "range": {"max": 99.0}, "source": "user"}],
@@ -612,7 +581,6 @@ def test_nothing_with_a_pass_line_is_never_achieved(setup):
 
 
 def test_brief_asks_for_review_when_rounds_stall(setup):
-    """连续两轮没有明显进步时，提要要求先审视需求再加码。"""
     daemon, job = setup
     write_demand(job, DEMAND)
     r0 = call(daemon, "round.record", job=job.id)["result"]
@@ -643,12 +611,11 @@ def test_demand_show_and_confirm(saos_home):
 
 
 def test_agent_objectives_weigh_less_in_the_shortfall(setup):
-    """同样超出达标线，agent 补充的目标对 G 的贡献按默认权重 0.3 计，用户的按 1 计。"""
     daemon, job = setup
     agent = {**LENGTH, "id": "agent_track", "origin": "agent", "must": {"max": 95.0}}
     write_demand(job, demand_with({**LENGTH, "must": {"max": 120.0}}, agent))
     record = call(daemon, "round.record", job=job.id)["result"]["record"]
-    assert record["shortfall"] == pytest.approx(0.3 * 1.0)  # (100 - 95) / 5 × 0.3
+    assert record["shortfall"] == pytest.approx(0.3 * 1.0)
     write_demand(job, demand_with({**LENGTH, "weight": 2.0}, agent))
     daemon.backend.lens["surfaces"][1]["radius"] = 45.0
     result = call(daemon, "round.record", job=job.id, tier="local")["result"]
@@ -663,7 +630,7 @@ def test_stop_needs_the_users_words_and_ends_the_rounds(setup):
     daemon, job = setup
     write_demand(job, DEMAND)
     with pytest.raises(SaosError):
-        ledger.record_stop(job.root, demand.compute_digest(demand.validate(DEMAND)), "no real focus", "")  # 没有轮次、没有原话
+        ledger.record_stop(job.root, demand.compute_digest(demand.validate(DEMAND)), "no real focus", "")
     call(daemon, "round.record", job=job.id)
     sha = demand.compute_digest(demand.validate(DEMAND))
     with pytest.raises(SaosError):
@@ -676,7 +643,6 @@ def test_stop_needs_the_users_words_and_ends_the_rounds(setup):
     report.write(job, lang="zh")
     html = (job.root / "report" / "index.html").read_text(encoding="utf-8")
     assert "按用户决定停止" in html and "F20: no real focus even on axis" in html and "c：保持现结构" in html
-    # 新版本需求重新开始，停止不再适用
     write_demand(job, demand_with({**LENGTH, "must": {"max": 99.0}}), confirm="改成 99")
     assert call(daemon, "round.record", job=job.id, tier="local")["ok"]
 
@@ -693,13 +659,11 @@ def test_report_says_no_valid_design_and_draws_infinity_apart(setup):
     assert "没有有效的设计" in html and "目前最好的镜头" not in html
     svg = report.chart(rounds_of([math.inf, 4.0, 2.0], ["baseline", "local", "local"]), report.Tr("en"))
     assert "∞: no valid value" in svg and 'class="dot inf"' in svg
-    # ∞ 的点在顶部带里，比最大有限值高
     ys = [float(v) for v in re.findall(r'cy="([0-9.]+)"', svg)]
     assert ys[0] < ys[1] < ys[2]
 
 
 def test_environment_surfaces_do_not_block_delivery(setup):
-    """建模说明中声明为环境的面用模型介质，不阻止交付；要制造的零件用模型玻璃仍然阻止。"""
     daemon, job = setup
     write_demand(job, demand_with({**LENGTH, "must": {"max": 120.0}}))
     daemon.backend.lens["surfaces"][2]["material_source"] = {"kind": "model", "nd": 1.36, "vd": 50.0}
@@ -733,10 +697,9 @@ def test_agent_reported_merit_is_marked(setup):
 
 
 def test_long_operations_report_progress_and_honour_cancel(setup, monkeypatch):
-    """长操作写 progress.json；旧的取消请求在开始时清掉；脚本和优化都能收到取消（scan 的取消见 test_kit_parallel）。"""
     daemon, job = setup
     write_demand(job, OPT_DEMAND)
-    job.request_cancel()  # 上一次留下的请求，不该影响新操作
+    job.request_cancel()
     assert call(daemon, "round.record", job=job.id)["ok"]
     progress = job.read_progress()
     assert progress["op"] == "round.record" and progress["status"] == "done" and not job.cancel_requested()
@@ -749,7 +712,6 @@ def test_long_operations_report_progress_and_honour_cancel(setup, monkeypatch):
 
     def optimize(cycles, cores, *, max_seconds=None, on_progress=None, should_cancel=None, algorithm=None):
         on_progress({"progress": 10, "merit": 2.0, "elapsed_s": 0.5})
-        # 运行中的视图只有几何
         seen["mid_view"] = json.loads((job.root / jobs.VIEW_FILE).read_text(encoding="utf-8"))["layout"]
         job.request_cancel()
         seen.update(cores=cores, max_seconds=max_seconds, cancel=should_cancel())
@@ -760,16 +722,14 @@ def test_long_operations_report_progress_and_honour_cancel(setup, monkeypatch):
     assert call(daemon, "opt.local", job=job.id, max_seconds=30)["result"]["stopped_by"] == "cancel"
     mid = seen.pop("mid_view")
     assert mid["rays"] == [] and mid["rays_paused"]
-    # 优化器拿到的是扣掉优化前测量后的剩余预算，随机器负载略小于 30
     assert 29 < seen.pop("max_seconds") <= 30
     assert seen == {"cores": config.compute_cores(), "cancel": True}
     final = json.loads((job.root / jobs.VIEW_FILE).read_text(encoding="utf-8"))["layout"]
-    assert final["rays"] and "rays_paused" not in final  # 结束后带光线
+    assert final["rays"] and "rays_paused" not in final
     assert job.read_progress()["merit"] == 2.0
 
 
 def test_pushed_rtc_results_are_flagged_until_an_opticstudio_optimisation(setup):
-    """fast.push 写回 rtc 结果后，check 与 round 照常进行但带提醒；OpticStudio 优化跑完才清掉，被中途停下的不算。"""
     from types import SimpleNamespace
 
     from saos import scripting
@@ -790,11 +750,11 @@ def test_pushed_rtc_results_are_flagged_until_an_opticstudio_optimisation(setup)
 
     assert warned("demand.check") and warned("round.record")
     design = lambda: next(x for x in stage.snapshot(job)["steps"] if x["id"] == "design")["detail"]
-    assert design()["rtc_unclosed"]  # 流程图窗口也看得到
+    assert design()["rtc_unclosed"]
     daemon.backend.optimize = lambda *a, **k: {"stopped_by": "cancel"}
     call(daemon, "opt.local", job=job.id, max_seconds=30)
     assert warned("demand.check")
-    def optimize(*a, **k):  # 收尾优化改了镜头，才能记新的一轮
+    def optimize(*a, **k):
         daemon.backend.set_param("1.radius", radius * 1.01)
         return {"final_merit": 1.0}
 
@@ -805,14 +765,12 @@ def test_pushed_rtc_results_are_flagged_until_an_opticstudio_optimisation(setup)
 
 
 def test_hammer_and_global_need_a_budget_and_archive_the_systems_they_write(setup):
-    """Hammer / 全局搜索：必须给 max_seconds，过需求单检查；OpticStudio 写在镜头旁的系统移到 lenses/<kind>/NNN/。"""
     daemon, job = setup
     lens_dir = job.lenses_dir
     seen = {}
 
     def search(kind, cores, *, max_seconds, on_progress=None, should_cancel=None):
         on_progress({"progress": 0, "merit": 0.5, "systems": 1000, "elapsed_s": 1.0})
-        # 同 OpticStudio：Hammer 以当前系统文件名开头；全局搜索之后系统文件是最好的那个 GLOPT（实测）
         stem = daemon.backend.native_file().stem
         names = [f"GLOPT_0001_{k:03d}.zmx" for k in (1, 2)] if kind == "global" else [f"{stem}_0001_HAMMER.zmx"]
         for name in names:
@@ -826,31 +784,28 @@ def test_hammer_and_global_need_a_budget_and_archive_the_systems_they_write(setu
     write_demand(job, OPT_DEMAND, confirm=None)
     assert call(daemon, "opt.global", job=job.id, max_seconds=5)["error"]["code"] == ErrorCode.DEMAND_NOT_CONFIRMED
     demand.confirm(job.root, "确认，开始吧")
-    assert call(daemon, "opt.global", job=job.id)["error"]["code"] == ErrorCode.BAD_ARGS  # 没有预算
+    assert call(daemon, "opt.global", job=job.id)["error"]["code"] == ErrorCode.BAD_ARGS
     assert call(daemon, "opt.hammer", job=job.id, max_seconds=0)["error"]["code"] == ErrorCode.BAD_ARGS
-    # 镜头旁已有 GLOPT 文件（如镜头取自 lenses/global/NNN/）会被同名覆盖：拒绝
     (lens_dir / "GLOPT_0001_009.zmx").write_text("old", encoding="utf-8")
     assert call(daemon, "opt.global", job=job.id, max_seconds=5)["error"]["code"] == ErrorCode.BAD_ARGS and seen == {}
     (lens_dir / "GLOPT_0001_009.zmx").unlink()
 
     out = call(daemon, "opt.global", job=job.id, max_seconds=5)["result"]
     assert out["files"] == ["global/001/GLOPT_0001_001.zmx", "global/001/GLOPT_0001_002.zmx"] and out["dirty"]
-    assert 4 < seen.pop("max_seconds") <= 5  # 剩余预算
+    assert 4 < seen.pop("max_seconds") <= 5
     assert seen == {"kind": "global", "cores": config.compute_cores()}
     assert not list(lens_dir.glob("GLOPT_*.zmx"))
     progress = job.read_progress()
     assert progress["op"] == "opt.global" and progress["stage"] == "opt.global" and progress["systems"] == 1000
     assert progress["stopped_by"] == "timeout" and progress["status"] == "done"
 
-    (lens_dir / "a_0009_HAMMER.zmx").write_text("old", encoding="utf-8")  # 运行前就有的不动
+    (lens_dir / "a_0009_HAMMER.zmx").write_text("old", encoding="utf-8")
     assert call(daemon, "opt.hammer", job=job.id, max_seconds=5)["result"]["files"] == ["hammer/001/GLOPT_0001_001_0001_HAMMER.zmx"]
     assert (lens_dir / "a_0009_HAMMER.zmx").read_text(encoding="utf-8") == "old"
     assert call(daemon, "opt.global", job=job.id, max_seconds=5)["result"]["files"][0].startswith("global/002/")
 
 
-
 def test_minimized_objective_keeps_counting_after_its_pass_line_and_the_smallest_achieved_round_is_delivered(setup):
-    """minimize 的目标按 值/尺度 计入 G：过了达标线还继续比较；交付达成轮次中 G 最小的，不是最后一轮。"""
     daemon, job = setup
     write_demand(job, demand_with({**LENGTH, "minimize": True}))
     r0 = call(daemon, "round.record", job=job.id)["result"]
@@ -881,7 +836,6 @@ def test_job_show_and_cancel_work_without_the_daemon(saos_home):
 
 
 def test_bounds_tolerate_float_noise():
-    """9.999999999999954 µm 满足 ≥ 10 µm；真正的不足仍然判为不达标。"""
     item = {"goal": {"min": 10.0}}
     assert demand.shortfall(item, 9.999999999999954) == 0.0
     assert demand.shortfall(item, 9.99) == pytest.approx(0.001)
@@ -889,7 +843,6 @@ def test_bounds_tolerate_float_noise():
 
 
 def test_modelling_runs_in_standalone_and_the_live_view_shows_interference(saos_home, tmp_path):
-    """改动镜头后写 view.json（布局、Lens Data、交叠检查），建模说明列出交叠。"""
     from saos.backend.fake import fake_surface
 
     fixed = {"radius": "Fixed", "thickness": "Fixed", "material": "Fixed", "semi_diameter": "Fixed", "conic": "Fixed"}
@@ -908,7 +861,6 @@ def test_modelling_runs_in_standalone_and_the_live_view_shows_interference(saos_
     view = json.loads((job.root / jobs.VIEW_FILE).read_text(encoding="utf-8"))
     assert view["ok"] and view["lens"] == "a.zmx" and len(view["lens_data"]) == 6 and view["interference"]["overlaps"] == []
     first = view["seq"]
-    # 负的空气间隔把第二片镜片塞进第一片
     assert call(daemon, "lens.set", job=job.id, surface=2, param="thickness", value=-3.0)["ok"]
     view = json.loads((job.root / jobs.VIEW_FILE).read_text(encoding="utf-8"))
     assert view["seq"] > first and view["dirty"] and [o["lenses"] for o in view["interference"]["overlaps"]] == [[[1, 2], [3, 4]]]
@@ -919,7 +871,6 @@ def test_modelling_runs_in_standalone_and_the_live_view_shows_interference(saos_
 
 
 def test_rounds_may_use_several_tiers_and_tiers_can_be_ruled_out():
-    """一轮可以同时用几个层级；带证据排除的层级算作处理过，但只到下一次明显进步为止。"""
     rows = rounds_of([10, 5, 5], ["baseline", "local", "variables"])
     rows[2]["tiers"] = ["variables", "materials"]
     d = ledger.decide(rows, STOP)
@@ -929,7 +880,6 @@ def test_rounds_may_use_several_tiers_and_tiers_can_be_ruled_out():
     rows[3]["tiers"] = ["variables", "materials"]
     d = ledger.decide(rows, STOP, ruled=ruled)
     assert d["status"] == "exhausted" and d["tiers_ruled_out_since_gain"] == ["global", "structure"]
-    # 排除记在最后一次进步之前就不再有效
     rows = rounds_of([10, 9, 5, 5], ["baseline", "local", "local", "variables"])
     d = ledger.decide(rows, STOP, ruled=[{**ruled[0], "round": 1}])
     assert d["last_gain_round"] == 2 and d["tiers_ruled_out_since_gain"] == [] and d["status"] == "continue"
@@ -940,7 +890,7 @@ def test_rule_out_needs_a_reason_and_feeds_the_round_decision(setup):
     write_demand(job, DEMAND)
     sha = demand.compute_digest(demand.load_job(job.root))
     with pytest.raises(SaosError):
-        ledger.record_rule_out(job.root, sha, ["structure"], "notes/probe.json")  # 还没有轮次
+        ledger.record_rule_out(job.root, sha, ["structure"], "notes/probe.json")
     assert call(daemon, "round.record", job=job.id)["ok"]
     with pytest.raises(SaosError):
         ledger.record_rule_out(job.root, sha, ["structure"], " ")
@@ -948,7 +898,6 @@ def test_rule_out_needs_a_reason_and_feeds_the_round_decision(setup):
         ledger.record_rule_out(job.root, sha, ["fancy"], "x")
     (job.root / "notes").mkdir(exist_ok=True)
     (job.root / "notes" / "probe.json").write_text("{}", encoding="utf-8")
-    # 缺证据的排除照样记下，记录和返回值标出缺什么
     bare = ledger.record_rule_out(job.root, sha, ["global"], "no variable moves the target, by reasoning alone")
     assert bare["unsupported"] == ["no_evidence_file"] and "cites no existing file" in bare["warnings"][0]
     untried = ledger.record_rule_out(job.root, sha, ["materials"], "notes/probe.json: no variable moves the target")
@@ -958,10 +907,8 @@ def test_rule_out_needs_a_reason_and_feeds_the_round_decision(setup):
     call(daemon, "lens.set", job=job.id, surface=1, param="radius", value=60.0)
     out = call(daemon, "round.record", job=job.id, tier="local,variables")["result"]
     assert out["record"]["tiers"] == ["local", "variables"] and out["record"]["tier"] == "local"
-    # 改半径不改变假后端的 TOTR，没有进步，排除的层级算作处理过
     d = out["decision"]
     assert d["last_gain_round"] == 0 and d["tiers_ruled_out_since_gain"] == ["materials", "global", "structure"] and d["status"] == "exhausted"
-    # 后来补了证据也不抹掉先前缺证据的那几条
     assert d["tiers_ruled_out_without_evidence"] == ["materials", "global"]
     from saos import report
 
@@ -971,33 +918,30 @@ def test_rule_out_needs_a_reason_and_feeds_the_round_decision(setup):
 
 
 def test_surface_parameters_and_materials_can_vary(setup):
-    """面型参数 par<N>（非球面系数、倾斜等）可以读写、设变量、做扰动；材料可以设为模型玻璃或目录内替换。"""
     daemon, job = setup
     daemon.backend.lens["surfaces"][1]["par4"] = 0.0
     out = call(daemon, "lens.set", job=job.id, surface=1, param="par4", value=1e-5)["result"]
     assert out["before"] == 0.0 and out["after"] == 1e-5
-    assert call(daemon, "lens.set", job=job.id, surface=2, param="par4", value=1.0)["error"]["code"] == ErrorCode.BAD_ARGS  # 该面没有这一列
+    assert call(daemon, "lens.set", job=job.id, surface=2, param="par4", value=1.0)["error"]["code"] == ErrorCode.BAD_ARGS
     assert call(daemon, "lens.set", job=job.id, surface=1, param="parx", value=1.0)["error"]["code"] == ErrorCode.BAD_ARGS
     assert call(daemon, "opt.vary", job=job.id, param="par4", surfaces=[1])["result"]["solves"] == {1: "Variable"}
     solves = call(daemon, "opt.vary", job=job.id, param="material", surfaces=[1], mode="model")["result"]["solves"]
     assert list(solves.values()) == ["MaterialModel"]
-    # 替换的结果写明用了哪个目录；假后端没有在产目录，就是全部在用目录
     out = call(daemon, "opt.vary", job=job.id, param="material", surfaces=[1], mode="substitute")["result"]
     assert out["solves"] == {1: "MaterialSubstitute"} and out["catalog"] == "all catalogs in use"
     assert call(daemon, "opt.vary", job=job.id, param="material", surfaces=[1], mode="substitute", catalog="saos_nhg_inprod")["result"]["catalog"] == "SAOS_NHG_INPROD"
-    assert call(daemon, "opt.vary", job=job.id, param="material", surfaces=[1])["error"]["code"] == ErrorCode.BAD_ARGS  # 缺 mode
-    assert call(daemon, "opt.vary", job=job.id, param="material", surfaces=[2], mode="substitute")["error"]["code"] == ErrorCode.BAD_ARGS  # 空气面
+    assert call(daemon, "opt.vary", job=job.id, param="material", surfaces=[1])["error"]["code"] == ErrorCode.BAD_ARGS
+    assert call(daemon, "opt.vary", job=job.id, param="material", surfaces=[2], mode="substitute")["error"]["code"] == ErrorCode.BAD_ARGS
     assert call(daemon, "opt.vary", job=job.id, param="semi_diameter", surfaces=[1])["error"]["code"] == ErrorCode.BAD_ARGS
 
 
 def test_a_failed_vary_leaves_the_lens_unchanged_or_marked_unsaved_and_names_glasses_outside_the_catalog(setup):
-    """替换：空气面报错且什么都不改；多面中途失败时前面的面已改，镜头标为未保存；现在的玻璃不在所选目录里的面列出来。"""
     daemon, job = setup
     assert call(daemon, "lens.save", job=job.id)["ok"]
     assert call(daemon, "opt.vary", job=job.id, param="material", surfaces=[2], mode="substitute")["error"]["code"] == ErrorCode.BAD_ARGS
     assert call(daemon, "lens.info", job=job.id)["result"]["dirty"] is False
     assert call(daemon, "opt.vary", job=job.id, param="material", surfaces=[1, 2], mode="substitute")["error"]["code"] == ErrorCode.BAD_ARGS
-    assert call(daemon, "lens.info", job=job.id)["result"]["dirty"] is True  # 第 1 面已设为替换
+    assert call(daemon, "lens.info", job=job.id)["result"]["dirty"] is True
     glass = daemon.backend.surfaces()[1]["material"]
     daemon.backend.catalog_has = lambda name, catalog: False
     out = call(daemon, "opt.vary", job=job.id, param="material", surfaces=[1], mode="substitute", catalog="SAOS_NHG_INPROD")["result"]
@@ -1008,7 +952,6 @@ def test_a_failed_vary_leaves_the_lens_unchanged_or_marked_unsaved_and_names_gla
 
 
 def test_demand_notes_are_free_and_ranges_can_cite_a_source(saos_home):
-    """notes 不进版本；变量范围和目标可以写来源（例如教材表格）。"""
     job = jobs.create_job("notes")
     data = {**DEMAND, "variables": [{"id": "edge", "description": "min edge thickness of lens 1 (mm)", "range": {"min": 0.6},
                                     "check": {"operand": {"type": "TOTR"}}, "source": "李晓彤 表17-2, 6–10 mm lenses"}]}
@@ -1022,7 +965,6 @@ def test_demand_notes_are_free_and_ranges_can_cite_a_source(saos_home):
 
 
 def test_confirm_needs_a_source_for_every_limit_and_keeps_the_weak_ones(saos_home):
-    """每个界限都要有来源；只是 agent 假设的界限在 demand show 中列出，并随确认留档。"""
     job = jobs.create_job("basis")
     guess = {**LENGTH, "id": "guess", "origin": "agent", "weight": 0.3, "source": "agent assumption: typical tube length"}
     write_demand(job, demand_with(LENGTH, {k: v for k, v in guess.items() if k != "source"}), confirm=None)
@@ -1032,11 +974,10 @@ def test_confirm_needs_a_source_for_every_limit_and_keeps_the_weak_ones(saos_hom
     write_demand(job, demand_with(LENGTH, guess), confirm=None)
     assert [w["id"] for w in demand.show(job.root)["weak_basis"]] == ["guess"]
     assert demand.confirm(job.root, "好")["demand_sha"] and demand.confirmations(job.root)[-1]["weak_basis"][0]["id"] == "guess"
-    write_demand(job, {**demand_with(LENGTH, guess), "summary": "不再需要固定结尾。"}, confirm=None)  # 总结不再要求固定句
+    write_demand(job, {**demand_with(LENGTH, guess), "summary": "不再需要固定结尾。"}, confirm=None)
 
 
 def test_doubts_come_from_evidence_not_every_round(setup):
-    """没有证据时 brief 不提醒；硬条件连续两轮不满足、目标连续两轮无有效值、未达标界限只是假设时提出质疑。"""
     daemon, job = setup
     (job.root / "checks").mkdir()
     (job.root / "checks" / "virtual.py").write_text("def run(ctx):\n    return float('inf')\n", encoding="utf-8")
@@ -1046,7 +987,6 @@ def test_doubts_come_from_evidence_not_every_round(setup):
             "objectives": [{**LENGTH, "must": {"max": 120.0}}, focus]}
     write_demand(job, hard)
     first = call(daemon, "round.record", job=job.id)["result"]["brief"]
-    # 需求是中文的，给 agent 的提醒仍是英文
     assert any("focus fails and its limit rests on agent assumption" in x for x in first["doubts"])
     assert first["reminder"] == demand.QUESTION_LINE["en"]
     call(daemon, "lens.set", job=job.id, surface=1, param="radius", value=60.0)
@@ -1067,7 +1007,6 @@ def work(wctx, item):
 
 
 def test_parallel_runs_items_in_several_workers_from_the_saved_lens(setup):
-    """并发评估：每个条目从保存的镜头副本出发，结果按条目顺序返回，出错的条目单独记录，结果封存。"""
     daemon, job = setup
     (job.root / "explore").mkdir()
     (job.root / "explore" / "work.py").write_text(WORK, encoding="utf-8")
@@ -1076,11 +1015,9 @@ def test_parallel_runs_items_in_several_workers_from_the_saved_lens(setup):
     assert out["ok"], out
     res = out["result"]["result"]
     totr = [r["totr"] if r else None for r in res["results"]]
-    # 起点 TOTR = 5 + 95；每个条目只改第 1 面厚度，互不累积
     assert totr == [100.0, 101.0, None, 102.0] and "bad item" in res["errors"]["2"] and res["workers_available"] == 2
     assert {r["worker"] for r in res["results"] if r} <= {0, 1} and job.verify_seals() == []
     assert (job.root / res["folder"] / "result.json").is_file() and (job.root / res["folder"] / "work.py").is_file()
-    # 有未保存修改时拒绝，worker 只能加载已保存的文件
     call(daemon, "lens.set", job=job.id, surface=1, param="radius", value=60.0)
     assert call(daemon, "script.exec", job=job.id, name="scan", source=run, args={})["error"]["code"] == ErrorCode.UNSAVED_CHANGES
 
@@ -1100,17 +1037,15 @@ def test_check_only_measures_the_named_items_and_never_achieves(setup):
 
 
 def test_changed_checks_re_measure_the_best_round_first(setup):
-    """判定代码改了：先用新判定重测此前最好的一轮。数值不变则窗口延续；变了就从重测记录开新窗口，旧的最好镜头仍可交付。"""
     daemon, job = setup
     checks = job.root / "checks"
     checks.mkdir(exist_ok=True)
     (checks / "length.py").write_text("def run(ctx):\n    return ctx.backend.operand('TOTR', 0, 0, [])\n", encoding="utf-8")
     write_demand(job, demand_with({**LENGTH, "check": {"script": "checks/length.py"}}))
-    call(daemon, "round.record", job=job.id, note="start")                     # r0: TOTR 100
+    call(daemon, "round.record", job=job.id, note="start")
     call(daemon, "lens.set", job=job.id, surface=1, param="thickness", value=3.0)
     call(daemon, "lens.save", job=job.id)
-    assert call(daemon, "round.record", job=job.id, tier="local")["ok"]         # r1: TOTR 98，最好
-    # 改写成 kit 的写法，数值相同
+    assert call(daemon, "round.record", job=job.id, tier="local")["ok"]
     (checks / "length.py").write_text("def run(ctx):\n    return ctx.op('TOTR')\n", encoding="utf-8")
     call(daemon, "lens.set", job=job.id, surface=1, param="thickness", value=4.0)
     call(daemon, "lens.save", job=job.id)
@@ -1118,20 +1053,18 @@ def test_changed_checks_re_measure_the_best_round_first(setup):
     assert out["rebase"] == {"round": 2, "rebase_of": 1, "equivalent": True, "diffs": {}, "shortfall": out["rebase"]["shortfall"],
                              "evaluation": out["rebase"]["evaluation"]}
     assert out["record"]["round"] == 3 and out["record"]["file"] == "rounds/r003.zmx"
-    assert out["decision"]["rounds_in_version"] == 2 and out["decision"]["last_gain_round"] == 1  # 同一窗口
+    assert out["decision"]["rounds_in_version"] == 2 and out["decision"]["last_gain_round"] == 1
     evaluation = json.loads((job.root / out["rebase"]["evaluation"]).read_text(encoding="utf-8"))
     assert evaluation["lens"]["file"] == "rounds/r001.zmx" and "src/saos/kit.py" in evaluation["saos_code_files"]
-    assert daemon.backend.surfaces()[1]["thickness"] == 4.0 and job.verify_seals() == []  # 当前镜头回来了
+    assert daemon.backend.surfaces()[1]["thickness"] == 4.0 and job.verify_seals() == []
     rows = ledger.load(job.root / ledger.LEDGER_FILE)
     assert [r["tier"] for r in rows] == ["baseline", "local", "rebase", "variables"] and rows[2]["file"] == "rounds/r001.zmx"
-    # 口径变了：重测数值不同，从重测记录开新窗口
     (checks / "length.py").write_text("def run(ctx):\n    return ctx.op('TOTR') + 1.0\n", encoding="utf-8")
     call(daemon, "lens.set", job=job.id, surface=1, param="thickness", value=2.0)
     call(daemon, "lens.save", job=job.id)
     out = call(daemon, "round.record", job=job.id, tier="local")["result"]
     assert not out["rebase"]["equivalent"] and out["rebase"]["rebase_of"] == 1
     assert out["rebase"]["diffs"]["length"] == {"recorded": 98.0, "now": 99.0}
-    # 新窗口不重置轮次上限：本需求版本内非 rebase 的 r1、r3、r5
     assert out["decision"]["rounds_in_version"] == 3 and out["decision"]["last_gain_round"] == 5
     window = ledger.current_window(ledger.load(job.root / ledger.LEDGER_FILE))
     assert [r["round"] for r in window] == [4, 5] and window[0]["file"] == "rounds/r001.zmx"
@@ -1140,7 +1073,6 @@ def test_changed_checks_re_measure_the_best_round_first(setup):
 
 
 def test_saos_code_used_by_checks_joins_the_method_version(setup):
-    """判定用到 kit 时，它的源码哈希进入判定版本，并随证据留副本；没用到时版本不变。"""
     daemon, job = setup
     checks = job.root / "checks"
     checks.mkdir(exist_ok=True)
@@ -1155,7 +1087,6 @@ def test_saos_code_used_by_checks_joins_the_method_version(setup):
 
 
 def test_a_round_records_the_version_of_the_backend_that_measured_it(setup):
-    """守护进程启动时的后端版本（这里故意不同）不能写进测量记录。 / The daemon's start-up version must not reach the measurement record."""
     daemon, job = setup
     daemon.zos_info = {**daemon.zos_info, "backend": "optiland", "version": "0.0.0-start-backend", "precision": "float64"}
     write_demand(job, DEMAND, confirm="确认，开始吧")
@@ -1166,7 +1097,6 @@ def test_a_round_records_the_version_of_the_backend_that_measured_it(setup):
 
 
 def test_every_optimiser_entry_follows_the_same_rule(setup):
-    """G05：需求与模型确认缺一则拒绝；自由结构缺比较记录不拒绝。"""
     daemon, job = setup
     daemon.backend.optimize = lambda cycles, cores, **kw: {"merit": 1.0}
     daemon.backend.optimize_search = lambda kind, cores, **kw: {"final_merit": 0.5, "stopped_by": "timeout"}
@@ -1177,18 +1107,15 @@ def test_every_optimiser_entry_follows_the_same_rule(setup):
     demand.confirm(job.root, "自动化测试夹具：确认需求")
     for op, extra in entries:
         assert call(daemon, op, job=job.id, **extra)["ok"], op
-    write_demand(job, OPT_DEMAND)  # 用户指定结构：三个入口都可以运行
+    write_demand(job, OPT_DEMAND)
     for op, extra in entries:
         assert call(daemon, op, job=job.id, **extra)["ok"], op
-    # 第一片玻璃换成空气，结构已不是认可的那一份：三个入口都拒绝
     daemon.backend.lens["surfaces"][1]["material"] = ""
     for op, extra in entries:
         assert call(daemon, op, job=job.id, **extra)["error"]["code"] == ErrorCode.MODEL_NOT_APPROVED, op
 
 
 def test_a_job_from_before_the_upgrade_keeps_its_confirmation_and_rounds(setup):
-    """升级前写下的确认和轮次（旧公式哈希）：只把哈希字段改回旧值，继续记轮次、取报告都照常，不要求重新确认。
-    A job written before the upgrade (old formula hashes, only those fields rewritten): rounds and the report carry on, no reconfirmation."""
     daemon, job = setup
     write_demand(job, DEMAND)
     assert call(daemon, "round.record", job=job.id)["ok"]
@@ -1203,7 +1130,6 @@ def test_a_job_from_before_the_upgrade_keeps_its_confirmation_and_rounds(setup):
     out = call(daemon, "round.record", job=job.id, tier="local")
     assert out["ok"], out.get("error")
     assert out["result"]["record"]["demand_sha"] == demand.compute_digest(demand.load_job(job.root))
-    # 第 0 轮（升级前）和第 1 轮（升级后）是同一个版本：第 1 轮计入轮次预算；不认旧值时这里会变成 0
     assert out["result"]["decision"]["rounds_in_version"] == 1
     assert report.build(job)["confirmed"] is not None
 

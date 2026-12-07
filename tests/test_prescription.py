@@ -78,7 +78,6 @@ def test_asphere_headers_keep_zos_parameter_orders():
         canonical_surface_params("EvenAspheric",{"5th Order Term":1})
 
 
-
 def test_odd_asphere_headers_map_to_odd_orders_and_unknown_headers_stay_visible():
     from saos.prescription import canonical_surface_params
 

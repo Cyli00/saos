@@ -1,5 +1,3 @@
-"""在折返光路中保留原介质基底和膜层次序，累计非偏振光的两个正交入射态。"""
-
 from copy import copy
 from dataclasses import replace
 
@@ -35,7 +33,6 @@ class _PathCoatings:
 
 
 def coated_power(original, path, block, start, catalog):
-    """由实际入射角、双侧介质及往返膜序求每条光线的通量，含玻璃内部透过率。"""
     system = path.system
     if path.bounces:
         catalog = _PathCoatings(catalog, original, path)

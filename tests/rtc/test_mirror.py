@@ -1,8 +1,3 @@
-"""反射面、Float By Stop Size 与视场渐晕因子的解析恒等式和文件读取。
-
-和 OpticStudio 逐条比对的用例在 tests/rtc/test_case_truth.py。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,7 +15,6 @@ CASES = Path(__file__).parent.parent / "fixtures" / "cases"
 
 
 def single_mirror(radius: float = -800.0, epd: float = 40.0) -> OpticalSystem:
-    """一个抛物面主镜，焦距 |R|/2，像面放在焦点上。"""
     lens = BY_NAME["reflective_one_mirror"].lens()
     lens.aperture_value = epd
     lens.fields, lens.num_fields = [(0.0, 0.0, 1.0)], 1
@@ -33,13 +27,9 @@ def single_mirror(radius: float = -800.0, epd: float = 40.0) -> OpticalSystem:
     return OpticalSystem(lens, wavelength_um=0.5876)
 
 
-# ---------------------------------------------------------------- 反射面
-
-
 def test_concave_mirror_has_half_the_radius_as_focal_length():
     system = single_mirror()
     assert firstorder.effl(system) == pytest.approx(400.0, rel=1e-6)
-    # 抛物面把轴上无穷远的平行光聚到焦点：各光瞳高度的像面交点都是 0
     block = trace(system, [0.0, 0.5, 1.0], [0.0, 0.0, 0.0])
     assert np.allclose(block.x[:, -1], 0.0, atol=1e-12)
     assert np.allclose(block.y[:, -1], 0.0, atol=1e-12)
@@ -51,7 +41,6 @@ def test_signed_index_and_direction_flip_at_each_mirror():
     assert mirror.reflect and mirror.n_after == -1.0 and mirror.sign == -1.0
     assert image.n_after == -1.0 and image.sign == -1.0
     block = trace(system, [0.6], [0.0])
-    # 反射后光线实际向 −z 走；OpticStudio 报的方向余弦乘了 σ，所以 n 为正、与几何方向相反
     assert block.n[0, 0] > 0.0
     assert block.n[0, 1] > 0.0
 
@@ -59,7 +48,6 @@ def test_signed_index_and_direction_flip_at_each_mirror():
 def test_optical_path_through_a_mirror_stays_positive():
     system = single_mirror()
     block = trace(system, [1.0], [0.0])
-    # 发射面到第 1 面 −0.25 mm（抛物面边缘在顶点面之前），第 1 面到像面 400.25 mm
     assert block.opl[0, -1] == pytest.approx(400.25, abs=1e-9)
 
 
@@ -110,11 +98,7 @@ def test_obscuration_clips_the_central_rays_only():
     lens = zmx.parse(CASES / "reflective.zmx")
     system = OpticalSystem(lens, wavelength_um=0.5876)
     block = trace(system, [0.0, 0.0, 0.0], [0.0, 0.1, 0.9])
-    # 主镜的中心遮挡半径 15 mm：光瞳 0.1 处（4 mm）被挡，0.9 处（36 mm）通过
     assert block.vig[1] == 1 and block.vig[2] == 0
-
-
-# ---------------------------------------------------------------- Float By Stop Size
 
 
 def test_float_by_stop_aims_at_the_stop_semi_diameter():
@@ -123,16 +107,12 @@ def test_float_by_stop_aims_at_the_stop_semi_diameter():
     assert system.aim_target(1.0, 0.0) == (2.5, 0.0)
 
 
-# ---------------------------------------------------------------- 视场渐晕因子
-
-
 @pytest.mark.parametrize("px, py, ex, ey", [
-    (1.0, 0.0, 0.8799254, 0.2138488),   # 偏心 + 压缩 + 旋转 20°
+    (1.0, 0.0, 0.8799254, 0.2138488),
     (0.0, 1.0, 0.0169284, 0.5382505),
-    (0.0, 0.0, 0.2221406, -0.0255652),  # 纯偏心
+    (0.0, 0.0, 0.2221406, -0.0255652),
 ])
 def test_vignetting_factors_map_the_pupil(px, py, ex, ey):
-    """先偏心压缩后旋转：(0.2, −0.1, 0.3, 0.4, 20°) 下的期望值由公式手算，真值比对在 test_case_truth 的 iris_vignetting。"""
     lens = zmx.parse(CASES / "iris.zmx")
     lens.vignetting = [(0.2, -0.1, 0.3, 0.4, 20.0)] * len(lens.fields)
     lens.fields = [(0.0, 0.0, 1.0)]
@@ -151,7 +131,6 @@ def test_vignetting_factors_come_from_the_field_row():
 @pytest.mark.parametrize("name", ["iris", "iris_vignetting", "sequential_opd", "reflective"])
 @pytest.mark.parametrize("wave", [1, 2, 3])
 def test_ad_values_and_derivatives_follow_changed_float_system(name, wave):
-    """覆盖非主波长、表外视场及离开入口参数后的求交值，差分独立走浮点追迹。"""
     lens = BY_NAME[name].lens()
     system = OpticalSystem(lens, wavelength_um=lens.active_wavelengths[wave - 1][0])
     variables = [adtrace.Variable(0, "curvature"), adtrace.Variable(len(system.items) - 2, "thickness")]

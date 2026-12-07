@@ -1,5 +1,3 @@
-"""AGF 全字段读取与按 GCAT 顺序查找；数据只读，保留原目录字段。"""
-
 from __future__ import annotations
 
 import os
@@ -56,7 +54,6 @@ class Glass:
         return self.ed[0]
 
     def index(self, wavelength_um):
-        """参考环境下的相对折射率（目录值）；系统温压由 CatalogGlass.index 处理。"""
         result = dispersion(wavelength_um, self.coef, self.formula, self.nd)
         return -result if self.negative_index else result
 
@@ -96,7 +93,6 @@ def _finish(glass):
 
 
 def _optional_number(token, missing):
-    """OD/MD 这类不参与折射率的字段：占位符（?、_、-）与等级区间（1-2）按缺失处理。"""
     try:
         value = float(token)
     except ValueError:
@@ -105,13 +101,10 @@ def _optional_number(token, missing):
 
 
 def _comment(line):
-    # 按文本模式读入的一行计：最多 140 字符，末位是换行或被终止符覆盖
     return line[3:].replace("\r\n", "\n")[:140][:-1].rstrip("\r\n")
 
 
 def parse_agf(text: str, *, catalog: str = "") -> CatalogDocument:
-    """解析整份目录。参与折射率计算的行（NM/CD/TD/LD/ED）格式无效时只作废该牌号（data_error），
-    不连累同目录的其他牌号；成本、耐候、透过率等行里的占位符按缺失处理。"""
     document = CatalogDocument()
     current = None
     for line_number, line in enumerate(text.splitlines(keepends=True), 1):
@@ -129,7 +122,6 @@ def parse_agf(text: str, *, catalog: str = "") -> CatalogDocument:
                 continue
             try:
                 current = Glass(tokens[1].upper()[:32], int(float(tokens[2])), float(tokens[4]), float(tokens[5]), catalog=catalog,
-                                # 有的厂家（APEL）整行都写成 0.00000000E+00
                                 mil=_optional_number(tokens[3], 0.0), exclude=int(float(tokens[6])) if len(tokens) > 6 else 0,
                                 status=int(float(tokens[7])) if len(tokens) > 7 else 0,
                                 melt_frequency=int(float(tokens[8])) if len(tokens) > 8 else 0)
@@ -160,7 +152,6 @@ def parse_agf(text: str, *, catalog: str = "") -> CatalogDocument:
                 values[i] = _optional_number(token, None)
             current.md = tuple(values)
         elif key in ("IT", "BD"):
-            # 透过率与双折射数据不参与序列追迹；含占位符的行丢弃，不作废牌号
             rows = current.it if key == "IT" else current.bd
             try:
                 row = _float32_row(numbers(3 if key == "IT" else 4))
@@ -195,7 +186,6 @@ def parse_agf(text: str, *, catalog: str = "") -> CatalogDocument:
 
 
 class GlassCatalog:
-    """每个 AGF 只解析一次；同名牌号按镜头 GCAT 顺序查找。"""
 
     def __init__(self, folder: Path | None = None):
         self.folder = Path(folder) if folder else catalog_dir()

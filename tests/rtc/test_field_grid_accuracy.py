@@ -1,5 +1,3 @@
-"""用真机操作数与像面主光线回放网格全精度值及出瞳迭代边界。"""
-
 import gzip
 import json
 from pathlib import Path

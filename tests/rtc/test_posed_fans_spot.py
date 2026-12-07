@@ -1,5 +1,3 @@
-"""回放坐标断点及面倾斜偏心处方的像差扇图和点列。"""
-
 import json
 import re
 from pathlib import Path

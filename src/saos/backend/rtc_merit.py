@@ -1,18 +1,3 @@
-"""rtc 实例的评价函数：OpticStudio 的操作数行格式、.zmx 读写、批量求值、优化向导。
-The rtc instance's merit function: OpticStudio's operand rows, .zmx reading and writing, batched evaluation and the wizard.
-
-行与 OpticStudio 的评价函数编辑器同构：type、params（Int1、Int2、Data1…Data6）、target、weight。.zmx 里每行写成
-``OP Int1 Int2 D1 D2 D3 D4 Target Weight D5 D6``（rtc 的 fixtures/lenses 与 fixtures/rounds 里 OpticStudio 24.1 存盘所见），
-所以 rtc 存盘的镜头在第 4 阶段原样交给 OpticStudio。
-Rows mirror OpticStudio's merit editor; in a .zmx a row is ``OP Int1 Int2 D1 D2 D3 D4 Target Weight D5 D6`` as OpticStudio
-24.1 saves it, so a lens saved on rtc goes to OpticStudio unchanged in stage 4.
-
-评价函数值按 OpticStudio 的定义：MF² = Σ W·(V−T)² / Σ W（W > 0 的行）。边界类操作数（*GT、*LT、MN**、MX**）满足时值等于目标、
-不计入，越界时取实际值。光线类行按 (结构, 波长, 视场) 合并成一次批量追迹。
-The merit value follows OpticStudio: MF² = Σ W·(V−T)² / Σ W over rows with W > 0. Boundary operands take their target
-when met and their actual value otherwise.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -28,11 +13,9 @@ from rtc.analysis import ray_operands
 from saos.backend import rtc_math
 from saos.protocol import ErrorCode, SaosError
 
-# 不参与评价函数值的行
 INERT = frozenset({"BLNK", "DMFS", "USYM"})
 STATE = frozenset({"IMSF", "FDMO", "FDRE", "PRIM"})
 CONTROL = frozenset({"ENDX", "GOTO", "SKIS", "SKIN"})
-# 边界类：(实际值的取法, 方向)；方向 ">" 为下限、"<" 为上限
 VALUE_BOUNDS = {prefix+"VA" for prefix in (*[f"P{i}" for i in range(1, 9)], *[f"I{i}" for i in range(1, 7)], "TC", "XD")
                 if prefix+"VA" in registry.OPERANDS.table()}
 BOUNDARY = {
@@ -50,18 +33,13 @@ BOUNDARY = {
 }
 LENS_DATA = frozenset({"CTVA", "CVVA", "COVA", "PMVA"})
 ARITHMETIC = rtc_math.ARITHMETIC
-# 相对主光线（逐条有定义）与相对质心（按同组行求质心）的像差行
 CHIEF_ABERRATIONS = frozenset({"TRAR", "TRAX", "TRAY", "ANAR", "ANAX", "ANAY", "OPDC"})
 ANGULAR_GROUPS = frozenset({"ANAC", "ANCX", "ANCY"})
 GROUP_ABERRATIONS = ANGULAR_GROUPS | frozenset({"TRAC", "TRCX", "TRCY", "OPDX", "OPDM"})
-# 质心参考的光斑行：OpticStudio 对同一视场的各波长用同一个复色质心（2026-11-14 真机，sequential 上 Spot Radius/X/Y
-# 三种向导：按波长各求质心差到 3.7e-4 mm，改为全部波长的行按行权重求一个质心后差 1e-14 mm）
 SPOT_GROUPS = ANGULAR_GROUPS | frozenset({"TRAC", "TRCX", "TRCY"})
 ABERRATIONS = CHIEF_ABERRATIONS | GROUP_ABERRATIONS
 CONTRAST = frozenset({"MECS", "MECT"})
 WAVEFRONT = frozenset({"OPDC", "OPDX", "OPDM"})
-# 向导：(数据类型, 参考) → 操作数。波前一行照 OpticStudio 24.1 向导实际写出的操作数（2026-11-10 真机逐项枚举）：
-# Chief Ray 写出的是按均值参考的 OPDM，Unreferenced 才是按主光线参考的 OPDC。
 WIZARD_OPERANDS = {
     ("wavefront", "centroid"): ("OPDX",), ("wavefront", "chiefray"): ("OPDM",), ("wavefront", "unreferenced"): ("OPDC",),
     ("spotradius", "centroid"): ("TRAC",), ("spotradius", "chiefray"): ("TRAR",),
@@ -78,7 +56,6 @@ WIZARD_OPERANDS = {
 @dataclass
 class Row:
     type: str
-    # Int1、Int2、Data1…Data6
     params: list[float] = field(default_factory=lambda: [0.0] * 8)
     target: float = 0.0
     weight: float = 0.0
@@ -102,12 +79,10 @@ def _padded(values: list[float]) -> list[float]:
 
 
 def from_specs(specs: list[dict[str, Any]]) -> list[Row]:
-    """saos.ctx.rows.compile_rows 的结果 → 行。/ compile_rows output → rows."""
     return [Row("BLNK") if s["type"] == "OOFF" else Row(s["type"], _padded(s["params"]), float(s["target"]), float(s["weight"])) for s in specs]
 
 
 def from_lens(lens) -> list[Row]:
-    """rtc.zmx.Lens 的 MFE 行（数值列 Int1 Int2 D1–D4 Target Weight D5 D6）→ 行。"""
     out = []
     for k, raw in enumerate(lens.mfe, 1):
         op = raw.op.upper()
@@ -131,7 +106,6 @@ def _num(v: float) -> str:
 
 
 def to_lines(rows: list[Row]) -> list[str]:
-    """行 → .zmx 的 MFE 行（OpticStudio 24.1 存盘的列序）。"""
     out = []
     for r in rows:
         if r.type == "BLNK":
@@ -144,7 +118,6 @@ def to_lines(rows: list[Row]) -> list[str]:
 
 
 def merit_operands() -> frozenset[str]:
-    """rtc 的评价函数能算的全部操作数。/ Every operand rtc's merit function computes."""
     from saos.backend.rtc import RAY_OPERANDS, SYSTEM_OPERANDS
 
     return INERT | CONTROL | STATE | {"CONF", "MCOV", "OOFF", "ASBL", "SABR"} | set(BOUNDARY) | LENS_DATA | ARITHMETIC | ABERRATIONS | CONTRAST | RAY_OPERANDS | (SYSTEM_OPERANDS - {"CEHX", "CEHY"}) | {"TTHI", "TOTR"}
@@ -154,13 +127,8 @@ def unsupported(message: str, rows: list[int] | None = None) -> SaosError:
     return SaosError(ErrorCode.BACKEND_UNSUPPORTED, message, {"rows": rows} if rows else None)
 
 
-# ---- 求值
-
 @dataclass
 class Result:
-    """一次求值：每行的值（边界行满足时为目标）、边界行的实际值（范围类按面列出）、算不出的行。
-    One evaluation: every row's value (a met boundary row reads its target), boundary rows' actual values (per surface
-    for the range kind), and the rows that could not be computed."""
     values: list[float | None]
     actual: dict[int, list[tuple[str, float]]]
     failed: dict[int, str]
@@ -176,7 +144,6 @@ class Segment:
     groups: dict[int, list[int]]
     pupils: dict[tuple, dict]
     wavefront: set[tuple]
-    # 波长 → 这一波长所有视场拼成的一批 (px, py, hx, hy)
     batches: dict[int, tuple[np.ndarray, ...]]
 
 
@@ -214,8 +181,6 @@ def _execution_rows(backend, rows):
 
 
 class Evaluator:
-    """在 RtcBackend 上逐行求值；CONF 行切换后面各行的结构，结束时回到原结构。
-    Evaluates rows on an RtcBackend; a CONF row switches the configuration of the rows after it."""
 
     def __init__(self, backend, rows: list[Row]):
         self.backend = self.source = backend
@@ -224,7 +189,6 @@ class Evaluator:
         self.stateful = any(r.type in STATE for r in rows)
         self.virtual_stop = False
         self.hidden = {i for i, r in enumerate(rows) if r.type == "IMSF"} if self.stateful else set()
-        # 选择中间面时原生逐行贡献仍读该行的目标和权重，总 merit 只计恢复原像面的行。
         self.image_weights = {i: rows[i] for i in self.hidden if rows[i].int1 and rows[i].target and rows[i].weight}
         if self.stateful:
             rows = self.rows = [replace(r, weight=0.) if r.type in STATE and (r.type != "IMSF" or r.int1)
@@ -262,7 +226,6 @@ class Evaluator:
         pupils = {key: {"index": points, "rays": spans[key]} for key, points in wanted.items()}
         return Segment(lo, hi, _groups(rows, lo, hi), pupils, wavefront, batches)
 
-    # 每次求值前检查一遍能不能算，免得优化跑到一半才发现
     @staticmethod
     def execution_rows(backend, rows: list[Row]) -> list[Row]:
         rows = _execution_rows(backend, rows)
@@ -305,11 +268,9 @@ class Evaluator:
         tolerance = {}
         worker = copy.copy(self) if self.stateful else self
         image, fields, primary = None, {}, False
-        # TOLR 的 Data1 = -2 取前面最后一个 CONF 行的结构；前面没有 CONF 时为 1（configurations.json 实测）
         last_conf = 1
         try:
             for segment in self.segments:
-                # PRIM 在这些原生 MFE 行中保留处方的主波长；手册所述动态换波长不适用于它们。
                 if primary:
                     for r in rows[segment.lo:segment.hi]:
                         if r.type not in ARITHMETIC | INERT | LENS_DATA | {"REAY", "REAX", "EFFL", "WFNO", "WLEN", "MCOV", "TOTR"}:
@@ -396,7 +357,6 @@ class Evaluator:
         return trial, virtual_stop
 
     def _segment(self, rows, segment, values, actual, failed, tolerance, last_conf) -> None:
-        """一个结构内的一段行：先把光线类行按 (波长, 视场) 合并追迹，再逐行求值。"""
         from saos.backend.rtc import RAY_OPERANDS
 
         if self.virtual_stop:
@@ -502,7 +462,6 @@ class Evaluator:
                 else:
                     values[k] = float(self.backend.operand(r.type, r.int1, r.int2, r.data))
                     if r.type in ("DXDX", "DXDY", "DYDX", "DYDY") and 0 < abs(values[k]) < .01:
-                        # 原生 ±0.001 瞳坐标差分与 rtc 最差相差 8.44e-12 镜头单位，接近零时相对精度不足。
                         raise unsupported(f"row {k+1} {r.type}: ray-fan slope falls below the measured "
                                           "0.01 lens-unit range for 1e-9 relative accuracy", [k+1])
             except SaosError as exc:
@@ -515,10 +474,8 @@ class Evaluator:
                 failed[k] = f"{r.type} is not finite"
                 values[k] = None
 
-    # ---- 光线
 
     def _traces(self, segment) -> dict[tuple, dict[str, Any]]:
-        """(波长, Hx, Hy) → 这一视场所需全部光瞳点的追迹结果（像面坐标、OPD）。"""
         from rtc.psf import opd_from_trace, reference_sphere
         from rtc.trace import trace
 
@@ -530,8 +487,6 @@ class Evaluator:
         spheres: dict[tuple, Any] = {}
 
         def primary_chief(hx: float, hy: float):
-            """主波长主光线在这一视场的 (像面 x, y, l, m, 是否到达像面, 追迹块)。OpticStudio 的 TRAR/TRAX/TRAY 和 OPD 行在
-            非主波长上仍以它为参考（2026-11-10 真机；用本波长主光线时 TRAR 差 1.4e-4 mm、OPDC 差 1.2e-2 个波）。"""
             if (hx, hy) not in chiefs:
                 system = backend._system(primary)
                 rays = segment.pupils.get((primary, hx, hy))
@@ -543,7 +498,6 @@ class Evaluator:
             return chiefs[hx, hy]
 
         def primary_sphere(hx: float, hy: float):
-            """只有波前行需要主波长参考球；出瞳探针追不到像面时返回原因，由波前行报失败。"""
             if (hx, hy) not in spheres:
                 try:
                     spheres[hx, hy] = reference_sphere(backend._system(primary), primary_chief(hx, hy)[-1], 0)
@@ -588,7 +542,6 @@ class Evaluator:
         return out
 
     def _contrast(self, rows, segment):
-        """Moore–Elliott 对比度：各波长与视场的四条瞳缘光线决定两方向的剪切量，同组两套光瞳点一起追。"""
         from rtc.psf import opd_from_trace, reference_sphere
         from rtc.trace import trace
 
@@ -659,11 +612,9 @@ class Evaluator:
             if r.type in ("TRAR", "TRAC", "ANAC", "ANAR"):
                 return math.hypot(dx, dy)
             return float(dx if r.type.endswith(("X", "D")) else dy)
-        # OpticStudio 的倾斜在像方方向余弦上拟合，各波长共用，piston 逐波长扣除。
         a, bx, by = ref
         return float(entry["opd"][i] - (a + bx * entry["l"][i] + by * entry["m"][i]))
 
-    # ---- 镜头数据
 
     def _lens_data(self, kind: str, r: Row) -> float:
         backend = self.backend
@@ -717,7 +668,6 @@ class Evaluator:
 
 
 def _groups(rows, lo, hi) -> dict[int, list[int]]:
-    """同视场的连续参考行分组；OPDM 独立使用各波长的均值，其他参考跨波长。"""
     out: dict[int, list[int]] = {}
     current: list[int] = []
     for k in range(lo, hi):
@@ -735,7 +685,6 @@ def _groups(rows, lo, hi) -> dict[int, list[int]]:
 
 
 def _group_reference(rows, group: list[int], entry, kind: str, entry_of=None):
-    """同视场的加权质心或波前参考。不同波长各去均值，倾斜共用方向余弦的加权中心。"""
     spans = kind != "OPDM" and entry_of is not None
     cache = (entry_of(group[0]) if spans else entry).setdefault("refs", {})
     key = (kind, group[0])
@@ -791,8 +740,6 @@ def _group_reference(rows, group: list[int], entry, kind: str, entry_of=None):
 
 
 def merit_value(rows: list[Row], values: list[float | None]) -> tuple[float, list[float]]:
-    """OpticStudio 的评价函数值与各行贡献（%）；有正权重的行算不出时为 inf。
-    OpticStudio's merit value and each row's contribution (%); inf when a row with positive weight has no value."""
     total_w, total = 0.0, 0.0
     parts = [0.0] * len(rows)
     for k, r in enumerate(rows):
@@ -809,8 +756,6 @@ def merit_value(rows: list[Row], values: list[float | None]) -> tuple[float, lis
     contributions = [100.0 * p / total if total > 0 else 0.0 for p in parts]
     return math.sqrt(total / total_w), contributions
 
-
-# ---- 优化向导
 
 def _pupil_grid(rings, arms, grid, obscuration, ptv, axial, symmetric):
     if grid:
@@ -854,7 +799,6 @@ def _wizard_bounds(lens, bounds):
 
 
 def wizard_rows(lens, settings: dict[str, Any], *, glasses=None) -> list[Row]:
-    """按 OpticStudio 序列向导生成各结构的边界与光瞳采样行。GQ 使用环臂积分，RA 使用单元格中心并可删去渐晕光线。"""
     if settings.get("criterion") == "as_built":
         from .rtc_desens import wizard
 

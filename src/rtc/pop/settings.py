@@ -1,5 +1,3 @@
-"""物理光学传播设置。所有长度为 mm，发散半角为度。"""
-
 import math
 import operator
 from dataclasses import dataclass
@@ -8,14 +6,6 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class PopSettings:
-    """sampling、width、waist 和 Jones 分量按 X、Y 排列。width=None 自动计算采样宽度。
-
-    polarization 打开时，jones 省略则使用镜头的已指定偏振态。
-    parameters 沿用各输入束的 OpticStudio 参数顺序，GaussianWaist 省略参数时取 waist。
-    File 输入由 beam_file 指定，未给归一化量时沿用文件功率及偏振分量。
-    peak_irradiance 按采样峰值归一化，input_power 按总功率归一化；两者均省略时峰值为 1。
-    Multimode 通过 multimode_lines 接收 ZMM 指令。Laguerre 采用随软件发布的 Laguerre beam 模式。
-    """
 
     start: int = 1
     end: int | None = None

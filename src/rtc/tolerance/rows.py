@@ -1,5 +1,3 @@
-"""公差编辑器的原生行，保留未知操作数与文件尾部字段。"""
-
 from dataclasses import dataclass, field, replace
 import math
 import re

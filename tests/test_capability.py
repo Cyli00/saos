@@ -1,5 +1,3 @@
-"""saos backends 的离线回归：能力表说的要和 rtc 后端实际做的一致，镜头判定要和后台进程的路由一致。不开 OpticStudio。"""
-
 from __future__ import annotations
 
 import json
@@ -47,7 +45,6 @@ def test_the_table_covers_every_choice_a_prescription_offers(table):
     for group in PROBED:
         for name, entry in listed[group].items():
             assert entry["status"] in capability.STATUS, (group, name)
-            # 没对上或拒绝的都要说原因，agent 才知道换什么
             assert (entry["status"] == "reconciled") == ("why" not in entry) or group in ("measurements", "analyses"), (group, name)
 
 
@@ -64,7 +61,6 @@ def test_the_table_says_what_the_backend_does(table):
     assert all(status["analyses"][name] == "reconciled" for name in ("FftMtf", "WavefrontMap"))
     assert all(status["analyses"][name] == "unreconciled" for name in (
         "ZernikeStandardCoefficients", "ZernikeFringeCoefficients", "ZernikeAnnularCoefficients", "ZernikeCoefficientsVsField"))
-    # 表里拒绝的每一项，带它的镜头后台进程都不在 rtc 上建
     probes = capability._probes()
     for group, items in probes.items():
         for name, change in items.items():
@@ -105,8 +101,6 @@ def test_afocal_aperture_survives_native_round_trip(tmp_path, setting, expected)
 
 
 def _built_on(raw: dict, name: str = "route") -> tuple[str, dict | None]:
-    """auto 后台进程把这份处方建在哪个后端上，以及切换说明；OpticStudio 的位置放一个 rtc 替身，看的是路由。
-    Where an auto daemon builds this prescription, and the switch note; an rtc stand-in takes OpticStudio's place."""
     backend = RtcBackend(None, standalone=True)
     daemon = Daemon(backend, backend.identity(), lambda: (RtcBackend(None, standalone=True), {"backend": "zos"}))
     job = jobs.create_job(name)
@@ -116,7 +110,6 @@ def _built_on(raw: dict, name: str = "route") -> tuple[str, dict | None]:
 
 def test_the_daemon_keeps_off_rtc_what_only_the_built_system_refuses(saos_home):
     aspheric_mirror = _probe(capability._mirror("OddAsphere"))
-    # 处方转换本身接受它，拒绝出在建系统时
     rtc_lens.from_prescription(prescription.normalize(aspheric_mirror))
     active, switch = _built_on(aspheric_mirror)
     assert active == "zos" and "mirror" in switch["reason"]
@@ -145,7 +138,6 @@ def test_a_merit_row_rtc_lacks_is_named(tmp_path):
     backend.merit_add([{"type": "EFFL", "int1": 0, "int2": 1, "target": 50, "weight": 1}])
     path = tmp_path / "probe.zmx"
     backend.save_as(path)
-    # 把存盘的评价函数行换成 rtc 不算的操作数，相当于一份在 OpticStudio 里写了 MSWA 的镜头
     text = path.read_bytes().decode("utf-16")
     assert text.count("EFFL") == 1
     path.write_bytes(text.replace("EFFL", "MSWA").encode("utf-16"))
@@ -200,7 +192,6 @@ ROTATIONAL_OPERANDS = ["ASTI", "COMA", "DIST", "FCUR", "OSCD", "POWF", "POWP", "
     for name, extra in (("piA-r012", ["CODA"]), ("piB-r007", ["FICL", "GAOI", "GPIM", "GPRT", "GPRX", "GPRY"]), ("codex-r017", ["CODA"]))
 ] + [(CASES / "sequential.zmx", ["FICP"])])
 def test_a_lens_verdict_names_the_operands_rtc_refuses_on_it(path, refused):
-    # 能力表按探针镜头判；双锥面、环面、理想透镜上 Seidel 各项会被拒，--lens 要当场说出来，measure 实际也拒
     from saos import measure
 
     verdict = capability.lens(path)

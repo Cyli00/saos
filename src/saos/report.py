@@ -1,11 +1,3 @@
-"""交付报告：由任务目录中的需求和 ledger 生成单文件 HTML（给用户看）。
-
-    saos report --job J [--lang zh|en]     # 写到任务的 report/index.html
-
-语言按 i18n.resolve 选择：--lang > 需求的 lang > SAOS_LANG > 系统界面语言。
-只读取已有记录，不重新计算，也不连接 OpticStudio；所有数值都能追溯到 ledger、analyses/、scripts/。
-"""
-
 from __future__ import annotations
 
 import json
@@ -17,7 +9,6 @@ from typing import Any
 from saos import demand, i18n, jobs, ledger
 from saos.protocol import ErrorCode, SaosError, write_json, write_text
 
-# 每条文本为 (中文, 英文)，带 {name} 的按 str.format 填参数
 TEXT: dict[str, tuple[str, str]] = {
     "status.achieved": ("达成", "Achieved"),
     "status.exhausted": ("无法再优化", "Cannot improve further"),
@@ -203,7 +194,6 @@ class Tr:
         return text
 
 
-# 纸面风格（2026-11-03 用户决定：报告用纸面模板，第 1 页一页总览）；完整记录沿用同一套颜色
 CSS = """
 :root{--bg:#f4f1ea;--fg:#1d1c1a;--muted:#57524a;--line:#d8d1c3;--card:#fbf9f4;--ok:#3f7a57;--bad:#b5432d;--warn:#a07a3c;--accent:#a07a3c;}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,"Microsoft YaHei","PingFang SC",sans-serif}
@@ -218,7 +208,6 @@ blockquote{margin:8px 0;padding:8px 12px;border-left:3px solid var(--accent);bac
 svg .dot{fill:var(--accent)}svg .dot.ok{fill:var(--ok)}svg .dot.inf{fill:var(--bg);stroke:var(--bad);stroke-width:2}img{max-width:100%;border:1px solid var(--line);border-radius:6px}
 """
 
-# 屏幕上一次只看一页：默认第 1 页（按窗口等比缩放，不上下滚动），#full 时看完整记录；打印时两页都出，第 1 页 A3 横向
 PAGES_CSS = """
 body{background:#e7e2d7}
 nav.pages{position:fixed;left:14px;top:8px;z-index:5;display:flex;gap:6px}
@@ -270,10 +259,8 @@ def goal_text(goal: dict[str, Any] | None, t: Tr) -> str:
 
 
 def gap_text(goal: dict[str, Any] | None, value: float | None, t: Tr) -> str:
-    """差多少：用目标本身的单位写出超出达标线的量。"""
     if not goal or value is None:
         return t("no_value") if goal else "—"
-    # 只在判定为未达标时调用（判定带容差）；这里只把超出量写出来
     excess = demand.excess(goal, value)
     return t("met") if excess <= 0 else t("over", gap=fmt(excess))
 
@@ -294,7 +281,6 @@ def evidence_text(item: dict[str, Any], t: Tr) -> str:
 
 
 def chart(rounds: list[dict[str, Any]], t: Tr) -> str:
-    """目标差距 G 随轮次的折线；G = ∞（无有效值）的轮次画在顶部单独的一条带里，空心点，不和有限值混在同一高度。"""
     if not rounds:
         return ""
     width, height, left, bottom, top, band = 760, 240, 52, 34, 14, 22
@@ -303,7 +289,6 @@ def chart(rounds: list[dict[str, Any]], t: Tr) -> str:
     peak = peak if peak > 0 else 1.0
     n = max(len(rounds) - 1, 1)
     has_inf = len(finite) < len(rounds)
-    # 有 ∞ 时顶部留出一条带
     low = top + (band if has_inf else 0)
 
     def x(k: int) -> float:
@@ -343,9 +328,6 @@ def chart(rounds: list[dict[str, Any]], t: Tr) -> str:
 
 
 def autonomy_items(job: jobs.Job, confirmed: dict[str, Any] | None, decision: dict[str, Any]) -> list[dict[str, Any]]:
-    """agent 自行做出的决定（via=auto）：需求确认、各次模型确认、停止，以及确认时依据只是 agent 假设的界限。
-    Decisions the agent took alone (via=auto): the demand confirmation, each model approval, a stop, and the limits that
-    rested only on an agent assumption when the demand was confirmed."""
     from saos import model_gate
 
     out: list[dict[str, Any]] = []
@@ -383,7 +365,6 @@ def autonomy_section(data: dict[str, Any], t: Tr) -> str:
 
 
 def judgement(decision: dict[str, Any], stop: dict[str, Any], t: Tr) -> str:
-    """ledger 的 reason 是给 agent 看的英文，报告里按状态重写。"""
     status = decision["status"]
     if status == "achieved":
         return t("judge.achieved", n=decision["round"])
@@ -405,11 +386,9 @@ def judgement(decision: dict[str, Any], stop: dict[str, Any], t: Tr) -> str:
 def build(job: jobs.Job) -> dict[str, Any]:
     d = demand.load_job(job.root)
     jobs.require_zos_history(job.root)
-    # 报告只引用完好的证据：封存过的文件被改动或删除时拒绝生成
     problems = job.verify_seals()
     if problems:
         raise SaosError(ErrorCode.EVIDENCE_TAMPERED, f"{len(problems)} sealed evidence file(s) were changed or deleted; see details", {"problems": problems[:50]})
-    # 版本哈希用需求文件原样的停止规则（不含阶段覆盖的 max_rounds），与判定和记录时一致
     stored = demand.load_job(job.root)
     rounds = ledger.load(job.root / ledger.LEDGER_FILE, stored)
     if not rounds:
@@ -419,34 +398,28 @@ def build(job: jobs.Job) -> dict[str, Any]:
         raise SaosError(ErrorCode.SPEC_CHANGED, "no round matches the current demand and check scripts; record a new round before reporting")
     decision = ledger.decide(rounds, d["stop"], ledger.stop_for(job.root, current[0], stored), ledger.ruled_out_for(job.root, current[0], stored))
     rounds = ledger.current_window(rounds)
-    # 用户停止时照常交付：被复测轮次已换成 OpticStudio 的数
     failed = ledger.confirmation_failure(rounds)
     if failed is not None and decision["status"] != "stopped":
         raise SaosError(ErrorCode.BAD_ARGS, f"OpticStudio disagreed with rtc on round {failed['round']}; "
                         "return to design and record a new round before reporting")
-    # 只交付不含模型玻璃、满足硬条件的轮次；都不满足时取最好的一轮并标明不可交付
     deliver = ledger.deliver_round(rounds)
     if not ledger.confirmed(deliver):
-        # rtc 轮次要先在 OpticStudio 上复测，报告只用 OpticStudio 的数
         raise SaosError(ErrorCode.BAD_ARGS, f"round {deliver['round']} was measured on rtc; re-measure it on an OpticStudio instance with "
                         f"saos round --confirm --of {deliver['round']} before reporting", {"round": deliver["round"], "backend": "rtc"})
     eval_file = job.root / deliver["evaluation"]
     if not eval_file.is_file():
         raise SaosError(ErrorCode.FILE_NOT_FOUND, f"missing evaluation for round {deliver['round']}")
     evaluation = json.loads(eval_file.read_text(encoding="utf-8"))
-    # 交付这一轮是哪个后端算的；Optiland 之前的记录没有 backend，都是 OpticStudio 算的
     env = evaluation.get("environment") or {}
     backend = {"name": env.get("backend") or "zos", "version": env.get("backend_version") or env.get("opticstudio")}
     if backend["name"] not in ("zos", "fake"):
         raise SaosError(ErrorCode.BAD_ARGS, "a report requires OpticStudio measurements; rebuild legacy lenses in a new job and measure again")
-    # 文字部分（总结、待确认问题）取当前文件；三类条目取这一轮实际判定时的版本，两者内容哈希相同
     shown = {**evaluation["demand"], "summary": d["summary"], "open_questions": d.get("open_questions") or [], "lang": d.get("lang"), "stop": d["stop"]}
     from saos import milestones
 
     from saos import model_gate, report_sheet
 
     confirmed = demand.confirmation_for(job.root, demand.digest(stored), stored)
-    # 第 1 页签署栏用交付镜头所依据的那次模型确认；记录里找不到时取最近一次
     approvals = model_gate.approvals(job)
     approval = next((a for a in reversed(approvals) if deliver.get("model") and a.get("model") == deliver.get("model")), approvals[-1] if approvals else None)
     return {"milestones": milestones.elapsed(job), "demand": shown, "confirmed": confirmed, "rounds": rounds, "decision": decision,
@@ -466,8 +439,6 @@ def milestones_section(data: dict, t: Tr) -> str:
 
 
 def latest_tolerance(job: jobs.Job, deliver: dict[str, Any]) -> dict[str, Any] | None:
-    """最近一次完成的公差扫描，并判断它做的镜头与交付轮次的镜头文件是否相同（按内容哈希）。
-    The latest finished tolerance scan, and whether its lens is the delivered round's lens file (by content hash)."""
     import hashlib
 
     root = job.root / "scans"
@@ -511,7 +482,6 @@ def tolerance_section(tol: dict[str, Any] | None, deliver: dict[str, Any], t: Tr
 
 
 def headline(status: str, deliver: dict[str, Any], blocked: bool | None) -> str:
-    """报告开头那一行：交付、目前最好、不可交付或没有有效设计。"""
     if not math.isfinite(deliver["shortfall"]):
         return "no_valid"
     if blocked:
@@ -524,7 +494,6 @@ def header_row(spec: str) -> str:
 
 
 def kind_note(item: dict[str, Any], t: Tr) -> str:
-    """目标的来源和权重（只对计入 G 的目标显示权重）。"""
     if item.get("origin") is None:
         return ""
     origin = t("origin." + item["origin"])
@@ -533,7 +502,6 @@ def kind_note(item: dict[str, Any], t: Tr) -> str:
 
 
 def demand_section(h: dict[str, Any], t: Tr) -> str:
-    """需求：访谈总结、已知常量、可调变量、待确认问题；目标在逐项结果表里。"""
     summary = e(h.get("summary", "")).replace("\n", "<br>")
     parts = [f"<h3>{t('h.summary')}</h3><blockquote>{summary}</blockquote>"]
     constants = h.get("constants") or []
@@ -567,7 +535,6 @@ def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
         goal = item.get("goal")
         preference = goal is None
         mark = "—" if preference else (f'<span class="pass">{t("met")}</span>' if item.get("passed") else f'<span class="fail">{t("unmet")}</span>')
-        # 达标与否以判定结果为准（含容差），差多少只对未达标的项写出
         gap = "—" if preference else t("met") if item.get("passed") else gap_text(goal, item.get("value"), t)
         line = goal_text(goal, t) if goal else ""
         if item.get("direction"):
@@ -598,7 +565,6 @@ def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
     elif confirmed.get("via") == "window":
         confirmed_text = t("confirmed.note", quote=e(confirmed.get("quote"))) if confirmed.get("quote") else t("confirmed.window")
     else:
-        # 没有 via 的旧记录都来自命令行
         confirmed_text = t("confirmed", quote=e(confirmed.get("quote", "")))
     demand_html = demand_section(h, t)
     evidence = []
@@ -618,7 +584,6 @@ def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
     if data.get("blocked"):
         if deliver.get("measurement_errors"):
             text = t("blocked.errors", ids=e(", ".join(deliver["measurement_errors"])))
-        # 交叠也计入 hard_failing，先给出交叠的具体位置
         elif deliver.get("parts_clash"):
             clash = deliver["parts_clash"]
             what = [f"{a}–{b}" for a, b in (c["surfaces"] for c in clash.get("crossings") or [])]
@@ -639,7 +604,6 @@ def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
             if m.get("status"):
                 source += t("mat.obsolete") if m["status"] == "Obsolete" else t("mat.status", status=m["status"])
         n = " / ".join(f"{v:.6f}" for v in m.get("n") or [])
-        # 非序列系统的材料按物体号记
         place = m["surface"] if "surface" in m else m.get("object")
         if place in (deliver.get("environment") or []):
             source += t("mat.env")
@@ -652,7 +616,6 @@ def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
                  if mat_rows else f"<p>{t('none')}</p>") + model_line
     from saos import report_sheet
 
-    # 第 1 页的判定表与第 2 页逐项结果同一套结论（含容差）
     judged = []
     for item in data["items"]:
         goal = item.get("goal")
@@ -707,7 +670,6 @@ def _latest_screening(job: jobs.Job) -> tuple[str, list[dict[str, Any]]] | None:
 
 
 def _write_no_design(job: jobs.Job, stop: dict[str, Any], lang: str | None) -> dict[str, Any]:
-    """停在第一轮之前的报告：没有镜头可交付，只写需求、理由和初筛。/ The report of a stop before any round: no lens, only the demand, the reason and the screening."""
     d = demand.load_job(job.root)
     problems = job.verify_seals()
     if problems:
@@ -766,7 +728,6 @@ def write(job: jobs.Job, lang: str | None = None) -> dict[str, Any]:
     if milestone.get("to_first_report_s") is None and start is not None:
         milestone["to_first_report_s"] = max(0.0, datetime.fromisoformat(generated_at).timestamp() - start)
     html = render(job, data, chosen)
-    # 每次生成都留一份编号副本并封存；index.html 始终是最新一份
     archived = folder / f"{jobs.next_archive_number(folder):03d}-r{data['deliver']['round']:03d}-{data['decision']['status']}.html"
     write_text(archived, html)
     job.seal(archived)
@@ -774,8 +735,6 @@ def write(job: jobs.Job, lang: str | None = None) -> dict[str, Any]:
     write_text(out, html)
     shown = data["deliver"]
     kind = headline(data["decision"]["status"], shown, data.get("blocked"))
-    # deliver 只放可以交付的镜头；没有有效设计或最好一轮不可交付时为 None，那一轮放在 diagnostic 里供诊断，
-    # 免得读 JSON 的一方把失败的候选当成交付
     deliverable = kind in ("deliver", "best_so_far")
     result = {
         "archived": archived.relative_to(job.root).as_posix(),

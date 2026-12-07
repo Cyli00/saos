@@ -1,5 +1,3 @@
-"""双反射鬼像操作数。光线量按生成的折返镜头求值，忽略光阑渐晕的标记。"""
-
 import math
 from functools import partial
 
@@ -14,7 +12,6 @@ from .ghost import ghost_path, ghost_surfaces
 
 
 def ray_path(system, first, second):
-    """按评价函数的面号展开光路；原第二面为反射镜时，路径停在返程的首面。"""
     if any(i.type == "NONSEQCO" for i in system.items):
         raise NotImplementedError("ghost operands require a sequential lens")
     valid = ghost_surfaces(system)
@@ -40,7 +37,6 @@ def _image_metric(system, mode):
 
 
 def strongest_ghost(nominal, first, second, mode):
-    """返回 GPIM 所选的折返系统和操作数值，可用 −1 搜索全部候选面。"""
     if mode not in (0, 1, 2):
         raise ValueError("GPIM mode must be 0, 1 or 2")
     first = first or 2
@@ -63,7 +59,6 @@ def _gpim(request):
 
 
 def incidence_index(path, selector):
-    """把 GAOI 的原面号或负的展开面号换成数组下标。"""
     n = len(path.system.items)
     if selector < 0:
         k = min(n, -selector)-1
@@ -89,7 +84,6 @@ def _aoi(path, rays, direction, selector):
 
 
 def axial_compression(system, hx, hy):
-    """求无遮挡圆瞳在轴上通过全部表面的原生量化压缩值。"""
     if (hx != 0. or hy != 0. or system.has_pose
             or not any(x == y == 0. for x, y, _ in system.lens.fields)
             or any(it.type not in ("STANDARD", "EVENASPH") or it.surface.aperture_code not in (0, 1)
@@ -105,7 +99,6 @@ def axial_compression(system, hx, hy):
         return 0.
     if not passes(0.):
         raise NotImplementedError("the axial ghost chief ray misses an aperture")
-    # 真机轴上压缩量是 19 次二分后区间中点的 1.0001 倍。
     low, high = 0., 1.
     for _ in range(19):
         middle = (low + high) / 2.

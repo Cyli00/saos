@@ -1,9 +1,3 @@
-"""iris、reflective 的变体定义，录真值的 tests/record_truth.py 和离线的 tests/rtc/test_case_truth.py 共用。
-
-每个变体是基础处方的副本加一处改动，各自要验证的项写在它的 serves 里。
-基础版的 .zmx 在 tests/fixtures/cases/，变体的 .zmx 和所有读数在 truth.json，一个变体一行。
-"""
-
 from __future__ import annotations
 
 import copy
@@ -18,7 +12,6 @@ from rtc import zmx
 CASES = Path(__file__).parent / "fixtures" / "cases"
 TRUTH_FILE = CASES / "truth.json"
 
-# 用于手写渐晕因子：偏心、压缩和旋转都不为零，方向错了结果就变
 HANDWRITTEN_VIGNETTING = {"vdx": [0.06, 0.04, 0.0, -0.05], "vdy": [0.0, -0.03, 0.02, 0.03],
                           "vcx": [0.10, 0.12, 0.15, 0.08], "vcy": [0.08, 0.10, 0.12, 0.14],
                           "van": [0.0, 3.0, 6.0, -4.0]}
@@ -45,7 +38,6 @@ def save_truth(name: str, data: dict[str, Any]) -> None:
 
 
 def pupil_grid(n: int) -> list[tuple[float, float]]:
-    """单位圆内的 n×n 方格光瞳点。"""
     if n < 2:
         return [(0.0, 0.0)]
     axis = [-1.0 + 2.0 * k / (n - 1) for k in range(n)]
@@ -62,19 +54,12 @@ class Variant:
     case: str
     serves: str
     edit: Callable[[dict[str, Any]], None] | None = None
-    #: 建好镜头后在 OpticStudio 上再做的事，比如 Set Vignetting
     after: Callable[[Any], None] | None = None
-    #: "all" 所有波长，"primary" 只录主波长，"none" 不录光线
     waves: str = "primary"
-    #: 只录这些视场（下标），None 表示全部
     fields: tuple[int, ...] | None = None
-    #: 点名的光线 (hx, hy, px, py)，归入常规比对
     named: tuple[tuple[float, float, float, float], ...] = ()
-    #: 表外视场 (hx, hy)，真值单独存放，R6 才比
     off_table: tuple[tuple[float, float], ...] = ()
-    #: 方位角扫描的光瞳半径，用来定蜘蛛臂的方向
     ring: float | None = None
-    #: 录 OPDC、OPDX 和 RMS 波前
     opd: bool = False
 
     def prescription(self) -> dict[str, Any]:
@@ -101,7 +86,6 @@ def _image_f_number(raw):
 
 def _iris_stop_front(raw):
     _real(raw)
-    # 光阑前移后，矩形孔离光阑太远，离轴光束全被它挡住，这个变体只看瞄准，去掉它
     raw["surfaces"][6].pop("aperture")
     raw["surfaces"][5].pop("stop")
     raw["surfaces"][5].pop("semi_diameter")
@@ -125,7 +109,6 @@ def _iris_vignetting(raw):
 
 
 def _iris_added_aperture(aperture):
-    """在光阑和矩形孔之间的空气里加一个平面，带要验证的孔径。"""
     def edit(raw):
         raw["surfaces"][5]["thickness"] = 1.5
         raw["surfaces"].insert(6, {"radius": "inf", "thickness": 1.5, "aperture": dict(aperture), "comment": "aperture under test"})
@@ -133,7 +116,6 @@ def _iris_added_aperture(aperture):
 
 
 def _floating_stop(zos):
-    # 处方写不了浮动孔径，只能在 OpticStudio 上设
     row = zos.system.LDE.GetSurfaceAt(6)
     kind = zos.zosapi().Editors.LDE.SurfaceApertureTypes.FloatingAperture
     if not row.ApertureData.ChangeApertureTypeSettings(row.ApertureData.CreateApertureTypeSettings(kind)):
@@ -194,7 +176,6 @@ def _reflective_one_mirror_paraxial(raw):
 
 
 _AXIAL_AND_EDGE = (0, 2)
-# 前两点排除插值；(0.26, 0.72) 和 (1, 0) 上欧氏与曼哈顿距离的最近行不同，用来定距离度量
 OFF_TABLE = ((0.0, 0.7), (0.5, 0.0), (0.26, 0.72), (1.0, 0.0))
 _APERTURES = {
     "rect_obscuration": {"type": "rectangular_obscuration", "x_half": 0.8, "y_half": 0.6},
@@ -205,25 +186,19 @@ _APERTURES = {
 }
 
 ALL: list[Variant] = [
-    # ---- 基础版
     Variant("iris", "iris", "A1、A2、渐晕码、R5（fast 开）", waves="all"),
     Variant("iris_floating", "iris", "浮动孔径（类型码 10）", after=_floating_stop),
     Variant("reflective", "reflective", "B、遮挡、穿过主镜孔、R8 的环形光瞳", waves="all", opd=True),
-    # ---- R1
     Variant("iris_real", "iris", "R1", _real),
     Variant("iris_stop_front", "iris", "R1", _iris_stop_front),
-    # ---- R2：改半口径后系统孔径要跟着变
     Variant("iris_semi_2", "iris", "R2", _iris_semi(2.0)),
-    # ---- R5：挡光、渐晕因子、取样、余量分开；余量的两项各单独一版，同时给的一版定次序
     Variant("iris_no_apertures", "iris", "R5", _iris_no_apertures),
     Variant("iris_fast_off", "iris", "R5", after=_semi_setting(fast=False), waves="none"),
     Variant("iris_margin_percent", "iris", "R5", after=_semi_setting(percent=10.0), waves="none"),
     Variant("iris_margin_mm", "iris", "R5", after=_semi_setting(margin=0.5), waves="none"),
     Variant("iris_margin_both", "iris", "R5", after=_semi_setting(margin=0.5, percent=10.0), waves="none"),
-    # ---- R6
     Variant("iris_set_vignetting", "iris", "R6", after=_set_vignetting, off_table=OFF_TABLE),
     Variant("iris_vignetting", "iris", "R5、R6", _iris_vignetting, off_table=OFF_TABLE),
-    # ---- R7
     Variant("reflective_real", "reflective", "R7", _real),
     Variant("reflective_stop_on_secondary", "reflective", "R7", _reflective_stop_on_secondary),
     Variant("reflective_stop_on_secondary_real", "reflective", "R7",
@@ -233,14 +208,11 @@ ALL: list[Variant] = [
     Variant("reflective_toroidal", "reflective", "R7", _reflective_toroidal),
     Variant("reflective_paraxial_after", "reflective", "R7", _reflective_paraxial_after),
     Variant("reflective_one_mirror_paraxial", "reflective", "R7", _reflective_one_mirror_paraxial),
-    # ---- 奇数次反射、R8
     Variant("reflective_one_mirror", "reflective", "奇数次反射、R8", _reflective_one_mirror, opd=True),
     Variant("reflective_no_obscuration", "reflective", "R8", _reflective_no_obscuration, opd=True),
     Variant("sequential_opd", "sequential", "R8：第 1 面弯曲的折射系统", opd=True),
-    # ---- 像方 F/#：入瞳直径 = EFL / F#，随结构变
     Variant("sequential_fno", "sequential", "像方 F/#", _image_f_number, waves="all"),
     Variant("sequential_fno_real", "sequential", "像方 F/#、实际瞄准", lambda raw: (_image_f_number(raw), _real(raw)), waves="all"),
-    # ---- R3：每种孔径有无偏心各一版
     *[Variant(f"iris_{key}", "iris", "R3", _iris_added_aperture(ap), fields=_AXIAL_AND_EDGE, ring=0.7 if key == "spider" else None)
       for key, ap in _APERTURES.items()],
     *[Variant(f"iris_{key}_decentred", "iris", "R3", _iris_added_aperture({**ap, "x_decenter": 0.3, "y_decenter": -0.2}),

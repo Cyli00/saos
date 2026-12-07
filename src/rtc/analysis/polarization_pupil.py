@@ -1,5 +1,3 @@
-"""逐光瞳点的偏振椭圆、Jones 瞳与极分解；视场和光瞳坐标均归一化。"""
-
 from dataclasses import dataclass
 
 import numpy as np
@@ -20,7 +18,6 @@ class PupilMap:
 
 
 def pupil_map(system, px, py, hx=0., hy=0., *, surface=-1, polarization=None, catalog=None):
-    """指定 Jones 态在局部 xy 上的投影；强度由投影的横向分量计算。surface 是从零起的 RayBlock 面列。"""
     result = polarization_trace(system, px, py, hx, hy, catalog=catalog, polarization=polarization)
     x, y = result.field[:, surface, :2].T
     major, minor, angle = result.ellipse(surface)
@@ -40,11 +37,6 @@ class JonesPupil:
 
 
 def jones_pupil(system, px, py, hx=0., hy=0., *, surface=-1, catalog=None):
-    """两种单位输入对应的局部三维复场，另在出射面按同一轴参考投影为 2×2 Jones 矩阵。
-
-    二向衰减用主强度透过率的差与和之比，延迟为极分解酉矩阵的本征相位差（0–180 度）。
-    退化通道的延迟无定义，返回 NaN。近法向各向异性膜的基底依赖实际入射态，无单一线性算子。
-    """
     result = polarization_trace(system, px, py, hx, hy, catalog=catalog)
     i = result.rays.surface_index[surface]
     valid = ((result.rays.error == 0) | (abs(result.rays.error) > i)) & ((result.rays.vig == 0) | (result.rays.vig > i))

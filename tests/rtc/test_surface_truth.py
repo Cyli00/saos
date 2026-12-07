@@ -1,5 +1,3 @@
-"""从 OpticStudio 存盘回放面形、实际光线和近轴量，并沿相同的光路做中心差分。"""
-
 import json
 from pathlib import Path
 

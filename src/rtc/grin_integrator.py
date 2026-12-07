@@ -1,5 +1,3 @@
-"""梯度介质的光动量积分及带符号光程。步进坐标均相对于介质入口。"""
-
 import numpy as np
 from numba import njit
 
@@ -10,7 +8,6 @@ _JIT = dict(cache=True, error_model="numpy", nogil=True)
 
 @njit(**_JIT)
 def _advance(p, x, y, z, px, py, pz, h, field):
-    """Sharma 四阶步，光程使用 n² 在两端的值和导数作 Hermite 积分。"""
     ni, nx, ny, nz = field(p, x, y, z)
     ax, ay, az = ni*nx, ni*ny, ni*nz
     half = h/2.
@@ -74,7 +71,6 @@ def _to_plane(p, x, y, z, l, m, n, target, controlled, field):
             done = abs((target-z).real) <= 2.e-14*(1.+abs(target.real))
         else:
             x, y, z, px, py, pz, seg = trial
-            # 原生走完这一小步便停止，保留其实际 z 供后续矢高迭代使用。
             done = abs(h.real) < 1.e-4*step.real
         opl += seg
         if done:
@@ -86,7 +82,6 @@ def _to_plane(p, x, y, z, l, m, n, target, controlled, field):
 
 @njit(**_JIT)
 def propagate(p, x, y, z, l, m, n, target_z, error_controlled=False, exit_c=0., exit_k=0.):
-    """先到出口顶点平面，再沿梯度介质修正至出口矢高，返回局部位置、方向及带符号光程。"""
     target = target_z
     opl = 0.*(x+target+p[0]+exit_c+exit_k)
     for iteration in range(64):
@@ -96,7 +91,6 @@ def propagate(p, x, y, z, l, m, n, target_z, error_controlled=False, exit_c=0., 
             x, y, z, l, m, n, seg = _to_plane(p, x, y, z, l, m, n, target, False, grin.index_gradient)
         opl += seg
         r2 = x*x+y*y
-        # 复步求导时负判别式开方得纯虚数，实部仍有限：先按实部判断光线是否落在出口二次面上
         disc = 1.-(1.+exit_k)*exit_c*exit_c*r2
         if disc.real < 0.:
             break
@@ -105,7 +99,6 @@ def propagate(p, x, y, z, l, m, n, target_z, error_controlled=False, exit_c=0., 
         if not np.isfinite(updated.real) or not np.isfinite(opl.real):
             break
         if abs((updated-target).real) < 1.e-12:
-            # 平面曲率的切向仍改变交点，须走一次虚部的矢高修正。
             if iteration or exit_c.real != 0. or exit_c.imag == 0.:
                 return x, y, updated, l, m, n, opl
         target = updated

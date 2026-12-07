@@ -1,5 +1,3 @@
-"""通过公开分析函数、操作数和评价函数入口回放 OpticStudio 几何分析。"""
-
 from __future__ import annotations
 
 import json

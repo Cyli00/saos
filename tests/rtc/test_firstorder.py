@@ -1,8 +1,3 @@
-"""rtc.firstorder 与有限物距发射：解析恒等式（只能抓实现错误，不替代 oracle 回归）。
-
-模型玻璃不依赖本机 AGF。
-"""
-
 from __future__ import annotations
 
 import math
@@ -71,8 +66,6 @@ def test_finite_object_launch_points_at_the_entrance_pupil():
     lens = _lens(object_thickness=100.0, aperture=("EPD", 10.0))
     system = OpticalSystem(lens)
     block = trace(system, [0.0], [1.0])
-    # 瞄准关：轴上边缘光线从物点 (0, 0, −100) 射向近轴入瞳边缘 (0, 5, 0)（光阑在第 1 面，入瞳半径 = EPD/2），
-    # 所以它与第 1 面的交点在这条直线上
     y1, z1 = float(block.y[0, 0]), float(block.z[0, 0])
     assert y1 / (100.0 + z1) == pytest.approx(5.0 / 100.0, rel=1e-12)
 

@@ -1,5 +1,3 @@
-"""通过公开 ZOS-API 录制稀疏衍射 MTF，记录单色、复色和无像差圆瞳。"""
-
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory

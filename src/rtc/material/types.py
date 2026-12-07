@@ -1,9 +1,3 @@
-"""材料描述与环境；波长为 µm、温度为 °C、压力为 atm。
-
-错误分两类：MaterialInvalid 是调用方给的数值或名称本身无效（脚本参数错误）；
-MaterialUnsupported 是输入合法、但 rtc 还不能按 OpticStudio 复现（能力缺口或未准入）。
-"""
-
 from __future__ import annotations
 
 import math
@@ -12,11 +6,11 @@ from numbers import Real
 
 
 class MaterialUnsupported(NotImplementedError):
-    """材料数据或计算路径不能由当前材料层复现。"""
+    pass
 
 
 class MaterialInvalid(ValueError):
-    """材料描述、环境或波长本身无效。"""
+    pass
 
 
 def _finite(value) -> bool:
@@ -74,18 +68,12 @@ class Model:
     def __post_init__(self):
         if not all(_finite(v) for v in (self.nd, self.vd, self.dpgf)) or self.nd <= 0:
             raise MaterialInvalid("模型玻璃须有有限 nd/Vd/dPgF，且 nd > 0")
-        # 统一成 float：同值的描述相等，可作缓存键
         for name in ("nd", "vd", "dpgf"):
             object.__setattr__(self, name, float(getattr(self, name)))
 
 
 @dataclass(frozen=True)
 class Mirror:
-    """反射面（``.zmx`` 的材料列写 ``MIRROR``）。
-
-    序列模式约定：反射面之后介质不变，内部用带符号的折射率记录（见 ``rtc.system``）；
-    膜层的反射率不进追迹（OpticStudio 未镀膜的反射面按铝 0.7−7.0i 计，rtc 只算几何）。
-    """
 
     name: str = "MIRROR"
 
@@ -94,7 +82,6 @@ MaterialSpec = Catalog | Model | Mirror | None
 
 
 def material_spec(value) -> MaterialSpec:
-    """脚本可交换表示：目录名、空气空串、MIRROR，或 nd/vd/dpgf 字典。"""
     if value is None or isinstance(value, (Catalog, Model, Mirror)):
         return value
     if isinstance(value, str):

@@ -1,5 +1,3 @@
-"""几何追迹计算自动半口径，供镜头工具和编辑器重算共用。"""
-
 import math
 
 import numpy as np
@@ -13,13 +11,11 @@ NON_ROTATIONAL_TYPES = ("BICONIC", "BICONICX", "BICONICZ", "TOROIDAL", "TILTSURF
 
 
 def _widen_to_rim(local, trace, wave: int, hx: float, hy: float, px, py) -> None:
-    """用这些光瞳方向的光线加宽 local（各面径向高度）；追迹失败的光线缩小光瞳重试。"""
     for retry in range(20):
         scale = 1.0 - 0.05 * retry
         hx, hy, px, py = np.broadcast_arrays(hx, hy, px, py)
         block = trace(wave, hx, hy, scale * px, scale * py)
         for k, index in enumerate(block.surface_index):
-            # 后面的面失败不能抹掉前面已经到达的交点；失败面及其后不计。
             ok = (block.error == 0) | (np.abs(block.error) > index)
             radius = np.hypot(block.x[:, k], block.y[:, k])
             valid = ok & np.isfinite(radius)
@@ -32,13 +28,6 @@ def _widen_to_rim(local, trace, wave: int, hx: float, hy: float, px, py) -> None
 
 
 def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
-    """按 SDMA 的采样与余量求半口径。
-    旋转对称且没有视场渐晕时，快速模式只需物理视场方向上的两条边缘光线。
-    其余情形沿子午方向开始，嵌套加倍方位角，所有面累计最大值增长不超过 0.01% 时停止。
-    慢速模式至少 32 个方位。非旋转对称的 GRIN 面型最多采样 128 个方位。
-    追迹失败的光线按 0.05 的光瞳步长缩小，最多 19 次；各面在失败前的交点仍有效。
-    面孔径不影响自动半口径：iris 带 6 mm 圆孔时面 1 报 7.221506，与去掉所有面孔径的 iris_no_apertures 逐面相同。
-    """
     parts = lens.raw.get("SDMA", "SDMA 0 1 0").split()[1:]
     if len(parts) != 3:
         raise ValueError("SDMA 应包含百分比、快速模式开关、毫米余量三列")
@@ -60,7 +49,6 @@ def auto_semi_diameters(system, lens, waves: int, trace) -> dict[int, float]:
         cosine = abs(pose[2, 2])
         if (stop.type == "STANDARD" and not stop.surface.curvature and not stop.surface.semi_fixed
                 and 1e-12 < cosine < 1. and np.linalg.norm(pose[:2, 3]) < 1e-12):
-            # 轴上圆瞳在倾斜平面上的长半轴；重合的坐标断点没有物理口径。
             best[system.stop] = .5 * lens.aperture_value / cosine
     if fast and rotational and not np.any(lens.vignetting):
         xy = np.array([(x, y) for x, y, _ in lens.fields])

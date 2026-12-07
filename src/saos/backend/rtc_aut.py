@@ -1,5 +1,3 @@
-"""以光瞳中心加权的矩形格点构造横向像差行，供 rtc 优化器选用。"""
-
 import math
 
 from .rtc_merit import Row
@@ -8,10 +6,6 @@ DENSE_GRID_TYPES = frozenset({"EVENASPH", "BICONIC", "BICONICX", "BICONICZ", "TO
 
 
 def center_weighted_spot_rows(lens, start_at: int = 1) -> list[Row]:
-    """按 CODE V AUT 的缺省横向误差函数构造行。每个视场、波长在单位圆内取半格偏移的方格点，
-    坐标减去主波长主光线。WTA=0.5 给残差乘 1/r，波长与视场的权重也在平方前相乘。
-    分开写 X/Y，故比较 AUT 的 ERR. F.（µm²）需将 rtc merit² 乘 2×10⁶（镜头单位 mm）。
-    REAX/REAY 保留渐晕但可追到底的光线。追迹与瞄准仍按 rtc 的镜头设置。"""
     if isinstance(start_at, bool) or not isinstance(start_at, int) or start_at < 1:
         raise ValueError("start_at must be a positive row number")
     interval = 0.22 if any(s.type.upper() in DENSE_GRID_TYPES for s in lens.surfaces) else 0.385

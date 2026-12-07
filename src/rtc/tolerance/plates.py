@@ -1,5 +1,3 @@
-"""用供应商球面检验样板拟合可变半径，每固定一个半径就用当前 MFE 重优化剩余变量。"""
-
 import math
 import time
 from dataclasses import dataclass
@@ -23,7 +21,6 @@ class Plate:
 
 
 def read_plates(path):
-    """读取标准四列 TPD 文件；半径和直径均为 mm，形状 −1/0/+1 分别为凹/两面/凸。"""
     plates = []
     for number, line in enumerate(decode_zmx_bytes(Path(path).read_bytes()).splitlines(), 1):
         text = line.partition("!")[0].strip()
@@ -117,7 +114,6 @@ def _shapes(view, index, radius):
     surface = view.surface(index)
     if surface.mirror:
         return (-sign,)
-    # 反射面后面仍是入射侧的介质：往前找最后一个折射面的材料
     previous = next((s for s in reversed(view.surfaces[:index]) if s.type != "COORDBRK" and not s.mirror), view.surfaces[0])
     if previous.material is not None and surface.material is not None:
         return (-1, 1)
@@ -125,11 +121,6 @@ def _shapes(view, index, radius):
 
 
 def fit_plates(lens, plates, *, method="all", cycles="auto", max_seconds=120., should_cancel=None):
-    """按可变 LDE 半径及 CRVT 结构单元拟合。返回独立处方、选择顺序、误差和未匹配变量。
-
-    限定 mm 处方；按顶点半径的球面边缘弧矢差排序。all 依次尝试四种顺序，比较最终 MFE。
-    cycles 取 rtc 本地优化器支持的 auto、1、5、10、50，max_seconds 为整个拟合的时限。
-    """
     from saos.backend.rtc import CYCLES, RtcBackend
 
     plates = tuple(plates)

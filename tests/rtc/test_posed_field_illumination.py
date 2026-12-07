@@ -1,5 +1,3 @@
-"""折叠和偏心系统的场曲、畸变与相对照度，以真机请求重放公共入口。"""
-
 import json
 import re
 from pathlib import Path

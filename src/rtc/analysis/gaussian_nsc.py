@@ -1,5 +1,3 @@
-"""混合镜头中轴向矩形平板组的高斯定义光线传递。读取同一份原生文本以保留重复的 NSOD 行。"""
-
 from __future__ import annotations
 
 import math
@@ -71,7 +69,6 @@ def _plate(surface, lines, system):
 
 
 def _native_system(path, wave, analysis="ParaxialGaussianBeam"):
-    """解出指定波长的序列面及单独传递的平板组，保留原面号。"""
     text = zmx.decode_zmx_bytes(Path(path).read_bytes())
     lens = zmx.parse_text(text)
     if lens.raw.get("MODE", "MODE SEQ").split()[1] != "SEQ":
@@ -100,7 +97,6 @@ def _native_system(path, wave, analysis="ParaxialGaussianBeam"):
 
 
 def _defining_ray(system, plates, height, slope, axis):
-    """序列段走近轴传递，NSC 组内的两条定义光线各自按实光线折射。"""
     rows = []
     for stop, plate in plates.items():
         start = len(rows)

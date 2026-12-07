@@ -1,5 +1,3 @@
-"""重放 OpticStudio 的鬼像焦距、逐面数据与实光线。"""
-
 import json
 import math
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""录制 Q-Type Freeform 各幂阶的独立项、混合处方与近轴读数。"""
-
 import json
 import math
 import tempfile

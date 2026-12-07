@@ -1,21 +1,3 @@
-"""建模说明：建好模型后、开始优化前给用户看的单文件 HTML。
-Model description: a single HTML page the user reviews after modelling and before any optimisation.
-
-    saos lens describe --job J [--notes NOTES.json] [--lang zh|en]
-
-内容全部从当前打开的镜头读取（backend.describe_model）：逐面面型与参数、材料来源及各波长折射率（INDX 实测）、
-孔径、视场、波长、光线瞄准，以及布局图。agent 在 NOTES.json 里写每个面代表的实物、建模假设和一阶分析：
-
-    {"surfaces": {"3": "透镜 1 背面：打印树脂 IP-S 自由曲面"}, "assumptions": ["棱镜斜面按理想反射"],
-     "first_order": ["倍率 0.75：400 µm 光纤圆 → 300 µm 视场", "NA 0.5 光锥在棱镜入射面的口径 …"]}
-
-自动检查（warnings）只列确定的事实，例如模型玻璃、弯曲的菲涅尔基底、物方 NA 下未设远心；是否可以接受由用户判断。
-Everything is read from the open lens (backend.describe_model). The agent's NOTES.json says what each surface
-physically is, the assumptions and the first-order analysis. The automatic warnings state facts about how
-OpticStudio will treat the model (model glass, a curved Fresnel substrate, object-space NA without telecentric
-object space, …); whether they are acceptable is the user's call when approving (saos.model_gate).
-"""
-
 from __future__ import annotations
 
 import json
@@ -166,7 +148,6 @@ TEXT: dict[str, tuple[str, str]] = {
         "These materials are missing from sources/materials.yaml: {list}.",
     ),
     "w.undescribed": ("这些面没有说明它代表什么实物：{list}（写在 --notes 的 surfaces 里）。", "These surfaces have no description of what they stand for: {list} (add them under surfaces in --notes)."),
-    # 非序列系统
     "h.nsc": ("非序列选项", "Non-sequential options"),
     "h.objects": ("物体", "Objects"),
     "h.object_params": ("物体参数与体散射", "Object parameters and volume physics"),
@@ -214,7 +195,6 @@ TEXT: dict[str, tuple[str, str]] = {
     "w.no_source": ("系统里没有光源。", "The system has no source."),
     "w.no_detector": ("系统里没有探测器，判定要读的量需要另外安排（探测器或光线数据库）。", "The system has no detector; the checks need another way to read results (a detector or the ray database)."),
     "w.obj_undescribed": ("这些物体没有说明它代表什么实物：{list}（写在 --notes 的 objects 里）。", "These objects have no description of what they stand for: {list} (add them under objects in --notes)."),
-    # 确认页的四节
     "sel.matched": ("当前结构匹配候选：{ids}", "Current structure matches: {ids}"),
     "sel.secondary": ("二手转录，原书页尚未核验", "Secondary transcription; original book pages not checked"),
     "sel.extrapolation": ("超出来源示例，需外推试算", "Outside the source example; exploratory extrapolation"),
@@ -356,13 +336,10 @@ def _flat(radius: float) -> bool:
     return math.isinf(radius) or abs(radius) > 1e9
 
 
-# 表 17-2（李晓彤《几何光学·像差·光学设计》）的下限：(外径上限 mm, 正透镜最小边厚, 负透镜最小中心厚)；外径 3 mm 以下表里没有
 MIN_GLASS = ((6, 0.4, 0.6), (10, 0.6, 0.8), (18, 0.8, 1.0), (30, 1.2, 1.5), (50, 1.8, 2.2), (80, 2.4, 3.5), (120, 3.0, 5.0), (math.inf, 4.0, 8.0))
 
 
 def _min_glass(c: dict[str, Any]) -> tuple[float, str] | None:
-    """一片玻璃最薄处的下限（毫米）：最薄处靠外缘按正透镜边厚，靠中心按负透镜中心厚。
-    The lower bound for a glass's thinnest point (mm): near the edge the positive-lens edge, near the centre the negative-lens centre."""
     diameter = 2 * float(c["outer"])
     if diameter < 3:
         return None
@@ -372,21 +349,14 @@ def _min_glass(c: dict[str, Any]) -> tuple[float, str] | None:
 
 
 def environment_surfaces(notes: dict[str, Any] | None) -> list[int]:
-    """notes 里声明为环境或外购件的面（样品、浸没介质、买来的管子等），只有要制造的零件受模型玻璃的交付限制。
-    Surfaces the notes declare as environment or bought-in parts (sample, immersion medium, a bought tube);
-    only the parts this design makes are bound by the model-glass delivery rule."""
     return [int(i) for i in (notes or {}).get("environment") or []]
 
 
 def checks(desc: dict[str, Any], notes: dict[str, Any] | None = None, recorded: set[str] | None | bool = False) -> list[tuple[str, dict[str, Any]]]:
-    """确定性的建模检查，返回 (代码, 参数)。recorded：材料来源记录里的牌号；None 表示没有记录文件，False 表示不检查。
-    Deterministic model checks, returning (code, arguments). recorded: names in the material source record;
-    None means there is no record file, False skips the check."""
     if desc.get("mode") == "non_sequential":
         return checks_nsc(desc, notes, recorded)
     out: list[tuple[str, dict[str, Any]]] = []
     for s in desc["surfaces"]:
-        # 混合模式里非序列组的物体：模型玻璃和目录外材料同样要说明
         for o in s.get("objects") or []:
             src = o.get("material_source") or {}
             if o["kind"] == "object" and src.get("kind") == "model":
@@ -427,7 +397,6 @@ def checks(desc: dict[str, Any], notes: dict[str, Any] | None = None, recorded: 
         if any(abs(v) > 0 for v in (f.get("vignetting") or {}).values()):
             out.append(("vignetting", {"f": k}))
     clash = desc.get("interference") or {}
-    # 多重结构时标出结构号；警告文字给 agent 读，统一用英文写结构号
     cfg = lambda x: f"[configuration {x['configuration']}] " if "configuration" in x else ""
     for c in clash.get("crossings") or []:
         out.append(("crossing", {"a": c["surfaces"][0], "b": c["surfaces"][1], "ca": c["comments"][0] or "-", "cb": c["comments"][1] or "-",
@@ -443,7 +412,6 @@ def checks(desc: dict[str, Any], notes: dict[str, Any] | None = None, recorded: 
             if c.get("glass") and need is not None and c["min"] < need[0]:
                 out.append((f"thin_{need[1]}", {"a": c["surfaces"][0], "b": c["surfaces"][1], "min": fmt(c["min"]), "r": fmt(c["radius"]),
                                                  "d": fmt(2 * c["outer"]), "need": fmt(need[0])}))
-    # LDE 的注释只是名字；说明要写清这个面代表什么实物，所以每个面都要在 notes 里有一条
     missing = [str(s["index"]) for s in surfaces if not str(((notes or {}).get("surfaces") or {}).get(str(s["index"]), "")).strip()]
     if missing:
         out.append(("undescribed", {"list": ", ".join(missing)}))
@@ -453,9 +421,6 @@ def checks(desc: dict[str, Any], notes: dict[str, Any] | None = None, recorded: 
 
 
 def checks_nsc(desc: dict[str, Any], notes: dict[str, Any] | None = None, recorded: set[str] | None | bool = False) -> list[tuple[str, dict[str, Any]]]:
-    """非序列系统的建模检查：材料来源记录、模型玻璃、目录外材料、物体交叠、有没有光源和探测器、物体说明、一阶分析。
-    Model checks for a non-sequential system: material records, model glasses, uncatalogued materials, object overlaps,
-    whether a source and a detector exist, object descriptions and the first-order analysis."""
     out: list[tuple[str, dict[str, Any]]] = []
     objects = desc["objects"]
     parts = [o for o in objects if o["kind"] == "object"]
@@ -521,7 +486,6 @@ def _vp_text(vp: dict[str, Any] | None) -> str:
 
 
 def _face_set(f: dict[str, Any]) -> bool:
-    """面有没有改过默认设置。/ Whether a face differs from the default."""
     return f.get("is") != "default" or bool(f.get("coating")) or bool(f.get("profile")) or (f.get("scatter") or {}).get("model") != "none"
 
 
@@ -553,8 +517,6 @@ def _plain_text(v: Any) -> str:
 
 
 def _object_rows(objects: list[dict[str, Any]], descr: dict[str, str], t: Tr, key_prefix: str = "") -> dict[str, Any]:
-    """一组物体的表格行：物体表、参数、面属性、散射去向、其余各页（光源、Type、衍射、折射率），以及按材料归并的物体。
-    key_prefix 是混合模式里 notes.objects 的键前缀（"<面号>:"）。/ Table rows for one group of objects."""
     out: dict[str, Any] = {"objects": [], "params": [], "faces": [], "targets": [], "tabs": [], "materials": {}}
     for o in objects:
         i = o["index"]
@@ -610,7 +572,6 @@ def _objects_html(rows: dict[str, Any], t: Tr, h: str) -> str:
 
 def render_nsc(desc: dict[str, Any], notes: dict[str, Any] | None, meta: dict[str, Any], lang: str,
                found: list[tuple[str, dict[str, Any]]] | None = None, shown: dict[str, Any] | None = None) -> str:
-    """非序列系统的建模说明页。/ The model page of a non-sequential system."""
     t = Tr(lang)
     notes = notes or {}
     descr = {str(k): v for k, v in (notes.get("objects") or {}).items()}
@@ -706,7 +667,6 @@ def _solve_text(s: dict[str, Any]) -> str:
 
 
 def _extra_rows(desc: dict[str, Any], t: Tr, yn) -> list[tuple[str, Any]]:
-    """环境、切趾、偏振、膜层文件、光线瞄准选项；旧的描述里没有的项不列。/ Rows for the later system settings, when present."""
     rows: list[tuple[str, Any]] = []
     env = desc.get("environment")
     if env:
@@ -822,7 +782,6 @@ def render(desc: dict[str, Any], notes: dict[str, Any] | None, meta: dict[str, A
     assumptions = "".join(f"<li>{e(a)}</li>" for a in notes.get("assumptions") or []) or f"<li>{t('none')}</li>"
     first_order = "".join(f"<li>{e(a)}</li>" for a in notes.get("first_order") or []) or f"<li>{t('none')}</li>"
     configs_html = _configs_html(desc.get("configurations") or {}, t)
-    # 混合模式：每个 NonSequential 面一组物体，notes.objects 的键写 "<面号>:<物体号>"
     obj_descr = {str(k): v for k, v in (notes.get("objects") or {}).items()}
     groups_html = "".join(f"<h2>{t('h.nsc_group', s=s['index'])}</h2>" + _objects_html(_object_rows(s["objects"], obj_descr, t, f"{s['index']}:"), t, "h3")
                           for s in desc["surfaces"] if s.get("objects"))
@@ -853,16 +812,11 @@ def render(desc: dict[str, Any], notes: dict[str, Any] | None, meta: dict[str, A
 </main></body></html>"""
 
 
-# ---------- 确认页的四节
-# 数据只记代码能确定的事实；shown_sha 是这份数据（与语言无关）的摘要，页面文字由 TEXT 生成。
-
 NEXT_BUDGET_KEYS = {"max_seconds", "plan"}
 MEASURE_FAILURES = {"not_measured", "check_error", "no_valid_value"}
 
 
 def next_budget(notes: dict[str, Any] | None) -> dict[str, Any] | None:
-    """notes.next_budget：{"max_seconds": 正数, "plan": 非空文字}。没有时返回 None（页面给自动警告），格式不对时报错。
-    notes.next_budget: {"max_seconds": positive number, "plan": text}. None when absent (the page warns); an error when malformed."""
     raw = (notes or {}).get("next_budget")
     if raw is None:
         return None
@@ -873,16 +827,12 @@ def next_budget(notes: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"max_seconds": float(seconds), "plan": str(raw["plan"]).strip()}
 
 
-# 剖面图单独存成 SVG 文件，用 <img> 引用时读不到页面的 CSS，样式写进文件里
 SECTION_STYLE = ("<style>text{font:11px ui-monospace,monospace;fill:#555}.ax{stroke:#222;stroke-width:.8}"
                  ".glass{fill:#a07a3c12;stroke:#222;stroke-width:.9}.axis{stroke:#999;stroke-dasharray:10 3 2 3;stroke-width:.7}"
                  ".ray{fill:none;stroke-width:.6}.img{stroke:#222;stroke-width:1.2}</style>")
 
 
 def section_layout(viz: dict[str, Any], folder: Path, prefix: str = "layout") -> dict[str, Any]:
-    """rtc 上的模型页布局图：用报告单页与流程图窗口同一套剖面画法（report_sheet.lens_svg）画子午剖面，
-    写成 folder/<prefix>-cross-section.svg；返回与 ZosBackend._export_layouts 相同的 {名称: 文件名 | {"error"}}。
-    The model page's layout on rtc: the meridional section drawn as the report sheet and the workflow window draw it."""
     from saos import report_sheet
 
     svg = report_sheet.lens_svg(viz, 960, 420)
@@ -896,11 +846,6 @@ def section_layout(viz: dict[str, Any], folder: Path, prefix: str = "layout") ->
 
 
 def measure_requirements(ctx) -> dict[str, Any]:
-    """用需求单现有的判定入口（demand.quick：不存证据、不进 evaluations/）测当前镜头上所有带判定方法的条目。
-    返回各项的值、判定出错的项、没有有效值的项和后端名；需求单不存在或读不出时 error 写明原因。
-    Measure the current lens's checked items with the demand's judging entry (demand.quick: no evidence kept, nothing in
-    evaluations/). Returns values, failed checks, items with no valid value and the backend name; error says why when the
-    demand is missing or unreadable."""
     identity = ctx.backend.identity()
     out: dict[str, Any] = {"backend": identity.get("backend"), "version": identity.get("version"), "error": None}
     try:
@@ -920,7 +865,6 @@ def _demand_or_error(job: jobs.Job) -> tuple[dict[str, Any] | None, str | None]:
 
 
 def _bound(entry: dict[str, Any], section: str, direction: str | None) -> dict[str, Any]:
-    """界限的结构化形式，只含有的键。/ The bound in structured form, keeping only the keys present."""
     out: dict[str, Any] = {}
     if section == "constants":
         if entry.get("goal") is not None:
@@ -937,11 +881,6 @@ def _bound(entry: dict[str, Any], section: str, direction: str | None) -> dict[s
 
 
 def requirement_rows(d: dict[str, Any], measured: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """需求单逐条的当前值与状态。满足/未满足按 demand.shortfall（与判定一致）；未知只指有判定但没有有效值或判定出错。
-    没有判定方法的条目没有界限（固定条件、只定范围的自由度），记为无界限，不谈满足与否。
-    Each demand item with its current value and status. met/unmet follow demand.shortfall, as the judging does; unknown means
-    a check that gave no valid value or failed. An item without a check has no bound (a fixed condition, a free variable), so it
-    is no bound rather than unknown."""
     specs = {s["id"]: s for s in demand.checked(d)}
     rows = []
     for section in demand.SECTIONS:
@@ -974,7 +913,6 @@ def requirement_rows(d: dict[str, Any], measured: dict[str, Any] | None) -> list
 
 
 def _glass_items(desc: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """面或物体上的玻璃（真实或模型）：(所在, 项)。/ Glasses (real or model) on surfaces or objects: (where, item)."""
     if desc.get("mode") == "non_sequential":
         found = [(f"object {o['index']}", o) for o in desc.get("objects") or [] if o.get("kind") == "object"]
     else:
@@ -986,8 +924,6 @@ def _glass_items(desc: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
 
 
 def _record(job: jobs.Job) -> tuple[list[dict[str, Any]] | None, str | None]:
-    """材料来源记录里的牌号条目：没有文件时 (None, None)，读不出时 (None, 原因)。
-    The record's material entries: (None, None) without the file, (None, reason) when it cannot be read."""
     path = job.root / materials_record.FILE
     if not path.is_file():
         return None, None
@@ -998,7 +934,6 @@ def _record(job: jobs.Job) -> tuple[list[dict[str, Any]] | None, str | None]:
 
 
 def _record_entry(entries: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
-    # 与 materials_record.recorded_names 相同的对应：牌号（zemax.name 或 name）大写相等
     return next((m for m in entries if str((m.get("zemax") or {}).get("name") or m.get("name")).upper() == name.upper()), None)
 
 
@@ -1027,8 +962,6 @@ def _level_found(record: tuple[list[dict[str, Any]] | None, str | None], name: s
 
 
 def _level_complete(record: tuple[list[dict[str, Any]] | None, str | None], name: str, waves_nm: list[float]) -> dict[str, Any]:
-    """数据完整：只有记录里的色散数据给出有效范围时才能判定；厂家目录里的牌号，记录没有范围，记为未知。
-    Data complete: decided only when the record's dispersion gives a valid range; a vendor-catalogue glass has no range in the record, so unknown."""
     entries, error = record
     m = _record_entry(entries, name) if entries and not error else None
     if m is None:
@@ -1050,7 +983,6 @@ def _level_backend(name: str, catalogs: list[str], backend: str | None) -> dict[
     if backend is None:
         return _cell("unknown", "backend_unknown")
     if backend == "zos":
-        # OpticStudio 只能用在用目录里的牌号，目录列表由后端给出
         return _cell("yes", "catalog_in_use", catalogs=catalogs) if catalogs else _cell("no", "not_in_use")
     return _cell("unknown", "backend_unknown")
 
@@ -1064,9 +996,6 @@ def _level_loaded(n: Any, waves_nm: list[float]) -> dict[str, Any]:
 
 
 def material_rows(job: jobs.Job, desc: dict[str, Any], backend: str | None) -> list[dict[str, Any]]:
-    """每种玻璃的四级核对：资料找到、数据完整、后端支持、实际加载。模型玻璃不是真实材料，前三级记为不适用。
-    Each glass at four levels: source found, data complete, backend supports, actually loaded. A model glass is not a real
-    material, so its first three levels are n/a."""
     record = _record(job)
     waves = [float(w["um"]) * 1000 for w in desc["wavelengths"]]
     groups: dict[tuple, dict[str, Any]] = {}
@@ -1105,7 +1034,6 @@ def _generation_rows(job: jobs.Job, folder: Path) -> tuple[dict, list[dict]]:
 
 
 def _selection(job: jobs.Job, d: dict[str, Any], desc: dict[str, Any], folder: Path) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
-    """只读取已保存的比较，按结构匹配；旧版本显示提示，不阻断确认。"""
     from saos import candidates
 
     if demand.structure_mode(d) == "prescribed":
@@ -1184,7 +1112,6 @@ def _verdict_text(verdict: str | None, t: Tr) -> str:
 
 
 def _shown_html(shown: dict[str, Any] | None, t: Tr, h: str = "h2") -> str:
-    """确认页的四节 / the four sections of the approval page."""
     shown = shown or {}
     return "".join([_selection_html(shown.get("selection"), t, h), _requirements_html(shown.get("requirements"), t, h),
                     _validity_html(shown.get("validity"), t, h), _budget_html(shown.get("budget"), t, h)])
@@ -1368,13 +1295,9 @@ def _budget_html(budget: dict[str, Any] | None, t: Tr, h: str) -> str:
 
 def write(job: jobs.Job, desc: dict[str, Any], folder: Path, notes: dict[str, Any] | None, lens: str, lang: str | None,
           measured: dict[str, Any] | None = None) -> dict[str, Any]:
-    """写建模说明页、model.json 和四节的摘要。measured 是 measure_requirements 的结果（None 时需求项都记为未知）。
-    Writes the page, model.json and the digest of the four sections. measured is the result of measure_requirements
-    (None marks every requirement unknown)."""
     budget = next_budget(notes)
     env = (notes or {}).get("environment")
     if desc.get("mode") == "non_sequential":
-        # 非序列系统按物体号（从 1 起）
         n = len(desc["objects"])
         if env is not None and not (isinstance(env, list) and all(isinstance(i, int) and not isinstance(i, bool) and 1 <= i <= n for i in env)):
             raise SaosError(ErrorCode.BAD_ARGS, f"notes.environment must list object numbers 1–{n} (environment or bought-in parts)")
@@ -1413,7 +1336,6 @@ def write(job: jobs.Job, desc: dict[str, Any], folder: Path, notes: dict[str, An
                 "unknown": [{"id": r["id"], "reason": r["reason"], "detail": r["detail"]} for r in requirements["rows"]
                             if r["status"] == "unknown" and r["reason"] in MEASURE_FAILURES],
                 "materials": materials}
-    # 四节的数据：摘要 shown_sha 由它算出，确认时记入 approval.json
     shown = jsonable({"selection": selection, "requirements": requirements, "validity": validity, "budget": budget, "reach": reach})
     shown_sha = model_gate.digest(shown)
     unknowns = [{"section": "requirements", "id": r["id"], "reason": r["reason"]} for r in requirements["rows"] if r["status"] == "unknown"]
@@ -1427,7 +1349,6 @@ def write(job: jobs.Job, desc: dict[str, Any], folder: Path, notes: dict[str, An
                 "scan": (selection.get("chosen") or {}).get("scan")} if d is not None else None)
     write_json(folder / "model.json", {**meta, "notes": notes, "warnings": warnings, "fingerprint": fp,
                                         "fingerprint_sha": model_gate.digest(fp), "model": desc,
-                                        # 3：起型检索记录（exploration_recorded）成为确认的前提；4：自主确认要过差距门禁（shown.reach）
                                         "approval_schema": 4, "exploration_recorded": searched, "evidence_context": context,
                                         "shown": shown, "shown_sha": shown_sha, "unknowns": unknowns})
     out = folder / "index.html"
@@ -1449,10 +1370,6 @@ SEARCH_KEYS = {"library", "query", "hits", "decision"}
 
 
 def exploration_record(notes: dict[str, Any] | None) -> bool:
-    """校验 notes.exploration，返回它是否记下了检索（searches）或用户固定的部分（fixed_by_user）；格式错报 BAD_ARGS。
-    旧的文字形式照样能读，但不算记录（10-30 的任务写一句“未进行结构搜索”就过了关，起型全靠慢慢优化）。
-    Validates notes.exploration and returns whether it records searches or the parts the user fixed; a malformed one is
-    BAD_ARGS. The old free text still reads but is no record (on 2026-10-30 one line saying "no structure search" passed)."""
     value = (notes or {}).get("exploration")
     if value is None or isinstance(value, str):
         return False
@@ -1476,7 +1393,6 @@ def exploration_record(notes: dict[str, Any] | None) -> bool:
 
 
 def _exploration_html(notes: dict[str, Any], t: Any) -> str:
-    # 窗口确认时重建原因取自 notes.rebuild_reason，所以页面上要让用户看到
     reason = str(notes.get("rebuild_reason") or "").strip()
     return (f"<p><strong>{e(t('exp.rebuild', text=reason))}</strong></p>" if reason else "") + _search_html(notes, t)
 
@@ -1499,7 +1415,6 @@ def _search_html(notes: dict[str, Any], t: Any) -> str:
 
 
 def explorations(job: jobs.Job) -> list[str]:
-    """任务里的结构探索（mode 为 candidates 的扫描）。/ The job's structure explorations (scans whose mode is candidates)."""
     out = []
     for plan in sorted((job.root / "scans").glob("*/plan.json")) if (job.root / "scans").is_dir() else []:
         try:

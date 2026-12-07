@@ -1,16 +1,3 @@
-"""rtc 后端：OpticStudio 镜头的内存副本（ctx.fast），以及 rtc 实例（SAOS_BACKEND=rtc）自己持有的镜头。
-The rtc backend: an in-memory copy of an OpticStudio lens (ctx.fast), and the lens an rtc instance owns.
-
-数值来自 rtc（ray tracing core，float64 序列追迹，同仓库的 `src/rtc`）。副本只用于探索；rtc 实例在需求阶段做可行性
-核算，在设计阶段做变量、评价函数、优化、判定和轮次，交付前在 OpticStudio 上复测。副本建立时用
-OpticStudio 自己的描述（describe_model）逐项核对：面型、参数、各波长折射率（INDX）、视场、波长、孔径和瞄准方式；rtc 复现
-不了的设置一律报 BACKEND_UNSUPPORTED，不返回近似值。
-Numbers come from rtc. A copy is for exploration; the rtc instance checks need-stage feasibility and runs
-variables, merit functions, optimisation, checks and rounds in the design stage, re-measured on OpticStudio
-before delivery. A copy is compared item by item with OpticStudio's own description; settings rtc cannot reproduce raise
-BACKEND_UNSUPPORTED.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -36,34 +23,24 @@ from saos.protocol import ErrorCode, SaosError
 PLAIN_SOLVES = ("Fixed", "Variable")
 SURFACE_APERTURES = {"None": 0, "CircularAperture": 1, "CircularObscuration": 2, "Spider": 3, "RectangularAperture": 4,
                      "RectangularObscuration": 5, "EllipticalAperture": 6, "EllipticalObscuration": 7, "FloatingAperture": 10}
-# 系统孔径类型：OpticStudio 的名字 ↔ .zmx 的写法。float_by_stop 的孔径值由光阑半口径定，文件里没有数值。
 APERTURE_TYPES = {"EntrancePupilDiameter": "EPD", "ImageSpaceFNum": "FNO", "ObjectSpaceNA": "OBNA", "FloatByStopSize": "FLOA",
                   "ObjectConeAngle": "CONE", "ParaxialWorkingFNum": "WFNO"}
 APERTURE_NAMES = {v: k for k, v in APERTURE_TYPES.items()}
 FIELD_NAMES = {"ANGLE": "Angle", "OP1": "ObjectHeight", "OP2": "ParaxialImageHeight", "OP4": "TheodoliteAngle", "OP3": "RealImageHeight"}
-# 与 OpticStudio 逐条追迹对过账的面型（.zmx 类型码）
 RECONCILED_TYPES = ("STANDARD", "EVENASPH", "BICONIC", "BICONICX", "PARAXIAL", "COORDBRK",
                     *rtc_lens.SURFACE_TYPES)
 MIRROR_TYPES = {"STANDARD", "RETROREF", "EVENASPH", "BICONICX"}
 GEOMETRY_TOL = 1e-9
 INDEX_TOL = 1e-8
-# 已与 OpticStudio 对过账的材料计算路径；见文件内说明
 ADMITTED_FILE = Path(__file__).with_name("rtc_admitted.json")
-# rtc 能算的操作数；参数约定同 OpticStudio 的评价函数（Int1、Int2、Hx、Hy、Px、Py…）
 RAY_OPERANDS = frozenset({"REAX", "REAY", "REAZ", "REAR", "REAA", "REAB", "REAC", "RANG", "RAID", "RAED",
                           "RAGX", "RAGY", "RAGZ", "RAGA", "RAGB", "RAGC"})
-# 三阶像差（波数，Int1 = 面，SPHA/COMA/ASTI/FCUR 的 0 为各面之和、DIST 的 0 为畸变百分比，Int2 = 波长）
-# 与近轴光线：rtc.seidel，同轴 Standard / Even Asphere 折射面
 SEIDEL_OPERANDS = {"SPHA": "W040", "COMA": "W131", "ASTI": "W222", "FCUR": "W220P", "DIST": "W311"}
 PARAXIAL_OPERANDS = frozenset({*SEIDEL_OPERANDS, "PETC", "PARY", "PATY"})
 BUILTIN_OPERANDS = frozenset({"EFFL", "WFNO", "ISFN", "TOTR", "TTHI", "EPDI", "ENPP", "EXPP", "EXPD", "PETZ", "INDX", "SSAG", "CONF",
                               *PARAXIAL_OPERANDS})
-# rtc 各模块登记的操作数（rtc.registry），与上面的名字不重叠
 REGISTERED_OPERANDS = rtc_registry.OPERANDS.table()
 SYSTEM_OPERANDS = BUILTIN_OPERANDS | frozenset(REGISTERED_OPERANDS)
-# 其中已与 OpticStudio 批量追迹或操作数实测逐值对过账的（rtc.operands 的说明）；其余按手册定义实现
-# EFFL 对 tests/fixtures/cases/reference.json 的真值到 1e-9；SPHA、COMA、ASTI、FCUR 2026-11-10 真机逐面差 1.3e-15 波。
-# DIST 与 ctx.seidel 整表（SEIDEL）不在内：OpticStudio 的 Seidel 表 W311 与它自己的 DIST 操作数差 3e-3 波
 RECONCILED_OPERANDS = frozenset({"RAED", "REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR",
                                  "REAR", "RANG", "REAZ", "REAA", "REAB", "RAGX", "RAGY", "RAGZ", "RAGA", "RAGB", "RAGC",
                                  "TOTR", "TTHI", "ISFN", "WFNO", "EPDI", "ENPP", "PETZ", "PETC", "PARY", "PATY",
@@ -73,17 +50,10 @@ WAVE_ANALYSES = frozenset({"FFTPSF", "FFTMTF", "HUYGENSPSF", "HUYGENSMTF", "HUYG
 SAMPLED_MTF = frozenset({"MTFT", "MTFS", "MTFA", "MTFN", "MTFX"})
 
 AUTO_SEMI = "automatic semi-diameters (pupil-rim rays of every field and wavelength)"
-# 不依赖自动半口径的操作数：半口径只经三处进入数值，Float By Stop Size 的光阑半口径（定孔径）、浮动孔径的裁切（只改
-# 渐晕标记，REA* 照旧给坐标）和按半口径取点的边厚类操作数（不在这里）。这些操作数在半口径改成 0.5–3 倍时逐位不变
-# （tests/test_trust.py 在 reflective、iris 上验证，含每面浮动孔径）。只在半口径不定孔径时成立，见 affected_by。
-# 名单单列，不跟 RECONCILED_OPERANDS 走：新准入的操作数要先证明不读半口径再加进来
 SEMI_INDEPENDENT = frozenset({"REAX", "REAY", "REAC", "INDX", "SSAG", "EXPP", "EXPD", "CONF", "EFFL", "SPHA", "COMA", "ASTI", "FCUR"})
 
-# wavefront_rms 的光瞳取样（每边点数）
 WAVEFRONT_GRID = 64
-# rtc 实例能解析的多重结构操作数（rtc.thermal.SUPPORTED_OPS）；CHZN 只有 0
 THERMAL_OPS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "CHZN", "GLSS", "TEMP", "PRES", "MOFF"})
-# .zmx 面型 → OpticStudio 的 TypeName（结构指纹按它比较）
 TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH": "Even Asphere", "PARAXIAL": "Paraxial", "BICONIC": "Biconic",
               "ABCDSURF": "ABCD", "RETROREF": "Retro Reflect",
               "GRID_SAG": "Grid Sag", "GRID_PHA": "Grid Phase", "CUSPLINE": "Cubic Spline", "XCUSPLIN": "Extended Cubic Spline",
@@ -100,11 +70,8 @@ TYPE_NAMES = {"COORDBRK": "Coordinate Break", "STANDARD": "Standard", "EVENASPH"
               "HOLOGRM1": "Hologram 1", "HOLOGRM2": "Hologram 2", "FRESNELS": "Fresnel", "XFRESNEL": "Extended Fresnel",
               "CFRESNEL": "Cylinder Fresnel", "GEN_FRES": "Generalized Fresnel"}
 UNREAD_SETTINGS: tuple[str, ...] = ()
-# 局部优化 cycles 与迭代次数；auto 也有上限
 CYCLES = {"auto": 200, "1": 1, "5": 5, "10": 10, "50": 50}
-# 换料时每面在目录里取 n、V 最近的这么多种
 SUBSTITUTE_NEIGHBOURS = 8
-# FFT MTF 的光瞳采样上限（每边点数）
 
 
 @lru_cache(maxsize=1)
@@ -114,9 +81,6 @@ def admitted_paths() -> frozenset[str]:
 
 def catalog_indices(names, catalogs, glass_dir: Path | None, environment: tuple[float, float, bool],
                     wavelengths_um, admitted_only: bool = True) -> tuple[dict[str, list[float]], dict[str, str]]:
-    """不建镜头，按准入表在 rtc 材料层算目录玻璃在各波长的折射率（与 OpticStudio INDX 差 ≤ 1e-8 的路径才算；admitted_only=False
-    时 rtc 实例照算未准入的路径）。environment 是 (温度 °C, 压力 atm, 是否按环境修正)。返回 {牌号: [n…]} 与 {牌号: 没算的原因}。
-    Catalog indices from rtc's material layer, admitted paths only unless admitted_only is False (the rtc instance)."""
     from rtc.material import Catalog, Environment, GlassCatalog, MaterialInvalid, MaterialUnsupported, resolve
 
     catalog = GlassCatalog(glass_dir) if glass_dir else GlassCatalog()
@@ -140,7 +104,6 @@ def _unsupported(message: str, problems: list[str] | None = None) -> SaosError:
 
 
 def _material_call(operation, *args, **kwargs):
-    """材料层错误只在这里转成 saos 错误：参数本身无效报 BAD_ARGS，rtc 复现不了报 BACKEND_UNSUPPORTED。"""
     from rtc.material import MaterialInvalid, MaterialUnsupported
 
     try:
@@ -152,7 +115,6 @@ def _material_call(operation, *args, **kwargs):
 
 
 def _aperture_value(lens) -> float:
-    """系统孔径的数值：Float By Stop Size 由光阑半口径定（OpticStudio 的 ApertureValue 报的也是它）。"""
     if lens.aperture_type != "FLOA":
         return float(lens.aperture_value)
     stop = next((s for s in lens.surfaces if s.is_stop), None)
@@ -166,7 +128,6 @@ def _same(a: float, b: float, tol: float = GEOMETRY_TOL) -> bool:
 
 
 class _Source:
-    """rtc.registry 求值用的镜头与系统来源：当前结构、材料已准入。"""
 
     def __init__(self, backend: "RtcBackend"):
         self.backend = backend
@@ -199,50 +160,32 @@ class _Source:
 
 
 class RtcBackend(Backend):
-    """一份镜头在 rtc 里的内存模型。model 是同一镜头的 ZosBackend.describe_model(None)；给出时逐项核对。
-    freeze_solves=False 时镜头带有 rtc 不重算的求解就拒绝改参数，True 时这些求解保持存盘时的值。
-    pop_settings 可给出 rtc.pop.PopSettings 以指定 POPD、POPI 和 FICP 的源场、采样与接收模。
-    An in-memory rtc model of one lens. model is ZosBackend.describe_model(None) of the same lens and is compared
-    item by item. With freeze_solves False, parameter changes are refused while the lens holds solves rtc does not
-    recompute; with True those solved values stay as saved."""
 
     def __init__(self, path: Path | None, model: dict[str, Any] | None = None, *, glass_dir: Path | None = None,
                  freeze_solves: bool = False, standalone: bool = False, pop_settings=None):
         from rtc import zmx
         from rtc.material import GlassCatalog, MaterialInvalid, MaterialUnsupported
 
-        # standalone：SAOS_BACKEND=rtc 的实例自己持有镜头（处方搭建、读写 .zmx），没有 OpticStudio 可对照；
-        # 按手册定义实现、未对账的路径照算，用到的列进 unverified()
         self.standalone = bool(standalone)
         self.pop_settings = pop_settings
-        # standalone 镜头改过、还没存盘
         self._dirty = False
-        # 本次脚本用到的操作数，provenance() 取走后清空
         self._used: set[str] = set()
         self.glasses = GlassCatalog(glass_dir) if glass_dir else None
         self.model = model
         self.freeze_solves = bool(freeze_solves)
         self._systems: dict[tuple[int, int], Any] = {}
-        # 介质与折射率缓存，跨改参数后的系统重建复用（环境与玻璃库在副本里不变）
         self._media: dict = {}
-        # 建立时 OpticStudio INDX 逐值确认过的 (材料描述, 波长)：未准入的材料路径只在这些点上可用
         self.confirmed: set = set()
-        # 与 OpticStudio 交接这份镜头时的逐值比对（saos.handover），换镜头时清空
         self.handover: dict[str, Any] | None = None
-        # 被求解锁住的参数：键 → 求解类型
         self.held: dict[str, str] = {}
-        # standalone 时用到的未准入材料路径
         self.unverified_paths: set[str] = set()
         self.path = Path(path) if path is not None else None
         self.lens = None
         self.config = 1
-        # 设计阶段：评价函数行随镜头存盘；换料变量的 .zmx 写法没见过，只在内存里
         self.merit: list = []
         self.material_vars: dict[int, dict[str, str]] = {}
-        # 读入文件里 rtc 不建模、存盘时原样带过去的行（rtc_lens.carried_lines）
         self._carried: dict[str, list[str]] | None = None
         self._glass_tables: dict[str, list] = {}
-        # 当前结构解析后的镜头（Lens.configured），改参数或换结构时清空；只有厚度行的镜头用不到
         self._view = None
         if path is None:
             if not self.standalone:
@@ -256,7 +199,6 @@ class RtcBackend(Backend):
         except OSError as exc:
             raise SaosError(ErrorCode.FILE_NOT_FOUND, f"cannot read {self.path}: {exc}") from exc
         except (MaterialInvalid, MaterialUnsupported) as exc:
-            # 文件内容不是脚本参数：材料或环境行读不了一律算 rtc 复现不了
             raise _unsupported(f"rtc cannot read the materials or environment of {self.path}: {exc}") from exc
         except (ValueError, NotImplementedError) as exc:
             raise _unsupported(f"rtc cannot read the lens data of {self.path}: {exc}") from exc
@@ -264,7 +206,6 @@ class RtcBackend(Backend):
 
     @classmethod
     def from_lens(cls, lens, *, recompute=True):
-        """从内存处方建立独立编辑器。已求解的处方可用 recompute=False 保留光学状态。"""
         import copy
 
         backend = cls(None, standalone=True)
@@ -272,12 +213,6 @@ class RtcBackend(Backend):
         return backend
 
     def _adopt(self, lens, *, recompute=True, confirmed=()) -> None:
-        """核对并接手一份 rtc 镜头：适用范围、与 OpticStudio 描述的逐项比较（有 model 时）、逐波长建系统；
-        standalone 时再重算求解与自动半口径。失败时不留下半接手的镜头。confirmed 是材料与环境都相同的镜头上
-        已经 INDX 确认过的 (材料, 波长)，例如只改了公差补偿器的副本。
-        Check and take over an rtc lens: scope, item-by-item comparison with OpticStudio's description (with a model),
-        one system per wavelength; standalone also recomputes solves and automatic semi-diameters. Nothing is kept on failure.
-        confirmed carries INDX confirmations from a lens with the same materials and environment."""
         from saos.backend import rtc_merit
 
         merit = rtc_merit.from_lens(lens)
@@ -285,7 +220,6 @@ class RtcBackend(Backend):
         self.lens, self.config, self.held = lens, lens.current_config, {}
         lens.glass_lookup = self._glass_lookup
         self._view = None
-        # INDX 确认的键不含环境，只对确认时的那份镜头有效
         self.unverified_paths.clear()
         self.confirmed.clear()
         self.confirmed.update(confirmed)
@@ -316,12 +250,10 @@ class RtcBackend(Backend):
             if mismatches:
                 raise SaosError(ErrorCode.VERIFY_FAILED, "the rtc copy does not match OpticStudio: " + "; ".join(mismatches[:8]),
                                 {"mismatches": mismatches})
-        # 材料准入要用到上面的逐值确认，所以各波长系统最后才建
         problems = self._system_problems()
         if problems:
             raise _unsupported("rtc cannot reproduce this lens: " + "; ".join(problems), problems)
 
-    # ---- 适用范围
 
     def _file_problems(self) -> list[str]:
         from rtc import geometry
@@ -337,7 +269,6 @@ class RtcBackend(Backend):
         if self.standalone:
             from saos.backend import rtc_lens
 
-            # rtc 实例要写回 .zmx：不认识的面块行（例如未实现的拾取求解）照算或丢掉都会让存盘的镜头与算的不同
             out += [f"{line} (a .zmx line rtc neither models nor carries over)" for line in rtc_lens.unknown_surface_lines(lens)]
         if lens.aperture_type not in APERTURE_NAMES:
             out.append(f"unsupported system aperture {lens.aperture_type}")
@@ -389,7 +320,6 @@ class RtcBackend(Backend):
             if row.solve_code not in (0, 1, 2, lens.thermal_code):
                 out.append(f"multi-configuration row {row.op} {row.surface} solve code {row.solve_code} (rtc knows fixed, variable, pickup and thermal)")
                 break
-        # 下面几条路径没有 OpticStudio 真值，对账前拒绝
         try:
             geometry.alternate_start(lens.surfaces)
         except NotImplementedError as exc:
@@ -412,7 +342,6 @@ class RtcBackend(Backend):
         return out
 
     def _system_problems(self) -> list[str]:
-        """逐波长建 rtc 系统：材料准入、折射率、面型参数等在这里暴露。"""
         for config in range(1, self.configuration_count() + 1):
             if not self.lens.plain_configurations:
                 try:
@@ -474,7 +403,6 @@ class RtcBackend(Backend):
         return out
 
     def _compare(self, model: dict[str, Any]) -> list[str]:
-        """逐项比较存盘副本与 OpticStudio 的描述；返回不一致的条目。/ Compare the copy with OpticStudio's description."""
         lens = self.lens
         out = []
         environment = model.get("environment")
@@ -542,15 +470,12 @@ class RtcBackend(Backend):
                     agrees = _same(expected, actual)
                 if not agrees:
                     out.append(f"surface {i} tilt/decenter {key}: {expected} vs {actual}")
-            # 像面之后没有介质，存盘时写 INFINITY、OpticStudio 读作 0，不参与追迹
             names = ("radius", "conic") if i == len(surfaces) - 1 else ("radius", "thickness", "conic")
             if mine.type in ("PARAXIAL", "COORDBRK"):
-                # 这两种平面没有圆锥系数，ZOS-API 可能读为 inf。
                 names = tuple(n for n in names if n != "conic")
             for name in names:
                 got, want = float(self.get_param(f"{i}.{name}")), float(s[name])
                 if name == "radius":
-                    # 平面在 OpticStudio 里读作 inf 或 0
                     got, want = (math.inf if v == 0 else v for v in (got, want))
                 if not _same(want, got):
                     out.append(f"surface {i} {name} {s[name]} vs {got}")
@@ -573,11 +498,6 @@ class RtcBackend(Backend):
         return out
 
     def reconcile(self, model: dict[str, Any]) -> list[str]:
-        """rtc 实例与 OpticStudio 交接同一份镜头时（standalone）：与它的 describe_model(None) 逐项比较，返回不一致的条目，
-        不报错。INDX 一致的材料点记入 confirmed，各波长系统随之重建，未对账的材料路径相应减少。
-        On a handover of the same lens with OpticStudio (standalone): compare with its describe_model(None) and return
-        the mismatches without raising. Materials whose INDX agrees are confirmed, so the systems are rebuilt and fewer
-        material paths stay unverified."""
         mismatches = self._compare(model)
         self._systems.clear()
         self.unverified_paths.clear()
@@ -587,8 +507,6 @@ class RtcBackend(Backend):
         return mismatches
 
     def _confirm_indices(self, s, indices) -> list[str]:
-        """一面的面后介质逐波长与 OpticStudio 的 INDX 比较；一致的 (材料, 波长) 记入 confirmed。
-        rtc 算不了的材料不算不一致，留给 _system_problems 报 BACKEND_UNSUPPORTED。"""
         from rtc.material import MaterialInvalid, MaterialUnsupported, resolve
 
         view = self._lens_view()
@@ -617,12 +535,10 @@ class RtcBackend(Backend):
         return out
 
     def _incident_surface(self, s):
-        """INDX 读的那一面：反射面报入射侧介质（reflective 实测，玻璃内的反射面报玻璃折射率），其余面报面后介质。"""
         while s.mirror or s.type == "COORDBRK":
             s = self.lens.surfaces[s.index - 1]
         return s
 
-    # ---- rtc 系统
 
     def _catalog(self):
         from rtc.system import catalog
@@ -633,7 +549,6 @@ class RtcBackend(Backend):
         return self._catalog().get(name, catalogs)
 
     def _configured(self, config: int):
-        """Lens.configured，错误转成 saos 错误。/ Lens.configured with its errors turned into saos errors."""
         from rtc.thermal import ThermalUnsupported
 
         try:
@@ -642,8 +557,6 @@ class RtcBackend(Backend):
             raise _unsupported(f"rtc: {exc}") from exc
 
     def _sync(self) -> None:
-        """让 lens.surfaces 和环境等于当前结构的值，同 OpticStudio 的 LDE：读镜头的地方都不用区分结构。只有厚度行的镜头不用同步。
-        Make lens.surfaces and the environment hold the current configuration, as OpticStudio's LDE does."""
         lens = self.lens
         if lens.plain_configurations:
             self._view = None
@@ -660,7 +573,6 @@ class RtcBackend(Backend):
         self._view = view
 
     def _lens_view(self):
-        """建系统用的镜头：当前结构解析后的那份。/ The lens systems are built from: the current configuration, resolved."""
         if self.lens.plain_configurations:
             return self.lens
         if self._view is None:
@@ -668,8 +580,6 @@ class RtcBackend(Backend):
         return self._view
 
     def _admit(self, medium, spec, wavelength: float) -> None:
-        """材料路径已准入，或这一 (材料, 波长) 建立时经 OpticStudio INDX 确认过，才允许参与追迹。"""
-        # 反射面没有自己的折射率，入射侧的材料由入射侧那一面准入
         if medium.reflect:
             return
         path = medium.path(self.lens.environment)
@@ -697,7 +607,6 @@ class RtcBackend(Backend):
                 if s.type in grin.KINDS:
                     continue
                 self._admit(_material_call(resolve, s.material, self._catalog(), self.lens.catalogs), s.material, um)
-            # 非主波长系统借主波长系统取光阑半径，免得每次各自重建一份
             primary = self._system(self.lens.primary_wave) if wave != self.lens.primary_wave else None
             self._systems[key] = _material_call(OpticalSystem, self._lens_view(), wavelength_um=um, config=self.config,
                                                 glasses=self.glasses, media=self._media, primary=primary,
@@ -712,7 +621,6 @@ class RtcBackend(Backend):
             options = self.lens.pupil_shift[3:]
             self.lens.pupil_shift = (0., 0., 0., *options) if any(options) else ()
         if getattr(self, "_batch", False):
-            # apply_values 里逐项改值时不重算，全部改完再算一次
             if edit:
                 self._dirty = True
             return
@@ -721,7 +629,6 @@ class RtcBackend(Backend):
                 self._dirty = True
             self._recompute(new_chief=new_chief)
 
-    # ---- standalone：OpticStudio 会重算的量与来源记录
 
     def _need_lens(self):
         if self.lens is None:
@@ -729,7 +636,6 @@ class RtcBackend(Backend):
         return self.lens
 
     def _recompute(self, maxima: dict[int, float] | None = None, *, new_chief: int | None = None, from_file: bool = False) -> None:
-        """按面序、同面按 LDE 列序更新求解；下游求解和自动半口径使用更新后的光路。"""
         lens = self.lens
         max_surfaces = [s.index for s in lens.surfaces if "semi_diameter" in s.solves and s.solves["semi_diameter"].kind == "Maximum"]
         if maxima is None and max_surfaces:
@@ -745,7 +651,6 @@ class RtcBackend(Backend):
         if self.standalone:
             self.held.clear()
         cells = [(s, col) for s in lens.surfaces for col in sorted(s.solves, key=lde_solves.column_order)]
-        # 同面曲率求解看到的是本次编辑后的材料；材料拾取本身只依赖前面材料。
         for surface, col in sorted(cells, key=lambda cell: cell[1] != "material"):
             solve = surface.solves[col]
             index = surface.index
@@ -809,15 +714,11 @@ class RtcBackend(Backend):
         return rtc_lens.auto_semi_diameters(self._system(lens.primary_wave), lens, len(lens.active_wavelengths), rays)
 
     def carried_unread(self) -> list[str]:
-        """读入的 .zmx 里原样带回的未知设置；处方建的镜头为空。
-        Unknown settings carried over from the loaded .zmx. Empty for a lens built from a prescription."""
         from saos.backend import rtc_lens
 
         return rtc_lens.unread_settings(self._carried)
 
     def unverified(self) -> list[str]:
-        """本镜头上与 OpticStudio 未完全对账的计算路径。
-        Calculation paths on this lens that have not been fully reconciled with OpticStudio."""
         from rtc import geometry
 
         lens = self.lens
@@ -881,7 +782,6 @@ class RtcBackend(Backend):
         return out
 
     def unreconciled(self, used) -> list[str]:
-        """当前镜头上用到且未对账的操作数。/ Unreconciled operands used on this lens."""
         used = set(used)
         known = RECONCILED_OPERANDS | WAVE_ANALYSES
         lens = self.lens
@@ -917,11 +817,6 @@ class RtcBackend(Backend):
         return sorted(used - known)
 
     def provenance(self, single: bool = False) -> dict[str, Any]:
-        """脚本结果的来源记录：后端身份、未对账的计算路径、用到的未对账操作数；取走后清空操作数记录。single 为真时
-        （结果只来自用到的这些操作数，例如 lens operand）另给 unverified_affecting：其中这个数实际依赖的路径。
-        Provenance for a script result: backend identity, unreconciled paths, unreconciled operands used (then cleared).
-        With single (the result comes from the operands used alone, as in lens operand) also unverified_affecting: the
-        paths among them this number depends on."""
         used = self.take_used()
         out = {**self.identity(), "unverified": self.unverified(), "operands_unverified": self.unreconciled(used)}
         if single:
@@ -929,13 +824,6 @@ class RtcBackend(Backend):
         return out
 
     def affected_by(self, used) -> list[str]:
-        """只由 used 这些操作数算出的数依赖本镜头的哪些未对账路径。每条路径默认影响所有数；只有证明过不依赖的才去掉，
-        现在只有一条：全部是 SEMI_INDEPENDENT 里的操作数、且半口径不定孔径（不是 Float By Stop Size 配不固定的光阑半口径）
-        时，自动半口径不算。脚本、分析和度量目录的结果依赖不可知，不用它。
-        The unreconciled paths of this lens a number computed from the operands used alone depends on. Every path counts
-        by default; one is dropped only where shown not to matter: automatic semi-diameters, for operands all in
-        SEMI_INDEPENDENT on a lens whose semi-diameters do not set the aperture. Scripts, analyses and metrics, whose
-        dependencies are unknown, do not use it."""
         paths = self.unverified()
         names = {str(n).upper() for n in used}
         if self.lens and any(s.has_pose for s in self.lens.surfaces) and set(self.unreconciled(names)) & {"EXPP", "EXPD"}:
@@ -959,20 +847,15 @@ class RtcBackend(Backend):
         return stop is None or not stop.semi_fixed
 
     def take_used(self) -> frozenset[str]:
-        """取走并清空自上次取走以来用到的操作数与测量名（含已对账的）。/ Take and clear the operands and measurements used since last taken."""
         used, self._used = frozenset(self._used), set()
         return used
 
     def note_used(self, names) -> None:
-        """补记用到的操作数，给从缓存取回的结果用（kit.memo）。/ Record operands used, for results served from a cache (kit.memo)."""
         self._used.update(names)
 
     def optical_system(self, wave: int):
-        """第 wave 个波长的 rtc 光学系统（材料已过准入），给 rtc.adtrace 这类直接用内核的探索代码。
-        The rtc optical system of wavelength wave (materials admitted), for exploration code using the kernel directly."""
         return self._system(wave)
 
-    # ---- Backend 接口
 
     def start(self) -> dict[str, Any]:
         return self.identity()
@@ -1017,7 +900,6 @@ class RtcBackend(Backend):
         self.path, self._dirty = Path(path), False
 
     def _write(self, path: Path) -> None:
-        """当前镜头连同评价函数写成 .zmx，不改 self.path。/ Write the lens with its merit function, leaving self.path alone."""
         from rtc.zmx import MFERow
 
         from saos.backend import rtc_lens, rtc_merit
@@ -1041,7 +923,6 @@ class RtcBackend(Backend):
         self.merit, self.material_vars, self._carried = [], {}, None
 
     def build(self, prescription: dict[str, Any]) -> None:
-        """standalone：按规范化处方搭建镜头（rtc 复现不了或写不出的项一次全部列出，BACKEND_UNSUPPORTED）。"""
         if not self.standalone:
             raise _unsupported("an rtc copy cannot be rebuilt; build the lens on OpticStudio")
         from saos.backend import rtc_lens
@@ -1058,11 +939,6 @@ class RtcBackend(Backend):
         return self._dirty
 
     def describe_model(self, folder: Path | None, prefix: str = "layout") -> dict[str, Any]:
-        """rtc 实例上镜头的描述数据，字段与 ZosBackend.describe_model(None) 相同，供结构指纹、逐轮材料记录和镜头哈希用；
-        unread 列出原样带回的未知设置。模型页的剖面图由后台进程用 viz 数据画（model_report.section_layout），这里不出图。
-        The rtc instance's lens description with ZosBackend.describe_model(None)'s fields, for the structural fingerprint,
-        per-round materials and the lens hash; unread lists unknown settings carried from the file. The daemon draws the
-        model page's section from the viz data (model_report.section_layout); no pictures here."""
         if not self.standalone:
             raise _unsupported("model descriptions are measured on OpticStudio; open the lens in an OpticStudio instance for saos lens describe")
         if folder is not None:
@@ -1145,9 +1021,6 @@ class RtcBackend(Backend):
         return {"kind": "catalog", "name": name, "catalogs": catalogs, "status": self.glass_status(name, catalogs)}
 
     def medium_indices(self, ref: Any, wavelengths_um: list[float]) -> list[float]:
-        """面后介质在任意波长的折射率，与 INDX 同一条材料路径，不改镜头的波长表。玻璃专家在 rtc 实例上取当前材料的坐标用；
-        OpticStudio 那边只能临时改波长表再读 INDX。
-        The index after a surface at any wavelengths, by INDX's material path, leaving the wavelength table alone."""
         from rtc.material import resolve
 
         view = self._lens_view()
@@ -1159,7 +1032,6 @@ class RtcBackend(Backend):
         return [float(_material_call(medium.index, float(w), env, reference=view.environment)) for w in wavelengths_um]
 
     def _indices(self, index: int) -> list[float | None]:
-        """面后介质在各波长的折射率（同 OpticStudio 的 INDX）；算不出的波长为 None。"""
         out: list[float | None] = []
         for w in range(1, len(self.lens.active_wavelengths) + 1):
             try:
@@ -1169,7 +1041,6 @@ class RtcBackend(Backend):
         return out
 
     def configurations(self) -> dict[str, Any]:
-        """多重结构，形式同 ZosBackend.configurations。/ Multi-configuration data, shaped as ZosBackend.configurations."""
         lens = self.lens
         count = self.configuration_count()
         if not lens.plain_configurations:
@@ -1201,7 +1072,6 @@ class RtcBackend(Backend):
         return keys[row - 1]
 
     def _config_cell(self, name: str):
-        """config.<c>.<r> 的单元格。/ The cell of config.<c>.<r>."""
         config, row = (int(v) for v in name.split("."))
         if not 1 <= config <= self.configuration_count():
             raise SaosError(ErrorCode.BAD_ARGS, f"configuration {config} out of range 1–{self.configuration_count()}")
@@ -1211,7 +1081,6 @@ class RtcBackend(Backend):
         return cells[row - 1]
 
     def config_cell_target(self, key: str) -> tuple[int, str]:
-        """变量键 config.<c>.<r> 对应的 (面号, 面参数)，优化器按它定差分步长。"""
         _, config, row = key.split(".")
         op, surface, par = self._config_row(int(row))
         name = {"CRVT": "curvature", "THIC": "thickness", "CONN": "conic", "SDIA": "semi_diameter", "MCSD": "semi_diameter", "PRAM": f"par{par}"}.get(op)
@@ -1220,7 +1089,6 @@ class RtcBackend(Backend):
         return surface, name
 
     def _surface_cell(self, surface: int, param: str):
-        """这个面参数在当前结构的单元格；没有这一行时为 None。"""
         from saos.lensdata import PAR_RE
 
         lens = self.lens
@@ -1234,8 +1102,6 @@ class RtcBackend(Backend):
         return lens.cell(op, surface, self.config) if op else None
 
     def vary_config(self, rows: list[int], configs: list[int] | None, on: bool) -> dict[str, str]:
-        """把多重结构的格设为变量或固定，同 ZosBackend.vary_config。热跟随格设固定时留下现在的值。
-        Make cells variable or fixed, as ZosBackend.vary_config; a thermal cell made fixed keeps its current value."""
         lens = self._designing("saos opt vary")
         count = self.configuration_count()
         configs = configs or list(range(1, count + 1))
@@ -1263,18 +1129,12 @@ class RtcBackend(Backend):
         return out
 
     def make_thermal(self, temperatures: list[float], tce: float) -> dict[str, Any]:
-        """结构 1 是现在的镜头，其余结构是给定温度下的热跟随（同 OpticStudio 的 Make Thermal，不需要启动它）。tce 是镜筒的
-        膨胀系数（1e-6/K），写进所有面的 TCED。结果形式同 describe_model 的 configurations。
-        Configuration 1 is the lens as it is, the others follow it thermally at the given temperatures, as OpticStudio's
-        Make Thermal does, without starting it. tce is the barrel's expansion (1e-6/K), written to every surface's TCED."""
         from rtc import thermal
         from rtc.material import MaterialInvalid
 
         lens = self._designing("Make Thermal")
-        # 单结构文件也可能带一行 MOFF（OpticStudio 的默认空行）
         if any(row.op != "MOFF" for row in lens.mce) or lens.num_configs > 1:
             raise _unsupported("the lens already has multi-configuration rows; Make Thermal needs a single configuration")
-        # 在副本上生成并验证完才算数：任何一步失败，实例回到调用前的状态
         saved = self.config, self.held, self._dirty, set(self.unverified_paths)
         draft = copy.deepcopy(lens)
         draft.mce = []
@@ -1312,8 +1172,6 @@ class RtcBackend(Backend):
         return list(NAMES)
 
     def analysis(self, name: str, settings: dict[str, Any], text_path: Path) -> dict[str, Any]:
-        """在 rtc 计算 FFT PSF/MTF、像面波前或 Zernike 分析，返回数值及实际设置。
-        Computes FFT PSF/MTF, wavefront maps or Zernike coefficients at the image."""
         from rtc.analysis import wave_export
 
         if name in wave_export.NAMES:
@@ -1348,7 +1206,6 @@ class RtcBackend(Backend):
         raise _unsupported(f"rtc has no analysis {name}; available: {', '.join(self.analysis_types())}")
 
     def _mtf_series(self, fields: list[int], waves: list[int] | None, n: int, top: float, diffraction: bool):
-        """FFT MTF 的曲线（OpticStudio 导出的形式：每个视场一条，y 为 Tangential、Sagittal），算不出的视场记进 problems。"""
         from rtc.psf import mtf_fft
 
         lens = self.lens
@@ -1417,12 +1274,10 @@ class RtcBackend(Backend):
 
     @staticmethod
     def _conic(s) -> float:
-        # 近轴面没有圆锥系数：ZOS-API 读作 inf、存盘为 0；按 OpticStudio 的读数给出，结构指纹才与批准记录一致
         return math.inf if s.type.upper() in rtc_lens.NO_CONIC_TYPES else s.conic
 
     @staticmethod
     def _material(s) -> str | dict[str, float]:
-        """get_param 的材料值：目录牌号、空气空串，模型玻璃为 {nd, vd, dpgf}（与 ZOS 后端相同）。"""
         from rtc.material import Model
 
         spec = s.material
@@ -1432,7 +1287,6 @@ class RtcBackend(Backend):
 
     @staticmethod
     def _material_text(s) -> str:
-        """surfaces() 里的材料文字：模型玻璃写成 "MODEL nd vd dpgf"，调用方可以一律当字符串处理。"""
         from rtc.material import Model
 
         spec = s.material
@@ -1445,11 +1299,6 @@ class RtcBackend(Backend):
         return self.surfaces()[index]
 
     def operand(self, name: str, int1: int, int2: int, data: list[float]) -> float:
-        """rtc 能算的操作数（RAY_OPERANDS、SYSTEM_OPERANDS），参数约定同 OpticStudio：光线类 Int1 = 面、Int2 = 波长、
-        数据 = Hx、Hy、Px、Py；EFFL、PETZ 的 Int2 = 波长（0 为主波长）；TTHI 的 Int1、Int2 = 首末面；INDX 的 Int1 = 面、
-        Int2 = 波长；SSAG 的 Int1 = 面，数据 = X、Y；rtc.registry 登记的操作数按各自的说明。其余报 BACKEND_UNSUPPORTED。
-        The operands rtc computes, with OpticStudio's argument conventions (rtc.registry operands as each documents);
-        others raise BACKEND_UNSUPPORTED."""
         from rtc import firstorder
         from rtc.operands import Operands
 
@@ -1520,7 +1369,6 @@ class RtcBackend(Backend):
         raise AssertionError(op)
 
     def _seidel_table(self, wave: int):
-        """第 wave 个波长的逐面 Seidel 系数；有两个以上波长时用最短、最长波长填初级色差两列。"""
         from rtc.seidel import seidel
 
         lens = self._need_lens()
@@ -1541,10 +1389,6 @@ class RtcBackend(Backend):
         return float(column[table.surfaces.index(index)])
 
     def _total_distortion(self, wave: int) -> float:
-        """OpticStudio 的 DIST(Int1=0)：最大视场处实际主光线与近轴主光线在像面的高度差，按近轴像高的百分比给出；
-        Int1≥1 的逐面 DIST 是波数 W311，两者单位不同（2026-11-10 与 OpticStudio 实测：-0.020651123 对 0.153819723）。
-        OpticStudio's DIST(Int1=0): the real chief ray's image height minus the paraxial one, as a percentage of the
-        paraxial height; a surface's DIST is the wavefront W311 instead."""
         from rtc.seidel import paraxial
         from rtc.trace import trace
 
@@ -1561,15 +1405,12 @@ class RtcBackend(Backend):
 
     @staticmethod
     def _field_fraction(system, hy: float) -> float:
-        """归一化视场 Hy 相当于最大径向视场的几分之几。径向归一化下就是 Hy；矩形归一化的 Hy 按 y 方向的最大视场计，
-        而 rtc.seidel 的近轴主光线按最大径向视场发射，两者要换算，否则与追迹用的 Hy 不是同一个视场。"""
         from rtc.seidel import max_field
 
         top = max_field(system)
         return float(hy) * system._field_scale()[1] / top if top else 0.0
 
     def _paraxial_operand(self, op: str, surf: int, wave: int, data: list[float]) -> float:
-        """PARY、PATY：近轴光线在面 surf 处的 y 高度、面后的 y 斜率。特殊面的有限高度光线逐面追迹。"""
         from rtc.seidel import paraxial
 
         system = self._system(wave)
@@ -1600,12 +1441,6 @@ class RtcBackend(Backend):
         return float(py * marginal[k][column] + chief[k][column])
 
     def seidel(self, wave: int = 0) -> dict[str, Any]:
-        """逐面三阶像差（波数），形式同 Backend.seidel，另有初级色差两列 W020、W111（最短与最长波长之间，只有一个波长时
-        为 0）和拉氏不变量。按 Welford 的定义实现（rtc.seidel）；逐面数值与 OpticStudio 的 DIST/SPHA 等操作数一致
-        （2026-11-10 实测 1.3e-15），totals 是各面之和，不是 DIST(Int1=0) 的畸变百分比。
-        Per-surface third-order aberrations in waves, shaped like Backend.seidel, plus the primary colour columns W020 and W111
-        (between the shortest and longest wavelength) and the Lagrange invariant. Surface values match OpticStudio's
-        operands; totals are their sums, not DIST's percentage distortion."""
         from rtc.seidel import WAVES
 
         lens = self._need_lens()
@@ -1632,7 +1467,6 @@ class RtcBackend(Backend):
         return self._ray_value(op, self._index(surf), system, block, 0, (hx, hy, px, py))
 
     def _ray_value(self, op: str, index: int, system, block, ray: int, coords: tuple) -> float:
-        """已追迹光线块中第 ray 条光线在面 index 上的光线操作数；coords 为 (Hx, Hy, Px, Py)。"""
         from rtc.trace import launch
 
         if index < 1:
@@ -1651,7 +1485,6 @@ class RtcBackend(Backend):
                 return float((rotation @ [x, y, z] + origin)["XYZ".index(op[-1])])
             return float((rotation @ [l, m, n])["ABC".index(op[-1])])
         values = {"REAX": x, "REAY": y, "REAZ": z, "REAR": math.hypot(x, y), "REAA": l, "REAB": m, "REAC": n,
-                  # 手册：RANG 是相对该面局部 z 轴的光线角（弧度）
                   "RANG": math.atan2(math.hypot(l, m), n)}
         if op not in ("RAID", "RAED"):
             return values[op]
@@ -1719,8 +1552,6 @@ class RtcBackend(Backend):
         return Session()
 
     def wavefront_rms(self, wave: int, fields: list[int | tuple[float, float]]) -> list[float | None]:
-        """像面波前的 RMS（波），用 Standard Zernike 分析的光线积分，剔除平移和倾斜。
-        RMS in waves from integration of the rays in the Standard Zernike analysis, with piston and tilt removed."""
         from rtc.analysis.wavefront import samples, untilted
 
         lens = self._need_lens()
@@ -1754,18 +1585,12 @@ class RtcBackend(Backend):
         return out
 
     def global_matrix(self, index: int):
-        """局部面坐标到全局参考面的旋转和平移。"""
         try:
             return self._system(self._need_lens().primary_wave).global_matrix(int(index))
         except ValueError as exc:
             raise SaosError(ErrorCode.BAD_ARGS, str(exc)) from exc
 
     def quick_focus(self) -> dict[str, Any]:
-        """按 RMS 光斑半径调整像面前一面的厚度（全部视场与波长按权重，各视场以自身质心为参考），与 ZOS 后端调的是同一个厚度。
-        像面前是均匀介质时光线是直线，RMS² 对厚度改变量是二次函数，极小值有闭式解；像面弯曲时再迭代至多 5 次。光瞳采样与
-        OpticStudio 的 Quick Focus 不同，未对账。
-        Adjust the thickness before the image for the smallest RMS spot radius over every field and wavelength (weighted,
-        each field about its own centroid); closed form per step for straight rays, up to 5 steps for a curved image."""
         from rtc.trace import trace
 
         from saos.lensdata import pupil
@@ -1812,7 +1637,6 @@ class RtcBackend(Backend):
                 break
         return {"surface": index, "thickness_before": before, "thickness_after": lens.thickness(index, self.config), "backend": "rtc"}
 
-    # ---- 设计阶段：变量、评价函数与优化
 
     def _designing(self, what: str):
         if not self.standalone:
@@ -1820,8 +1644,6 @@ class RtcBackend(Backend):
         return self._need_lens()
 
     def variables(self) -> list[str]:
-        """当前的变量（get_param 的键），按面序：曲率、厚度、圆锥、Par 列、格点、模型玻璃的 nd 与 vd。换料变量不在其中。
-        The current variables as get_param keys, in surface order; substituted materials are not among them."""
         lens = self._designing("variables")
         out = []
         for s in lens.surfaces:
@@ -1862,7 +1684,6 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {name} is held by a {self.held[f'{surface}.{name}']} solve")
         cell = self._surface_cell(surface, param)
         if cell is not None and cell.op != "GLSS":
-            # 多重结构行盖住了 LDE 的格：变量要设在单元格上
             if cell.solve_code not in (0, 1):
                 raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {name} follows configuration {cell.source_config} in configuration {self.config}; "
                                 f"select configuration {cell.source_config} to make it a variable")
@@ -1913,7 +1734,6 @@ class RtcBackend(Backend):
         return out if param == "material" else ("Variable" if on else "Fixed")
 
     def _vary_material(self, s, on: bool, mode: str | None, catalog: str | None) -> str:
-        """模型玻璃（nd、νd 可变，起点取目录玻璃的 nd、νd）或目录内替换（只在 Hammer、全局搜索里换）。同 ZosBackend._vary_material。"""
         from rtc.material import Model, as_model
 
         if not on:
@@ -1939,12 +1759,9 @@ class RtcBackend(Backend):
         self.material_vars[s.index] = {"mode": "substitute", "catalog": name}
         return "MaterialSubstitute"
 
-    # 面型的 SurfaceType 名（ZosBackend.change_surface_type 的返回值）
     SURFACE_TYPES = {"STANDARD": "Standard", "EVENASPH": "EvenAspheric", **rtc_lens.SURFACE_TYPES}
 
     def change_surface_type(self, index: int, surface_type: str) -> str:
-        """更换面型并恢复目标面参数的默认值。
-        Switch surface type and reset its parameter columns to their defaults."""
         from saos.backend import rtc_lens
 
         lens = self._designing("changing a surface type")
@@ -1996,7 +1813,6 @@ class RtcBackend(Backend):
         return self.SURFACE_TYPES[kind]
 
     def _asphere_rows(self, index: int, kind: str) -> None:
-        """热结构里换面型时同步 PRAM 行，系数才跟着温度走。/ Keep the PRAM rows in step, so the terms follow the temperature."""
         from rtc import thermal
 
         lens = self.lens
@@ -2010,7 +1826,6 @@ class RtcBackend(Backend):
             thermal.drop_asphere_rows(lens, index)
 
     def set_solve(self, index: int, param: str, solve: dict[str, Any]) -> dict[str, Any]:
-        """设置、替换或解除一个 LDE 求解，并回读类型。/ Replace one LDE solve and return its applied type."""
         lens = self._designing("set_solve")
         if not isinstance(solve, dict) or not isinstance(solve.get("type"), str) or not isinstance(param, str):
             raise SaosError(ErrorCode.BAD_ARGS, "set_solve requires a column and a solve with a type")
@@ -2059,7 +1874,6 @@ class RtcBackend(Backend):
         return Path(self._catalog().folder)
 
     def _glass_table(self, catalog: str) -> list:
-        """目录的牌号表（saos.glasscat，取自 rtc 用的玻璃文件夹）；找不到或读不了时为空。"""
         from saos import glasscat
 
         key = catalog.upper()
@@ -2081,7 +1895,6 @@ class RtcBackend(Backend):
         return None
 
     def substitute_catalog(self, catalog: str | None) -> str:
-        """同 ZosBackend.substitute_catalog：指定的目录，否则成都光明在产目录（玻璃文件夹里有时），再否则全部在用目录。"""
         name = (catalog or "").upper()
         if not name and any(p.stem.upper() == DEFAULT_SUBSTITUTE_CATALOG for p in self._glass_dir().glob("*.[Aa][Gg][Ff]")):
             name = DEFAULT_SUBSTITUTE_CATALOG
@@ -2095,7 +1908,6 @@ class RtcBackend(Backend):
         return None if not table else any(g.name.upper() == name.upper() for g in table)
 
     def _use_catalog(self, name: str) -> None:
-        """替换只在在用目录里找牌号：不在就加进 GCAT（这是对镜头的改动）/ add the catalog to GCAT when not in use."""
         from saos.protocol import MaterialError
 
         lens = self.lens
@@ -2108,8 +1920,6 @@ class RtcBackend(Backend):
         self._dirty = True
 
     def _substitutes(self) -> dict[int, list[str]]:
-        """换料变量的各面可换的牌号：所选目录（空为全部在用目录）里 n、V 离现在的玻璃最近的 SUBSTITUTE_NEIGHBOURS 种，含现在的。
-        Per substituted surface, the glasses of its catalog nearest in n and V to the current one, the current one included."""
         from rtc.material import as_model
 
         from saos import glasscat
@@ -2126,8 +1936,6 @@ class RtcBackend(Backend):
         return out
 
     def apply_values(self, values: dict[str, float]) -> None:
-        """一次改多个参数、只重算一次（求解与自动半口径）；任何一项或重算失败时全部恢复，报 VALUE_NOT_APPLIED 或原错误。
-        Set several parameters with one recomputation; on any failure everything is restored."""
         self._need_lens()
         before = {k: self.get_param(k) for k in values}
         state = self._dirty, {s.index: s.semi_fixed for s in self.lens.surfaces}
@@ -2175,7 +1983,6 @@ class RtcBackend(Backend):
         return rtc_merit.Evaluator(self, self.merit).evaluate()
 
     def merit_wizard(self, settings: dict[str, Any]) -> int:
-        """rtc 的序列优化向导（rtc_merit.wizard_rows）；start_at 之前的行保留，其后换成向导的行（同 OpticStudio）。"""
         from saos.backend import rtc_merit
 
         lens = self._designing("the optimisation wizard")
@@ -2192,7 +1999,6 @@ class RtcBackend(Backend):
         return len(self.merit)
 
     def merit_append(self, rows: list[dict[str, Any]]) -> list[int]:
-        """同 ZosBackend.merit_append：插在第一个 DMFS 之前；rtc 算不了的操作数整批拒绝，评价函数不变。"""
         from saos.backend import rtc_merit
         from saos.ctx.rows import compile_rows
 
@@ -2213,7 +2019,6 @@ class RtcBackend(Backend):
         self.merit, self._dirty = [], True
 
     def merit_value(self) -> float:
-        """OpticStudio 定义的评价函数值；有正权重的行算不出时为 inf。/ The merit value; inf when a weighted row fails."""
         return self._evaluate_merit().merit if self.merit else 0.0
 
     def merit_rows(self) -> list[dict[str, Any]]:
@@ -2226,15 +2031,6 @@ class RtcBackend(Backend):
                 for k, r in enumerate(self.merit) if r.type != "BLNK"]
 
     def merit_jacobian(self, *, method: str = "hybrid") -> dict[str, Any]:
-        """当前镜头处评价函数对各变量的雅可比，局部优化每一步用的就是它（切向与逐行差分回退，可用 difference 强制前向差分）。
-        residuals[i] = √权重·(值 − 目标)，对应 rows[i] 行；jacobian[i][j] = ∂residuals[i]/∂variables[j]。边界类行不进残差，
-        在 constraints 里：values ≥ 0 为满足，jacobian 同样按变量排列。镜头算完后回到原值。
-        The Jacobian of the merit function at the current lens, the one each local-optimisation step uses. method="difference" requests forward differences.
-        differenced_rows lists the one-based fallback rows. residuals[i] = sqrt(weight)·(value − target) of merit row rows[i];
-        jacobian[i][j] = d residuals[i] / d variables[j]. Boundary rows are constraints (values >= 0 when met) with their
-        own Jacobian. variable_effects gives the change of every raw row value and the merit per unit variable.
-        Singular values use the unscaled residual Jacobian; condition_number is null for a deficient column rank.
-        The lens is back at its values afterwards."""
         from saos.backend import rtc_optim
 
         if method not in ("hybrid", "difference"):
@@ -2269,11 +2065,6 @@ class RtcBackend(Backend):
 
     def optimize(self, cycles: str, cores: int | None = None, *, max_seconds: float | None = None,
                  on_progress=None, should_cancel=None, algorithm: str | None = None) -> dict[str, Any]:
-        """默认用带精确约束的阻尼最小二乘，od 沿正交方向采样；cycles 换成迭代次数（auto 到收敛，至多 CYCLES["auto"] 次）。
-        结果字段同 ZosBackend.optimize，另有约束数、违背量和是否收敛。cores 不用（单线程）。
-        Damped least squares with exact constraints or derivative-free orthogonal sampling (od). Cycles count iterations. Result fields as ZosBackend.optimize plus
-        constraint counts, violation and convergence. constraint_diagnostics gives tight bounds and endpoint multipliers
-        for half the squared weighted residual norm, plus the norm of its stationarity residual. cores is unused (single thread)."""
         import time
 
         from saos.backend import rtc_optim
@@ -2291,10 +2082,6 @@ class RtcBackend(Backend):
 
     def optimize_search(self, kind: str, cores: int | None = None, *, max_seconds: float,
                         on_progress=None, should_cancel=None, rel: float | None = None) -> dict[str, Any]:
-        """Hammer、多启动或逃逸函数搜索（rtc_optim.search），到 max_seconds 或取消为止；结束后镜头是找到的最好解。找到的系统写在镜头文件旁
-        （多启动和逃逸搜索 GLOPT_NNNN.zmx 按评价函数从小到大，Hammer 为 <镜头>_0000_HAMMER.zmx），由后台进程归档，同 OpticStudio。
-        Hammer, multi-start or escape-function search until max_seconds or a cancel; the lens ends on the best solution. The systems found are
-        written next to the lens file for the daemon to archive, as OpticStudio does."""
         from saos.backend import rtc_optim
         from saos.budget import outcome
 
@@ -2324,7 +2111,6 @@ class RtcBackend(Backend):
         return out
 
     def _write_search(self, kind: str, result: dict[str, Any], problem) -> None:
-        """把搜索找到的系统写在镜头文件旁（没存过盘的镜头不写），最后回到最好解。"""
         if self.path is None:
             return
         best = result["best"]
@@ -2341,11 +2127,9 @@ class RtcBackend(Backend):
                 self.set_param(f"{s}.material", name)
             problem.apply(best.x)
 
-    # ---- 流程图窗口
 
     @staticmethod
     def _aperture_spec(surface) -> dict[str, Any]:
-        """面孔径写成 ZOS 后端 _aperture_dict 的形式，交给 saos.geometry。"""
         code = surface.aperture_code
         common = {"ApertureXDecenter": surface.ap_dx, "ApertureYDecenter": surface.ap_dy}
         if code == 1:
@@ -2362,7 +2146,6 @@ class RtcBackend(Backend):
         return {"type": "FloatingAperture" if code == 10 else "None"}
 
     def _geometry_items(self) -> list[dict[str, Any]]:
-        """交叠检查的面，取法同 ZosBackend._geometry_items：网格到零件外缘，净口径外面形照常延伸。"""
         from saos import geometry
 
         lens = self._need_lens()
@@ -2405,10 +2188,6 @@ class RtcBackend(Backend):
         return geometry.merge_configurations(results)
 
     def viz_data(self, folder: Path | None, *, fan: int = 7, full: bool = True, rays: bool = True) -> dict[str, Any]:
-        """流程图窗口的数据，结构同 ZosBackend.viz_data：逐面几何、布局光线、Lens Data、交叠检查；full 时（每轮的 viz.json）
-        另有点列图（spot）、光线扇图（fan）和 FFT MTF（mtf）。另带 backend 与 unverified，窗口据此标明数值来自 rtc。
-        Data for the workflow window shaped like ZosBackend.viz_data; with full also the spot, ray fan and FFT MTF.
-        backend and unverified tell the window the numbers come from rtc."""
         from rtc.trace import trace
 
         from saos import geometry
@@ -2506,10 +2285,6 @@ class RtcBackend(Backend):
         return out
 
     def _spot_plot(self, norm, pupil_grid: int = 31) -> dict[str, Any]:
-        """点列图：方形网格取单位圆内的光瞳点，各视场各波长追到像面，相对主波长主光线（同 ZosBackend.viz_data）；
-        RMS、GEO 为全部波长按权重合在一起、相对同一主光线的值（µm），每个波长一列同值，形式同 OpticStudio 的 Standard Spot。
-        The spot diagram as ZosBackend.viz_data draws it; RMS and GEO over every wavelength by weight about the primary
-        chief ray (µm), one equal value per wavelength column as OpticStudio's Standard Spot gives."""
         from rtc.trace import trace
 
         lens = self.lens
@@ -2544,8 +2319,6 @@ class RtcBackend(Backend):
                 "geo_radius": geo, "analysis_settings": {"ReferTo": "ChiefRay", "Pattern": "square grid", "RayDensity": pupil_grid}}
 
     def _fan_plot(self, norm, points: int = 21) -> dict[str, Any]:
-        """光线扇图：子午扇（Px = 0）的 ey 与弧矢扇（Py = 0）的 ex，相对主波长主光线，各波长一条，单位同镜头；
-        追不到像面的点为 None。/ Ray fans about the primary chief ray: ey along Py and ex along Px, one curve per wavelength."""
         from rtc.trace import trace
 
         lens = self.lens
@@ -2594,7 +2367,6 @@ class RtcBackend(Backend):
             self.config = n
             self._changed(edit=False)
 
-    # ---- 参数
 
     def _index(self, ref: Any) -> int:
         from saos.lensdata import surface
@@ -2753,7 +2525,6 @@ class RtcBackend(Backend):
                     raise _unsupported("finite distance is not supported with these system settings")
             s.thickness = number
         elif param == "conic" and rtc_lens.lacks_column(s.type, "conic"):
-            # 读出的值（无圆锥面型为 inf，坐标断点为 0）原样写回（kept 恢复时）不改任何东西；其他值无处可写
             if parse_numeric(param, value) != self._conic(s):
                 raise SaosError(ErrorCode.BAD_ARGS, f"surface {index} ({TYPE_NAMES.get(s.type, s.type)}) has no conic")
         elif param in ("conic", "semi_diameter", "mech_semi_diameter"):
@@ -2798,7 +2569,6 @@ class RtcBackend(Backend):
             raise _unsupported(f"surface {surface.index} type {surface.type}: {exc}") from exc
 
     def _write_cell(self, index: int, param: str) -> None:
-        """改了 LDE 的值：有这一行时同步写进当前结构的单元格（set_param 已挡住拾取和热跟随的格）。"""
         s = self.lens.surface(index)
         cell = self._surface_cell(index, param)
         if cell is None:
@@ -2829,7 +2599,6 @@ class RtcBackend(Backend):
             raise _unsupported("rtc assumes air in object space")
         if not isinstance(spec, Catalog) and any(r.op == "GLSS" and r.surface == s.index for r in self.lens.mce):
             raise _unsupported(f"surface {s.index} has GLSS rows; they hold catalog glasses only")
-        # 增删反射面会翻转后面所有面的符号和厚度，属于换结构，rtc 只接受建模时就有的反射面
         if isinstance(spec, Mirror) or s.mirror:
             raise _unsupported(f"surface {s.index}: rtc cannot add or remove a mirror on a built lens; rebuild the lens")
         if s.type in grin.KINDS:
@@ -2840,7 +2609,6 @@ class RtcBackend(Backend):
             s.material = spec
             return
         medium = _material_call(resolve, spec, self._catalog(), self.lens.catalogs)
-        # 先查准入、算全部有效波长再提交，失败时材料和系统缓存都不变
         for wavelength, _ in self.lens.active_wavelengths:
             self._admit(medium, spec, wavelength)
             _material_call(medium.index, wavelength, self.lens.environment)
@@ -2864,7 +2632,6 @@ class RtcBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"{label} {k} out of range 1–{count}")
         return k - 1
 
-    # ---- 追迹
 
     def trace_batch(self, rays, to: int):
         from rtc.trace import trace
@@ -2887,7 +2654,6 @@ class RtcBackend(Backend):
             except NotImplementedError as exc:
                 raise _unsupported(f"rtc: {exc}") from exc
             k = block.surface_index.index(to)
-            # 只有目标面及其之前的错误和渐晕才算数，与 OpticStudio 追到目标面为止一致
             error = np.where((np.abs(block.error) > 0) & (np.abs(block.error) <= to), block.error, 0)
             vig = np.where((block.vig > 0) & (block.vig <= to), block.vig, 0)
             target = np.full(len(error), k)

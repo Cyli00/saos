@@ -1,5 +1,3 @@
-"""按公差行在处方副本上施加有符号扰动。"""
-
 import copy
 from dataclasses import replace
 import math
@@ -13,7 +11,6 @@ from .rows import Row
 
 
 GROUP = {"TEDX": 0, "TEDY": 1, "TETX": 2, "TETY": 3, "TETZ": 4}
-
 
 
 def _glass(lens, surface, dn, dv):
@@ -81,7 +78,6 @@ def _apply(lens, row, value, wavelength, angle):
 
 
 def perturb_many(lens, changes, *, config=None, monte_carlo=False):
-    """各项为 (行, 偏差, 测试波长 µm[, 随机方位角 °])；面号指向原处方。"""
     if lens.units.upper() != "MM":
         raise NotImplementedError("tolerancing requires millimetres")
     result = copy.deepcopy(lens)
@@ -126,6 +122,5 @@ def perturb_many(lens, changes, *, config=None, monte_carlo=False):
 
 
 def perturb(lens, row: Row, value, *, wavelength=None, config=None):
-    """独立施加一项公差。缺省使用主波长，测试波长单位 µm。"""
     wave = lens.active_wavelengths[lens.primary_wave-1][0] if wavelength is None else wavelength
     return perturb_many(lens, [(row, value, wave)], config=config)

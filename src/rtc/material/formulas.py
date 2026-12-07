@@ -1,8 +1,3 @@
-"""AGF 公式编号 1–13 的色散式（手册 §8.1.2.6 的写法），统一使用 float64。
-
-极点与零值的回退行为由 ZOS-API 实测结果反推。
-"""
-
 from functools import partial
 from numbers import Real
 
@@ -40,7 +35,6 @@ def _schott(w, c, nd, kind):
             value = value + c[i] / _power(s, i - 1)
         if kind == 12:
             value = value + c[6] * s * s + c[7] * s * s * s
-    # n² 为零或 NaN 时回退到 nd²（ZOS-API 实测）
     value = np.where((value == 0) | np.isnan(value), nd * nd if nd != 0 else 1.0, value)
     return np.sqrt(np.abs(value))
 

@@ -1,12 +1,3 @@
-"""rtc 实例（SAOS_BACKEND=rtc）的镜头：处方 → rtc 镜头，rtc 镜头 → .zmx，以及 OpticStudio 会替用户重算的量
-（LDE 求解、自动半口径）。
-Lenses of the rtc instance: prescription → rtc lens, rtc lens → .zmx, and what OpticStudio recomputes for the user
-(LDE solves, automatic semi-diameters).
-
-.zmx 只写 OpticStudio 24.1 存盘样本里的格式（含 tests/fixtures/cases/truth.json 的 zmx 字段）。
-膜层等未建模的处方项报 BACKEND_UNSUPPORTED。
-"""
-
 from __future__ import annotations
 
 import math
@@ -20,7 +11,6 @@ from rtc.sizing import (
 from rtc import grin, solves, zmx
 from saos.protocol import ErrorCode, SaosError
 
-# 处方面型（小写去分隔符）→ .zmx 的 TYPE
 TYPES = {
     "standard": "STANDARD",
     "paraxial": "PARAXIAL",
@@ -128,7 +118,6 @@ NO_CONIC_TYPES = (*PLANE_TYPES, "CHEBYSHV", "ELLIGRAT", "ELLIGRA2")
 
 
 def lacks_column(kind: str, column: str) -> bool:
-    """坐标断点和平面型没有曲率列，坐标断点和无圆锥的面型没有圆锥列。"""
     if column not in ("radius", "conic"):
         return False
     kind = kind.upper()
@@ -140,15 +129,11 @@ APERTURES = {"entrance_pupil_diameter": "EPD", "image_f_number": "FNO", "object_
 FIELD_TYPES = {"angle": ("ANGLE", 0), "object_height": ("OP1", 1), "paraxial_image_height": ("OP2", 2),
               "real_image_height": ("OP3", 3), "theodolite_angle": ("OP4", 4)}
 AIMING = {"off": 0, "paraxial": 1, "real": 2}
-# 处方面孔径 → (.zmx 行名, 类型码)：只收有 OpticStudio 24.1 存盘样本的类型，列序与 rtc.zmx 的解析一致
 SURFACE_APERTURES = {"circular": ("CLAP", 1), "circular_obscuration": ("OBSC", 2), "spider": ("SPID", 3),
                      "rectangular": ("SQAP", 4), "rectangular_obscuration": ("SQOB", 5),
                      "elliptical": ("ELAP", 6), "elliptical_obscuration": ("ELOB", 7)}
-# 类型码 → .zmx 行名（写回用）
 APERTURE_LINES_BY_CODE = {code: line for line, code in SURFACE_APERTURES.values()} | {10: "FLAP"}
-# 处方 configurations 里 rtc 接受的操作数；视场、波长等逐结构变化还没有接入内核
 PRESCRIPTION_ROWS = frozenset({"THIC", "CRVT", "CONN", "PRAM", "SDIA", "MCSD", "GLSS", "TEMP", "PRES"})
-# UTF-16LE 的字节序标记
 BOM = bytes((0xFF, 0xFE))
 
 
@@ -174,7 +159,6 @@ def _material(value: Any):
 
 
 def field_row(kind, x, y, weight, *, native=False):
-    """经纬角的界面行与 .zmx 行互换；文件存两个方向的矩形角。"""
     if kind == "OP4":
         if abs(x) >= 90 or abs(y) >= 90:
             raise unsupported("backward theodolite fields")
@@ -185,8 +169,6 @@ def field_row(kind, x, y, weight, *, native=False):
 
 
 def from_prescription(p: dict[str, Any], *, experimental: bool = False):
-    """规范化处方（saos.prescription.normalize）→ rtc.zmx.Lens；rtc 复现不了或 .zmx 写不出的项一次全部列出。
-    A normalized prescription → rtc.zmx.Lens; everything rtc cannot reproduce or write is listed at once."""
     from rtc import zmx
     from rtc.material.types import Environment
 
@@ -268,7 +250,6 @@ def from_prescription(p: dict[str, Any], *, experimental: bool = False):
             problems.append(exc.message)
     lens.raw["GLRS"] = f"GLRS {len(p['surfaces'])} 0"
     if lens.aperture_type == "FLOA":
-        # Float By Stop Size 仅定义系统入瞳；显式 FLAP 才挡光，半口径自身不裁剪。
         stop = next((s for s in lens.surfaces if s.is_stop), None)
         if stop is None:
             problems.append("aperture float_by_stop needs a surface marked stop")
@@ -364,20 +345,14 @@ def _surface(k: int, s: dict[str, Any]):
     return out
 
 
-# ---- .zmx ----
-
-# dump 自己生成的文件头行；其余文件头行（偏振 POLS、膜层文件 COFN、玻璃替换模板 GSTD…）从读入的文件原样带过去
 GENERATED_HEADER = frozenset({"VERS", "MODE", "NAME", "UNIT", "ENPD", "OBNA", "FLOA", "FNUM", "ENVD", "GCAT", "RAIM", "FTYP",
                               "XFLN", "YFLN", "FWGN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN", "WAVM", "PWAV", "XFLD",
                               "YFLD", "GLRS", "PICB", "GFAC", "PUSH", "EERA"})
-# 面块里原样带回的设置，其中 COST 可有多行
 SURFACE_PASSTHROUGH = ("TCED", "HIDE", "MIRR", "SLAB", "POPS", "FIMP", "SSID", "COST", "SCBD", "OEMA")
-# 面块里 rtc 建模并自己写出的行
 SURFACE_MODELLED = frozenset({"XDAT", "COAT", "VDSZ", "VCON", "CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "OBDC"})
 
 
 def carried_lines(text: str) -> dict[str, list[str]]:
-    """收集读入处方中需要原样带回的文件头行。"""
     header = []
     seen_surface = False
     for line in text.lstrip("﻿").splitlines():
@@ -395,8 +370,6 @@ SAVED_INERT_HEADER = frozenset({"NOTE"})
 
 
 def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
-    """原样带回的未知设置按原生文件头关键字报告。
-    Unknown settings carried over from the native file, named by header keyword."""
     from rtc import zmx
 
     out: list[str] = []
@@ -408,8 +381,6 @@ def unread_settings(carried: dict[str, list[str]] | None) -> list[str]:
 
 
 def unknown_surface_lines(lens) -> list[str]:
-    """面块里 rtc 没见过、也不建模的行（例如未建模的求解）：照算或丢掉都会让存盘的镜头与 rtc 算的不同，交给调用方拒绝。
-    Surface lines rtc has neither seen nor models (unsupported solves, …); the caller refuses them."""
     known = SURFACE_MODELLED | set(SURFACE_PASSTHROUGH)
     return [f"surface {s.index}: {s.raw[key]}" for s in lens.surfaces for key in s.raw if key not in known]
 
@@ -421,10 +392,6 @@ def _num(v: float) -> str:
 
 
 def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = None) -> str:
-    """rtc 镜头 → .zmx 文本（OpticStudio 24.1 存盘的行格式）。只写 rtc 镜头模型里的量和 carried（carried_lines 的结果）里原样
-    带过去的行，其余行由 OpticStudio 打开时取默认值。
-    An rtc lens → .zmx text in the line format OpticStudio 24.1 saves: what the rtc lens model holds plus the lines in
-    carried (from carried_lines); OpticStudio takes defaults for the rest."""
     from rtc.material.types import Catalog, CatalogOffset, Mirror, Model
     from rtc.zmx import AFOCAL_CODES, TiltDecenter
 
@@ -513,7 +480,6 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
                 values = " ".join(_num(v) for v in transform.values())
                 lines.append(f"  SCBD {side} {transform.order} {mode} {values}")
         if "VDSZ" in s.raw:
-            # 厚度变量：OpticStudio 存盘写成单独的 VDSZ 行（rtc fixtures/rounds 里所见）
             lines.append("  VDSZ 0 0")
         for col, solve in sorted(s.solves.items(), key=lambda item: solves.column_order(item[0])):
             if col not in ("radius", "semi_diameter", "material"):
@@ -553,9 +519,7 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         lines.extend(f"  {s.raw[key]}" for key in SURFACE_PASSTHROUGH if key in s.raw)
         grid_records = s.grid.records(phase=s.type == "GRID_PHA") if s.grid is not None else s.grid_records
         lines.extend(f"  {row}" for row in grid_records)
-    # 评价函数行在面之后、多重结构之前（OpticStudio 存盘的顺序；放在 MNUM 之后会被读成多重结构行）
     lines.extend(row.raw for row in lens.mfe)
-    # 公差行在评价函数之后、MNUM 之前（同 OpticStudio 存盘的顺序）
     for row in lens.tolerances:
         lines.append(row.record())
         if row.comment:
@@ -567,7 +531,6 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
         thermal.refresh(lens)
         for row in lens.mce:
             if row.raw and not row.edited:
-                # 没改过的行原样写回
                 lines.append(row.raw)
             elif row.op == "MOFF":
                 raise unsupported("a MOFF row without its file line cannot be written by rtc")
@@ -577,8 +540,6 @@ def dump(lens, title: str | None = None, carried: dict[str, list[str]] | None = 
 
 
 def _config_line(row) -> str:
-    """一个多重结构单元格的存盘行（OpticStudio 24.1 的列序）：操作数 面 结构 值 求解码 参数2 参数3 源结构 源行 比例 偏移 0 "" 0。
-    数值写 17 位有效数字：OpticStudio 存盘只留 13 位，但读得进更长的（真机往返测试），优化结果读回不损失精度。"""
     solve = list(row.solve) + [0.0] * (7 - len(row.solve)) if row.solve else [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0]
     code, param2, param3, config, source = (int(v) if math.isfinite(v) else 0 for v in solve[:5])
     if row.op == "GLSS":
@@ -589,7 +550,6 @@ def _config_line(row) -> str:
 
 
 def write(lens, path, title: str | None = None, carried: dict[str, list[str]] | None = None) -> None:
-    """按 OpticStudio 的存盘编码（UTF-16LE + BOM）写出。"""
     from pathlib import Path
     from tempfile import NamedTemporaryFile
 

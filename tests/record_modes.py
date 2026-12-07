@@ -1,5 +1,3 @@
-"""以 sequential 双胶合为基础，录制系统设置对首面、光阑和像面光线的影响。"""
-
 import tempfile
 from datetime import date
 from itertools import product

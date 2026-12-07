@@ -1,13 +1,3 @@
-"""镜头处方：从零搭建一个序列系统（或 "mode": "non_sequential" 的非序列系统）所需的数据（lens build 的输入格式，结构探索的候选也可以写成处方）。
-
-处方只管怎么在 OpticStudio 里搭出镜头，不管怎么评价；评价在需求单的判定里。
-saos 自己校验骨架（系统设置、每个面的通用项、多重结构），并拒绝不成立的组合（如物在无穷远时用物方 NA）。
-面型和面型参数不逐个写代码：面型写 OpticStudio 的面型名（ZOS-API 的 SurfaceType，如 EvenAspheric、
-CoordinateBreak、Toroidal、XYPolynomial、Binary2），参数按 Par 列号（par4）或列标题（"4th Order Term"）填写，
-名字或参数写错时由 OpticStudio 在搭建时拒绝。格式见 saos lens build --help。
-"""
-
-
 from __future__ import annotations
 
 import math
@@ -17,7 +7,6 @@ from typing import Any
 from saos.protocol import ErrorCode, SaosError
 
 RAY_AIMING = ("off", "paraxial", "real")
-# 处方里的写法 → ZOS-API 枚举名（2024 R1 实测枚举）
 UNITS = {"mm": "Millimeters", "cm": "Centimeters", "in": "Inches", "m": "Meters"}
 APERTURES = {
     "object_na": "ObjectSpaceNA",
@@ -49,16 +38,13 @@ AFOCAL_UNITS = {"microradians": "Microradians", "milliradians": "Milliradians", 
                 "arcseconds": "ArcSeconds", "arcminutes": "ArcMinutes", "degrees": "Degrees"}
 APODIZATIONS = {"uniform": "Uniform", "gaussian": "Gaussian", "cosine_cubed": "CosineCubed"}
 POLARIZATION_METHODS = {"x_axis": "XAxisMethod", "y_axis": "YAxisMethod", "z_axis": "ZAxisMethod"}
-# 光线瞄准的开关项 → ISDRayAimingData 的属性名
 RAY_AIMING_FLAGS = {"robust": "UseRobustRayAiming", "enhanced": "UseEnhancedRayAiming", "cache": "UseRayAimingCache",
                     "auto_pupil_shift": "AutomaticallyCalculatePupilShiftsIsChecked",
                     "scale_pupil_shift_by_field": "ScalePupilShiftFactorsByField"}
 SOLVES = ("variable", "pickup", "marginal_ray_height", "f_number")
 SOLVE_COLUMNS = ("radius", "thickness", "conic", "material")
-# 只按物方给定的孔径和视场：物在无穷远时不成立
 OBJECT_SIDE_APERTURES = ("object_na", "object_cone_angle")
 ANGLE_FIELDS = ("angle", "theodolite_angle")
-# 无焦像空间的像在无穷远：像高视场和像方 F 数都没有意义
 IMAGE_HEIGHT_FIELDS = ("paraxial_image_height", "real_image_height")
 IMAGE_F_APERTURES = ("image_f_number", "working_f_number")
 
@@ -70,18 +56,15 @@ SURFACE_KEYS = {"type", "radius", "conic", "thickness", "material", "comment", "
 IMAGE_KEYS = SURFACE_KEYS - {"thickness", "material", "stop", "focal_length", "opd_mode", "objects"}
 TYPE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 PAR_KEY_RE = re.compile(r"^par([1-9]\d{0,2})$", re.IGNORECASE)
-# 非序列处方（"mode": "non_sequential"）
 NSC_TOP_KEYS = {"mode", "title", "units", "wavelengths", "catalogs", "coating_file", "nsc", "objects", "source_units", "analysis_units"}
 OBJECT_KEYS = {"type", "comment", "ref", "inside_of", "position", "tilt", "material", "params", "volume_physics",
                "file", "file2", "faces", "scatter_to", "source", "type_options", "diffraction", "index_model"}
 VOLUME_MODELS = ("none", "angle", "dll", "photoluminescence")
-# 光致发光模型的字段：(类型, 可选项)；file 类按 OpticStudio 列出的文件名选
 PL_SPECTRA = ("absorption", "emission", "excitation", "quantum_yield")
 PL_FIELDS = {"efficiency": ("quantum_yield", "excitation"), "pl_density": "number", "extinction_coefficient": "number",
              "extinction_wavelength": "number", "threshold": "number", "basic_algorithm": "flag", "consider_mie": "flag",
              "particle_index": "number", "particle_density": "number", "particle_radius": "number", "use_mie_density": "flag",
              "mie_mean_path": "number", "pl_mean_path": "number"}
-# 光源页
 SOURCE_KEYS = {"polarization", "initial_phase", "coherence_length", "reverse_rays", "pre_propagation", "sampling", "bulk_scatter", "array", "color"}
 SAMPLING = ("random", "sobol")
 BULK_SCATTER = ("many", "once", "never")
@@ -92,7 +75,6 @@ COLOR_MODES = ("system_wavelengths", "uniform", "blackbody", "color_temperature"
                "cie1931_rgb", "cie1976")
 COLOR_FIELDS = {"temperature": "number", "from": "number", "to": "number", "count": "int", "file": "name", "x": "number", "y": "number",
                 "z": "number", "cx": "number", "cy": "number", "r": "number", "g": "number", "b": "number", "u": "number", "v": "number"}
-# Type 页
 TYPE_OPTIONS = {"rays_ignore": ("never", "always", "on_launch"), "consider": "objects", "ignore": "objects", "is_detector": "flag",
                 "pixel_interpolation": "flag", "global_xyz_rotation": "flag", "consider_ignore_when_splitting": "flag"}
 DIFFRACTION_SPLIT = ("none", "table", "dll")
@@ -101,7 +83,6 @@ SOURCE_UNITS = ("watts", "lumens", "joules")
 ANALYSIS_UNITS = ("W/mm2", "W/cm2", "W/in2", "W/m2", "W/ft2")
 FACE_KEYS = {"is", "coating", "profile", "scatter"}
 FACE_IS = ("default", "reflective", "absorbing")
-# 各面散射模型收的字段（2024 R1 的 IOSS_* 接口实测）；rays 是该面的散射光线数，各模型都收
 SCATTER_FIELDS = {"none": {}, "lambertian": {"fraction": "number"}, "gaussian": {"fraction": "number", "sigma": "number"},
                   "abg": {"reflect": "name", "transmit": "name"}, "abg_file": {"reflect": "name", "transmit": "name"},
                   "bsdf": {"reflect": "name", "transmit": "name"}, "user": {"dll": "name", "fraction": "number", "file": "name", "params": "params"}}
@@ -188,7 +169,6 @@ def _choice(value: Any, choices, name: str) -> str:
 
 
 def normalize_material(value: Any, name: str) -> Any:
-    """材料：'' 为空气；字符串为目录牌号（或 MIRROR）；{"model": {"nd", "vd", "dpgf"}} 为模型玻璃。"""
     if value is None or value == "":
         return ""
     if isinstance(value, str):
@@ -234,7 +214,6 @@ def canonical_surface_params(surface_type: str, values: dict[str, Any], *, allow
 
 
 def snapshot_prescription(data: dict[str, Any]) -> dict[str, Any]:
-    """只在快照原始字节通过哈希校验后，兼容内存副本中的同值别名；不改写存档。"""
     import copy
 
     out = copy.deepcopy(data)
@@ -249,7 +228,6 @@ def snapshot_prescription(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _params(value: Any, name: str) -> dict[str, Any]:
-    """面型参数：键为 par<N> 或 OpticStudio 的列标题，按给出的顺序写入（有的面型先要写项数，后面的列才出现）。"""
     out: dict[str, Any] = {}
     for key, v in _dict(value, name).items():
         key = str(key).strip()
@@ -311,7 +289,6 @@ def _surface_aperture(value: Any, name: str) -> dict[str, Any]:
 
 
 def _solves(value: Any, name: str) -> dict[str, dict[str, Any]]:
-    """求解：{"<列>": "variable" | {"type": ...}}，列为 radius、thickness、conic、material 或 par<N>。"""
     out: dict[str, dict[str, Any]] = {}
     for column, spec in _dict(value, name).items():
         label = f"{name}.{column}"
@@ -363,7 +340,6 @@ def _surface(s: Any, name: str, image: bool = False) -> dict[str, Any]:
         raise _bad(f"{name}: the image surface cannot be paraxial")
     item: dict[str, Any] = {"type": kind, "comment": str(s.get("comment", ""))}
     if not image:
-        # 非序列组面没有厚度（2024 R1 回读为 inf，写入被忽略），出口位置由 Exit Loc X/Y/Z 决定
         if kind.lower() == "nonsequential":
             if "thickness" in s:
                 raise _bad(f"{name}: a NonSequential surface has no thickness; place the exit with params Exit Loc X/Y/Z")
@@ -407,7 +383,6 @@ def _surface(s: Any, name: str, image: bool = False) -> dict[str, Any]:
             raise _bad(f"{name}.coating must be a coating name from the coating file")
         item["coating"] = s["coating"].strip()
     if "objects" in s:
-        # 混合模式：NonSequential 面（非序列组）里的物体，写法同纯非序列处方，物体号在组内从 1 起
         if kind.lower() != "nonsequential":
             raise _bad(f"{name}: objects belong to a NonSequential surface")
         item["objects"] = _objects(s["objects"], f"{name}.objects")
@@ -436,10 +411,6 @@ VIGNETTING = ("vdx", "vdy", "vcx", "vcy", "van")
 
 
 def _vignetting(value: Any, count: int) -> dict[str, list[float]] | None:
-    """视场渐晕因子：{"vdx": [...], ...}，每项写一个数（所有视场共用）或每个视场一个数。
-
-    定义见 OpticStudio 手册「Vignetting Factors」：VDX/VDY 是入瞳偏心，VCX/VCY 是压缩比，VAN 是切向角（度）。
-    """
     if value is None:
         return None
     d = _dict(value, "fields.vignetting")
@@ -459,7 +430,6 @@ def _vignetting(value: Any, count: int) -> dict[str, list[float]] | None:
 
 
 def _afocal(value: Any) -> dict[str, Any] | None:
-    """无焦像空间：true 或 {"units": ...}；不写为关。/ Afocal image space: true or {"units": ...}; off when absent."""
     if value is None or value is False:
         return None
     d = {} if value is True else _dict(value, "afocal")
@@ -481,7 +451,6 @@ def _apodization(value: Any) -> dict[str, Any] | None:
 
 
 def _polarization(value: Any) -> dict[str, Any] | None:
-    """偏振：只写给出的项，其余保持 OpticStudio 的默认。/ Only the given items are written."""
     if value is None:
         return None
     d = _dict(value, "polarization")
@@ -496,7 +465,6 @@ def _polarization(value: Any) -> dict[str, Any] | None:
     if out.get("jx") == 0 and out.get("jy") == 0:
         raise _bad("polarization: jx and jy cannot both be 0")
     if jones and "unpolarized" not in out:
-        # 给了琼斯矢量就是偏振光；OpticStudio 新系统默认非偏振，不关掉时这些值不生效（2026-10-19 验证实测）
         out["unpolarized"] = False
     return out
 
@@ -518,13 +486,11 @@ def _ray_aiming_options(value: Any, aiming: str) -> dict[str, Any] | None:
     if out.get("auto_pupil_shift") and "pupil_shift" in out:
         raise _bad("ray_aiming_options: give pupil_shift or auto_pupil_shift, not both")
     if "pupil_shift" in out and "auto_pupil_shift" not in out:
-        # OpticStudio 默认自动算光瞳偏移，会盖掉手动值（2026-10-19 验证实测）
         out["auto_pupil_shift"] = False
     return out
 
 
 def _configurations(value: Any, adjust_index: bool) -> list[dict[str, Any]]:
-    """多重结构：每行一个操作数，values 给每个结构的值；结构数是 values 的长度，各行相同且至少 2。"""
     if value is None:
         return []
     if not isinstance(value, list):
@@ -558,10 +524,6 @@ def _configurations(value: Any, adjust_index: bool) -> list[dict[str, Any]]:
 
 
 def _conditions(rows: list[dict[str, Any]], environment: dict[str, Any], given: dict[str, Any]) -> list[dict[str, Any]]:
-    """TEMP、PRES 行在结构 1 的值会覆盖系统的温度、气压（2026-10-20 验证实测），所以两者必须一致：environment 没写时取该行
-    结构 1 的值，写了而不同就拒绝；每种至多一行。
-    A TEMP or PRES row's configuration-1 value overrides the system temperature or pressure, so the two must agree: an
-    unset environment value takes the row's, a different one is refused; at most one row of each."""
     for operand, key in (("TEMP", "temperature"), ("PRES", "pressure")):
         found = [r for r in rows if r["operand"] == operand]
         if len(found) > 1:
@@ -579,8 +541,6 @@ def _conditions(rows: list[dict[str, Any]], environment: dict[str, Any], given: 
 
 
 def _thermal(value: Any, configurations: list[dict[str, Any]], environment: dict[str, Any]) -> dict[str, Any] | None:
-    """工况声明：结构 1 是这份处方，其余结构是 temperatures 各温度下的热跟随；housing_tce 是镜筒膨胀系数（1e-6/K）。
-    Operating conditions: configuration 1 is this prescription, the others follow it thermally at temperatures."""
     if value is None:
         return None
     spec = _dict(value, "thermal")
@@ -618,15 +578,12 @@ def _triple(value: Any, name: str) -> list[float]:
 
 
 def _volume_physics(value: Any, name: str) -> dict[str, Any]:
-    """体散射：{"model": "none"}、{"model": "dll", "dll", "mean_path", "params": {参数名: 值}} 或 {"model": "angle", "mean_path", "angle"}。"""
     d = _dict(value, name)
     model = _choice(d.get("model"), VOLUME_MODELS, f"{name}.model")
     if model == "none":
         _known(d, {"model"}, name)
         return {"model": model}
     if model == "photoluminescence":
-        # 光致发光：吸收、发射、量子产率等写法同 OpticStudio 的体物理页，字段逐项回读
-        # 2024 R1 实测：吸收、发射、激发、量子产率文件经 ZOS-API 写入被静默忽略（仍是 _sample_*），只能在 OpticStudio 界面里选
         files = sorted(k for k in PL_SPECTRA if k in d)
         if files:
             raise _bad(f"{name}: {files} cannot be set through the ZOS-API (OpticStudio 2024 R1 ignores the write and keeps its sample files); "
@@ -681,7 +638,6 @@ def _scatter(value: Any, name: str) -> dict[str, Any]:
 
 
 def _face(value: Any, name: str) -> dict[str, Any]:
-    """一个面的属性：{"is": "default|reflective|absorbing", "coating", "scatter": {...}} 或 {"profile": 名字}。"""
     d = _dict(value, name)
     _known(d, FACE_KEYS, name)
     if "profile" in d:
@@ -693,7 +649,6 @@ def _face(value: Any, name: str) -> dict[str, Any]:
         out["is"] = _choice(d["is"], FACE_IS, f"{name}.is")
     if "coating" in d:
         out["coating"] = _name(d["coating"], f"{name}.coating")
-        # 2024 R1 实测：面设为反射或吸收时 OpticStudio 清掉膜层
         if out.get("is", "default") != "default":
             raise _bad(f"{name}: a face set to {out['is']} takes no coating (OpticStudio clears it)")
     if "scatter" in d:
@@ -704,7 +659,6 @@ def _face(value: Any, name: str) -> dict[str, Any]:
 
 
 def _faces(value: Any, name: str) -> dict[str, dict[str, Any]]:
-    """各面属性：键是面号（从 0 起，见 lens surfaces 的 faces）或 "all"（先写，再由面号覆盖）。"""
     out = {}
     for key, face in _dict(value, name).items():
         k = str(key).strip().lower()
@@ -717,7 +671,6 @@ def _faces(value: Any, name: str) -> dict[str, dict[str, Any]]:
 
 
 def _scatter_to(value: Any, name: str) -> dict[str, Any]:
-    """散射光往哪去：{"objects": [物体号, …]}（Scatter To 列表）或 {"importance": [{"towards", "size", "limit"}, …]}（重要性采样，最多 6 行）。"""
     d = _dict(value, name)
     _known(d, {"objects", "importance"}, name)
     if len(d) != 1:
@@ -740,7 +693,6 @@ def _scatter_to(value: Any, name: str) -> dict[str, Any]:
 
 
 def _typed(value: Any, kind: Any, name: str) -> Any:
-    """按字段类型解析：number、int、flag、name、file、objects（物体号列表）或可选项元组。"""
     if isinstance(kind, tuple):
         return _choice(value, kind, name)
     if kind == "number":
@@ -764,7 +716,6 @@ def _typed_fields(value: Any, spec: dict[str, Any], name: str, extra: set[str] =
 
 
 def _source(value: Any, name: str) -> dict[str, Any]:
-    """光源页：偏振、初相位、相干长度、反向、预传播、采样、体散射次数、阵列、光源颜色（光谱）。"""
     d = _dict(value, name)
     _known(d, SOURCE_KEYS, name)
     out: dict[str, Any] = {}
@@ -812,7 +763,6 @@ def _diffraction(value: Any, name: str) -> dict[str, Any]:
 
 
 def _index(value: Any, name: str) -> dict[str, Any]:
-    """折射率页：各向同性（默认）、双折射（光轴、追迹哪些光线）或 GRIN（DLL 及参数）。"""
     d = _dict(value, name)
     kind = _choice(d.get("type"), INDEX_TYPES, f"{name}.type")
     if kind == "isotropic":
@@ -847,19 +797,16 @@ def _object(o: Any, number: int) -> dict[str, Any]:
         raise _bad(f"{name}.type must be an OpticStudio object type name such as CylinderVolume, SourceVolumeCylindrical, DetectorRectangle")
     item: dict[str, Any] = {"type": kind, "comment": str(o.get("comment", ""))}
     for key in ("ref", "inside_of"):
-        # 只能引用排在前面的物体（OpticStudio 的规则）
         item[key] = _integer(o.get(key, 0), f"{name}.{key}", low=0)
         if item[key] >= number:
             raise _bad(f"{name}.{key} must name an object listed before it (1-{number - 1}) or 0, got {item[key]}")
     item["position"] = _triple(o.get("position"), f"{name}.position")
     item["tilt"] = _triple(o.get("tilt"), f"{name}.tilt")
-    # 要文件的类型（CAD、多边形物体、光线文件光源、DLL 物体……）在 OpticStudio 的数据目录里按文件名选
     for key in ("file", "file2"):
         if key in o:
             item[key] = _name(o[key], f"{name}.{key}")
     if "file2" in item and "file" not in item:
         raise _bad(f"{name}: file2 needs file")
-    # 2024 R1 实测：这类物体的注释栏就是文件名，写注释会把文件改成 "<注释>.<扩展名>"，追迹时没有光线也不报错
     if "file" in item and item["comment"]:
         raise _bad(f"{name}: an object with a file keeps the file name in the comment column; leave comment out "
                    "(describe the object in the model notes, refer to it by number or by the file name)")
@@ -877,7 +824,6 @@ def _object(o: Any, number: int) -> dict[str, Any]:
         item["type_options"] = _typed_fields(o["type_options"], TYPE_OPTIONS, f"{name}.type_options")
     if o.get("diffraction") is not None:
         item["diffraction"] = _diffraction(o["diffraction"], f"{name}.diffraction")
-    # 折射率页叫 index_model：读回的物体里 index 是物体号
     if o.get("index_model") is not None:
         if is_source or kind.startswith("Detector"):
             raise _bad(f"{name}: the index tab belongs to objects with a material")
@@ -905,7 +851,6 @@ def _nsc_settings(value: Any) -> dict[str, Any]:
             out[key] = _flag(v, f"nsc.{key}")
         elif key.startswith("max_"):
             out[key] = _integer(v, f"nsc.{key}", low=1)
-            # 2024 R1 实测：交点数上限最大 4000，写更大的值被悄悄改回 4000；段数上限可到 200 万
             if key == "max_intersections" and out[key] > 4000:
                 raise _bad("nsc.max_intersections: OpticStudio allows at most 4000 intersections per ray; raise max_segments instead")
         else:
@@ -914,8 +859,6 @@ def _nsc_settings(value: Any) -> dict[str, Any]:
 
 
 def normalize_nsc(p: dict[str, Any]) -> dict[str, Any]:
-    """非序列处方：系统设置、非序列选项和物体表（类型、位置、材料、参数、体散射）。光源和探测器也是物体。
-    A non-sequential prescription: system settings, NSC options and the object list; sources and detectors are objects too."""
     _known(p, NSC_TOP_KEYS, "the prescription")
     title = p.get("title", "")
     if not isinstance(title, str):
@@ -932,8 +875,6 @@ def normalize_nsc(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _objects(value: Any, name: str) -> list[dict[str, Any]]:
-    """一组非序列物体（纯非序列系统，或序列系统里一个 NonSequential 面的物体）；物体号在组内从 1 起。
-    A group of non-sequential objects (a pure NSC system, or the objects of one NonSequential surface); numbered from 1 within the group."""
     objects = [_object(o, k) for k, o in enumerate(_list(value, name), start=1)]
     if not objects:
         raise _bad(f"{name}: at least one object is required")
@@ -947,7 +888,6 @@ def _objects(value: Any, name: str) -> list[dict[str, Any]]:
 
 
 def _power_units(p: dict[str, Any]) -> dict[str, Any]:
-    """光源功率单位和分析（照度）单位；不写时用 OpticStudio 的设置（新系统为 W 和 W/cm²）。"""
     out = {}
     if "source_units" in p:
         out["source_units"] = _choice(p["source_units"], SOURCE_UNITS, "source_units")
@@ -970,7 +910,6 @@ def normalize(p: dict[str, Any]) -> dict[str, Any]:
     aperture = _dict(p.get("aperture"), "aperture")
     _known(aperture, {"type", "value"}, "aperture")
     a_kind = _choice(aperture.get("type"), APERTURES, "aperture.type")
-    # 按光阑尺寸浮动时孔径由光阑面的半口径决定，没有数值
     if a_kind == "float_by_stop" and aperture.get("value") is not None:
         raise _bad("aperture.type float_by_stop takes no value: the stop surface's semi_diameter sets the aperture")
     a_value = None if a_kind == "float_by_stop" else _size(aperture.get("value"), "aperture.value", positive=True)
@@ -989,11 +928,9 @@ def normalize(p: dict[str, Any]) -> dict[str, Any]:
         raise _bad("coating_file must be a coating file name such as COATING.DAT")
     env = _dict(p.get("environment"), "environment")
     _known(env, {"temperature", "pressure", "adjust_index"}, "environment")
-    # 默认值与 OpticStudio 新系统相同：20 °C、1 atm、不按环境修正折射率
     environment = {"temperature": _finite(env.get("temperature", 20.0), "environment.temperature"),
                    "pressure": _size(env.get("pressure", 1.0), "environment.pressure"),
                    "adjust_index": _flag(env.get("adjust_index", False), "environment.adjust_index")}
-    # 修正关闭时 OpticStudio 不接受温度、压力的写入（2026-10-28 实测），它们也不影响折射率
     if not environment["adjust_index"] and (environment["temperature"] != 20.0 or environment["pressure"] != 1.0):
         raise _bad("environment: temperature and pressure other than 20 C, 1 atm need adjust_index true; OpticStudio keeps "
                    "neither while index adjustment is off, and then uses each catalog's data at its own reference temperature "
@@ -1032,8 +969,6 @@ def normalize(p: dict[str, Any]) -> dict[str, Any]:
     if a_kind == "float_by_stop" and not (stops and "semi_diameter" in surfaces[stops[0] - 1]):
         raise _bad("aperture.type float_by_stop: mark the stop surface and give it a semi_diameter, which sets the aperture")
     image = _surface(p["image"], "image", image=True) if p.get("image") is not None else None
-    # 非序列组后面一面是出口端口：OpticStudio 把它的半口径固定成自己算的值（2024 R1 实测 Automatic 设不上），
-    # 端口外的光线被终止，所以端口尺寸必须由处方给出
     for k, s in enumerate(surfaces, start=1):
         if s["type"].lower() == "nonsequential":
             port, label = (surfaces[k], f"surfaces[{k + 1}]") if k < len(surfaces) else (image, "image")

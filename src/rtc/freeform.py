@@ -1,5 +1,3 @@
-"""离轴二次曲面及 Forbes 二维自由曲面，空间与处方导数沿同一条递推传播。"""
-
 import math
 
 import numpy as np
@@ -47,7 +45,6 @@ def _jacobi():
     rows = np.zeros((MAX_POWER + 1, MAX_POWER // 2 + 1, 3))
     for m in range(1, MAX_POWER + 1):
         for j in range((MAX_POWER - m) // 2):
-            # 24.1 的索引在 m=1 的第 5 个径向阶（其余 m 的第 3 阶）复用上一组 Jacobi 系数。
             n = j - int(j >= (4 if m == 1 else 2))
             if n == 0:
                 rows[m, j] = (2, -1, 0) if m == 1 else (2 * m - 1, 2 - 2 * m, 0)
@@ -80,7 +77,6 @@ def _paraxial_weights():
             if n >= 3:
                 c = ABC[1, n - 2, 2]
             current = a * prev - c * prev2 - (0.4 if n == 3 else 0.)
-            # 近轴传递从 m=1 的余弦项取径向导数：末项不计 B*P，第三项起 C 再滞后一阶。
             deriv = a * dprev - c * dprev2 + (b * prev if n < highest else 0.)
             qprime = (deriv - G[1, n - 1] * qprime) / F[1, n]
             weights[power, n] = qprime
@@ -92,7 +88,6 @@ M1_PARAXIAL = _paraxial_weights()
 
 
 def curvature_amplitude(params, power):
-    """近轴有效二次项（mm）；包括轴对称 Qbfs 与真机近轴传递使用的 m=1 余弦分量。"""
     radial_count = max(0, (power - 2) // 2)
     coefs = np.empty(radial_count)
     amplitude = sum(params.get(13 + n, 0.) * forbes.series(coefs, 0., True, n)[0]
@@ -170,9 +165,7 @@ def _q_free(row, x, y, normal):
     power = int(row[COUNT].real)
     m0, d0, other, du, dv = _harmonics(row, power, u, v, t)
     sag = c * r2 / (1 + root) + projection * (m0 + other)
-    # OpticStudio 24.1 的法向只对旋转对称项求投影因子的导数，在偏心基底的顶点取轴向法线。
     if 3 <= power <= 5:
-        # 三至五阶的指定余弦模式给真机交点与法向增加轴对称项；SSAG、EFFL 均不含它。
         radial = 2 * row[COEFF + (2, 7, 13)[power - 3]] / F[power - 2, 1]
         m0 += radial * t * (1 - t)
         d0 += radial * (1 - 2 * t)

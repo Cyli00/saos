@@ -1,6 +1,3 @@
-"""后台进程在回复之后自动刷新当前镜头视图和指标的离线回归。
-Offline regressions for the live view and metrics the daemon refreshes after replying."""
-
 from __future__ import annotations
 
 import json
@@ -53,10 +50,9 @@ def test_a_lens_change_refreshes_the_view_and_measures_after_the_reply(loaded):
     daemon, job = loaded
     write_demand(job)
     first = read(job, jobs.VIEW_FILE)["seq"]
-    # 刷新在回复之后（serve 循环调用 idle）
     reply = call(daemon, "lens.set", job=job.id, surface=1, param="thickness", value=6.0)
     assert reply["ok"], reply
-    assert read(job, jobs.VIEW_FILE)["seq"] == first  # 回复时还没刷新
+    assert read(job, jobs.VIEW_FILE)["seq"] == first
     daemon.idle()
     view = read(job, jobs.VIEW_FILE)
     metrics = read(job, jobs.METRICS_FILE)
@@ -66,12 +62,10 @@ def test_a_lens_change_refreshes_the_view_and_measures_after_the_reply(loaded):
     assert item["value"] == pytest.approx(total) and item["source"] == "live" and item["view"] == daemon.view_token
     assert metrics["shortfall"]["view"] == daemon.view_token and metrics["skipped"] == [] and metrics["slow"] == []
 
-    # 只读操作不刷新，也不重测
     assert call(daemon, "lens.operand", job=job.id, type="TOTR")["ok"]
     daemon.idle()
     assert read(job, jobs.VIEW_FILE)["seq"] == first + 1
 
-    # 窗口按需求单默认显示所有带判定方法的条目
     snap = stage.snapshot(job)
     assert [m["id"] for m in snap["metric_items"]] == ["length"] and snap["metrics"]["items"]["length"]["value"] == pytest.approx(total)
 
@@ -95,7 +89,6 @@ def test_slow_items_wait_for_check_and_the_budget_cuts_a_pass(loaded, monkeypatc
     daemon, job = loaded
     fast = {**LENGTH, "id": "fast"}
     write_demand(job, {**DEMAND, "objectives": [LENGTH, fast]})
-    # 上一次单测就超出预算的项不再自动测
     (job.root / jobs.METRICS_FILE).write_text(json.dumps({"items": {"length": {"value": 1.0, "view": "old", "source": "check", "duration_s": 10.0}}}),
                                               encoding="utf-8")
     assert call(daemon, "lens.set", job=job.id, surface=1, param="thickness", value=6.0)["ok"]
@@ -103,10 +96,8 @@ def test_slow_items_wait_for_check_and_the_budget_cuts_a_pass(loaded, monkeypatc
     metrics = read(job, jobs.METRICS_FILE)
     assert metrics["slow"] == ["length"] and metrics["items"]["length"]["view"] == "old"
     assert metrics["items"]["fast"]["view"] == daemon.view_token
-    # 没测全进 G 的项就不给当前的 G
     assert "shortfall" not in metrics
 
-    # 预算用完时剩下的项记为 skipped，排到下次最前
     monkeypatch.setenv("SAOS_LIVE_S", "0.01")
     monkeypatch.setattr(daemon.backend, "merit_value", lambda: time.sleep(0.05) or 1.0, raising=False)
     (job.root / jobs.METRICS_FILE).unlink()
@@ -129,7 +120,7 @@ def test_checks_that_change_the_lens_pause_live_measurement(loaded):
     radius = daemon.backend.lens["surfaces"][1]["radius"]
     assert call(daemon, "lens.set", job=job.id, surface=1, param="thickness", value=7.0)["ok"]
     daemon.idle()
-    assert daemon.backend.lens["surfaces"][1]["radius"] == radius  # 暂停后不再运行判定
+    assert daemon.backend.lens["surfaces"][1]["radius"] == radius
 
 
 def test_script_progress_refreshes_the_view(loaded):
@@ -146,12 +137,10 @@ def test_an_explicit_null_cannot_bypass_a_metric_default():
     from saos import metrics
     from saos.protocol import SaosError
 
-    # grid 有缺省值：显式 null 在入口拒绝，省略则用缺省值
     with pytest.raises(SaosError) as err:
         metrics.validate({"id": "spot", "params": {"grid": None}})
     assert err.value.code == "BAD_ARGS"
     assert metrics.validate({"id": "spot", "params": {}})[1]["grid"] == 21
-    # wave 的缺省值就是 None（主波长），null 与省略同义
     assert metrics.validate({"id": "spot", "params": {"wave": None}})[1]["wave"] is None
 
 
@@ -189,7 +178,6 @@ def test_integers_beyond_float_range_are_refused_at_the_entry():
     from saos.protocol import SaosError
 
     huge = 10**400
-    # grid 有上限，frequency 只有下限：两种都要在入口拒绝，不能到测量里转 float 时溢出
     for spec in ({"id": "spot", "params": {"grid": huge}}, {"id": "mtf", "params": {"frequency": huge}}):
         with pytest.raises(SaosError) as err:
             metrics.validate(spec)

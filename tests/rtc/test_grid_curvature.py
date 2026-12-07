@@ -1,5 +1,3 @@
-"""Grid Sag 的 OpticStudio 近轴传递与光瞳切向。"""
-
 import json
 from dataclasses import replace
 from pathlib import Path

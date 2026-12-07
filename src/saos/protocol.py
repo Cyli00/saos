@@ -1,9 +1,3 @@
-"""命令行与后台进程之间的请求、响应格式和错误码。
-
-请求：{"op": str, "args": dict}
-响应：{"ok": true, "result": ...} 或 {"ok": false, "error": {"code", "message", "details"}}
-"""
-
 from __future__ import annotations
 
 import json
@@ -15,7 +9,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-# write_json 替换目标文件被拒时的重试次数和基础等待（第 k 次等 k 倍，合计约 1.4 s）
 REPLACE_RETRIES = 8
 REPLACE_WAIT_S = 0.05
 
@@ -80,7 +73,6 @@ def fail(err: SaosError) -> dict[str, Any]:
 
 
 def jsonable(value: Any) -> Any:
-    """把 inf/nan 换成 JSON 能表示的值：±inf → "inf"/"-inf"，nan → None。"""
     if isinstance(value, float):
         if math.isnan(value):
             return None
@@ -92,28 +84,22 @@ def jsonable(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [jsonable(v) for v in value]
     if type(value).__module__ == "numpy" and hasattr(value, "tolist"):
-        # numpy 标量和数组（kit 的追迹结果）
         return jsonable(value.tolist())
     return value
 
 
 def write_json(path: Path, data: Any, *, strict: bool = False) -> None:
-    """原子写入 JSON（先写临时文件再替换）。strict=True 时遇到 NaN/inf 直接报错，不做 jsonable 转换。"""
     text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) if strict else json.dumps(jsonable(data), ensure_ascii=False, indent=2)
     write_text(path, text)
 
 
 def write_text(path: Path, text: str) -> None:
-    """原子写入 UTF-8 文本：先写同目录的临时文件再替换，中途失败时目标文件保持原样。
-    Write UTF-8 text atomically: a temporary file in the same folder replaces the target, which stays as it was on failure."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     tmp = Path(name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
-        # Windows 上另一进程正打开目标文件读取时（流程图窗口轮询 progress.json、杀毒扫描），替换会报 WinError 5；
-        # 读者很快就会关掉文件，短暂重试几次，仍失败才报错
         for attempt in range(REPLACE_RETRIES):
             try:
                 os.replace(tmp, path)
@@ -134,50 +120,33 @@ def read_json(path: Path | str) -> Any:
 
 
 def read_jsonl(path: Path) -> list[Any]:
-    """逐行 JSON 文件的全部记录，文件不存在时为空。/ Every record of a JSON-lines file; empty when the file does not exist."""
     if not path.is_file():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def finite(value: Any) -> float | None:
-    """有限实数（含 numpy 数值）转成 float；None、布尔、非有限值、复数和文字都算读不出，返回 None。
-    A finite real number (numpy included) as float; None, bools, non-finite values, complex numbers and text give None."""
     if isinstance(value, bool) or not isinstance(value, numbers.Real):
         return None
     value = float(value)
     return value if math.isfinite(value) else None
 
 
-# 一个数的可信等级，由强到弱；refused 是没有数（当前后端算不了）
 TRUST_LEVELS = ("measured", "reconciled", "unreconciled", "refused")
 
 
 def trust(backend: str | None, provenance: dict[str, Any] | None = None) -> str | None:
-    """一个数的可信等级：OpticStudio 算的是 measured；rtc 算的，经过未对账的计算路径或操作数时是 unreconciled，否则
-    reconciled（来源记录带 unverified_affecting 时只看其中的路径）；没有来源记录的 rtc 数（来源记录出现之前的旧轮次）按 unreconciled 算；其他后端（测试用的 fake）为 None。
-    旧记录没有 trust 字段时也用它从 backend 和 provenance 推出。
-    A number's trust level: measured from OpticStudio; from rtc, unreconciled when it took a calculation path or operand
-    not reconciled with OpticStudio (only the paths in unverified_affecting where the provenance has it), else reconciled; an rtc number without provenance (rounds older than provenance)
-    counts as unreconciled; other backends (fake, for tests) give None. Also derives the level of old records."""
     if backend == "zos":
         return "measured"
     if backend != "rtc":
         return None
     if provenance is None:
         return "unreconciled"
-    # 给了 unverified_affecting（这个数实际依赖的路径）时按它分档，否则按镜头的全部路径
     paths = provenance["unverified_affecting"] if "unverified_affecting" in provenance else provenance.get("unverified")
     return "unreconciled" if paths or provenance.get("operands_unverified") else "reconciled"
 
 
 def stamp(backend: Any, single: bool = False) -> dict[str, Any]:
-    """一次命令结果的来源与等级：computed_by 是后端身份，rtc 实例上另带 unverified（本镜头经过的未对账路径）与
-    operands_unverified（自上次取走以来用到的未对账操作数，取走后清空）；single 为真（结果只来自单个操作数）时另带
-    unverified_affecting；trust 按 trust() 分档。
-    Source and level of one command's result: computed_by is the backend identity, on the rtc instance with unverified
-    (unreconciled paths this lens takes) and operands_unverified (unreconciled operands used since last taken, then
-    cleared), and with single (a result from one operand alone) unverified_affecting; trust is graded by trust()."""
     identity = backend.identity()
     standalone = getattr(backend, "standalone", False) and hasattr(backend, "provenance")
     provenance = (backend.provenance(single=True) if single else backend.provenance()) if standalone else None
@@ -199,4 +168,4 @@ def decode(raw: bytes) -> dict[str, Any]:
 
 
 class MaterialError(SaosError):
-    """材料目录缺失或材料数据不可用。"""
+    pass

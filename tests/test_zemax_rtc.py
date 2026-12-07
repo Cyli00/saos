@@ -1,11 +1,3 @@
-"""rtc 与真实 OpticStudio 的对照里，录不成离线真值的那几项：exec 脚本与 worker 里的 ctx.fast()、Seidel 与近轴操作数、
-评价函数向导写出的行、建不了的处方留在 OpticStudio、半口径无关的操作数。默认跳过：
-SAOS_RUN_ZEMAX=1 uv run pytest tests/test_zemax_rtc.py -s
-
-逐条光线、一阶量、材料折射率已录成真值，离线回放（tests/rtc/test_case_truth.py、tests/test_rtc_backend.py、
-tests/rtc/test_material_golden.py）。实际瞄准时 OpticStudio 自己的瞄准收敛差 5.7e-8 mm（2026-10-26），容差按 1e-6 mm 放。
-"""
-
 from __future__ import annotations
 
 import os
@@ -55,8 +47,6 @@ def run(ctx):
 
 
 def test_fast_copy_inside_the_daemon_and_on_a_worker(zos, saos_home, monkeypatch):
-    """真实路径：saos exec 的脚本里调 ctx.fast()，ctx.map 的 worker 进程里调 w.fast()，各自与同一进程的 OpticStudio 对照。
-    The real paths: ctx.fast() in a saos exec script and w.fast() in a ctx.map worker, each against its own OpticStudio."""
     from saos import jobs
     from saos.daemon import Daemon
 
@@ -79,8 +69,6 @@ def test_fast_copy_inside_the_daemon_and_on_a_worker(zos, saos_home, monkeypatch
 
 
 def test_seidel_paraxial_and_distortion_operands_match_opticstudio(zos):
-    """逐面 Seidel、DIST 总畸变、PARY/PATY、PETC 与 OpticStudio 同值（2026-11-10 实测：
-    逐面 1.3e-15 波，PARY 在 0.6 Hy 处差 8.6e-3 mm 的旧口径已改为先取实际视场角）。"""
     from saos.backend.rtc import RtcBackend
 
     zos.load(CASES / "sequential.zmx")
@@ -109,8 +97,6 @@ def test_seidel_paraxial_and_distortion_operands_match_opticstudio(zos):
 
 
 def test_wizard_reference_writes_the_operand_opticstudio_does(zos):
-    """向导的 reference 标签与 OpticStudio 24.1 写出的操作数一致：Centroid→OPDX、Chief Ray→OPDM、
-    Unreferenced→OPDC，操作数种类与原生向导相同。"""
     from saos.backend.rtc import RtcBackend
     from saos.protocol import ErrorCode, SaosError
 
@@ -139,8 +125,6 @@ def test_wizard_reference_writes_the_operand_opticstudio_does(zos):
     ("Wavefront", "Chief Ray"), ("Wavefront", "Unreferenced"),
                                              ("Spot Radius", "Centroid"), ("Spot Radius", "Chief Ray")])
 def test_opticstudio_wizard_rows_have_the_same_values_on_rtc(zos, tmp_path, data, reference):
-    """OpticStudio 向导写出的行原样交给 rtc 求值，逐行同值：主光线参考的行和 OPD 的参考球取主波长的主光线，
-    半光瞳的质心组按左右对称补全。行由 OpticStudio 存进 .zmx 再由 rtc 读入，所以比的是同一批行、同一组权重。"""
     from saos.backend.rtc import RtcBackend
 
     zos.load(CASES / "sequential.zmx")
@@ -164,8 +148,6 @@ def test_opticstudio_wizard_rows_have_the_same_values_on_rtc(zos, tmp_path, data
 
 
 def test_a_prescription_rtc_cannot_build_is_built_on_opticstudio_and_stays_there(zos, saos_home, monkeypatch):
-    """带奇次非球面反射镜的处方：daemon 的预检在临时 rtc 上建一遍发现建不了，就在 OpticStudio 上建，而不是报
-    BACKEND_UNSUPPORTED；之后的命令留在 OpticStudio（backend_switch.stayed），数是 measured。"""
     from case_variants import base
 
     from saos import jobs
@@ -194,9 +176,6 @@ def test_a_prescription_rtc_cannot_build_is_built_on_opticstudio_and_stays_there
 
 @pytest.mark.parametrize("name", ["iris", "reflective"])
 def test_the_semi_independent_operands_do_not_move_with_the_semi_diameters_on_opticstudio(zos, name):
-    """rtc.SEMI_INDEPENDENT 在 OpticStudio 上也成立：非光阑面的半口径改成 0.5 倍并设浮动孔径，边缘光线被挡（渐晕码非 0），
-    REAY 仍给它的坐标，13 个操作数与改之前相同（2026-11-14 首次实测：iris、reflective、sequential 在 0.5/1.5/3 倍、
-    有无浮动孔径下都在 1e-12 以内）。"""
     from saos.backend import rtc
 
     def values():

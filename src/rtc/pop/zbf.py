@@ -1,5 +1,3 @@
-"""OpticStudio ZBF v1。复采样模方在文件内为 W，在内存中为 W/mm²。"""
-
 import math
 import os
 import struct
@@ -13,7 +11,6 @@ from .beam import BeamPlane, Pilot
 
 
 def read_beam(path, *, input_power, surface=0):
-    """同时读取采样复场、两个导引束、介质折射率和文件记录的接收效率、系统效率。"""
     field, values, scale = _read_zbf(path, input_power)
     x = Pilot(*(v * scale for v in values[11:14]))
     y = Pilot(*(v * scale for v in values[14:17]))
@@ -21,7 +18,6 @@ def read_beam(path, *, input_power, surface=0):
 
 
 def write_zbf(path, beam, *, receiver_efficiency=0., system_efficiency=0., units="mm", text=False):
-    """原子写入二进制或 ASCII 格式的有偏振或标量 ZBF；长度单位可选 mm、cm、in、m。"""
     codes = {"mm": (0, 1.), "cm": (1, 10.), "in": (2, 25.4), "m": (3, 1000.)}
     if units not in codes or not all(math.isfinite(v) and 0 <= v <= 1 for v in (receiver_efficiency, system_efficiency)):
         raise ValueError("invalid ZBF units or efficiencies")

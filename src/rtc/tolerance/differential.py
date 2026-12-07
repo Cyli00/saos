@@ -1,5 +1,3 @@
-"""局部公差模型。残差的欧氏范数是评价量，平方范数的二阶展开对应 TOR 的 RMS 公式。"""
-
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,7 +15,6 @@ def _vector(values, name):
 
 @dataclass(frozen=True)
 class DifferentialModel:
-    """各系数对应实际扰动单位。补偿量是相对名义处方的增量，名义点保持原焦位。"""
 
     nominal: float
     linear: np.ndarray
@@ -31,7 +28,6 @@ class DifferentialModel:
         return offsets @ self.linear, np.einsum("...i,ij,...j->...", offsets, self.quadratic, offsets)
 
     def predict(self, offsets):
-        """单组灵敏度或整批 Monte Carlo 试样的预测值，不再追光线。"""
         linear, quadratic = self._terms(offsets)
         energy = self.nominal**2 + linear + quadratic
         roundoff = 16 * np.finfo(float).eps * (self.nominal**2 + abs(linear) + abs(quadratic))
@@ -40,7 +36,6 @@ class DifferentialModel:
         return np.sqrt(np.maximum(energy, 0.))
 
     def taylor(self, offsets, order=2):
-        """评价量本身的一或二阶 Taylor 值。零范数处通常不可微。"""
         if self.nominal == 0:
             raise ValueError("RMS Taylor derivatives at a zero norm are undefined")
         if order not in (1, 2):
@@ -51,14 +46,12 @@ class DifferentialModel:
         return self.nominal + first + (second if order == 2 else 0.)
 
     def sensitivity(self, lower, upper):
-        """每个公差两端的评价量相对于名义值的变化，列顺序为下限、上限。"""
         lower, upper = _vector(lower, "lower"), _vector(upper, "upper")
         if lower.shape != self.linear.shape or upper.shape != lower.shape or np.any(lower > upper):
             raise ValueError("one ordered interval per tolerance is required")
         return np.column_stack((self.predict(np.diag(lower)), self.predict(np.diag(upper)))) - self.nominal
 
     def allocate(self, budget, weights=None):
-        """按权重分摊独立项退化量的 RSS 预算。返回各轴达到份额的最小对称半宽。"""
         if not np.isfinite(budget) or budget <= 0:
             raise ValueError("budget must be positive and finite")
         weights = np.ones_like(self.linear) if weights is None else _vector(weights, "weights")
@@ -77,11 +70,6 @@ class DifferentialModel:
 
 
 def build_differential(residual, steps, *, compensator_steps=(), jacobian=None):
-    """用有量纲步长建立局部模型。回调接收先公差后补偿的增量，返回已加权的一维残差。
-
-    可传入原点处残差 Jacobian（行对应残差）；缺省用中心差分。补偿矩阵采用最小范数解，
-    消去一阶残差变化。二阶项沿相同补偿路径求取，包括混合偏导及非零名义残差的曲率。
-    """
     steps = _vector(steps, "steps")
     comp_steps = np.asarray(compensator_steps, dtype=float)
     if comp_steps.ndim != 1:
@@ -131,7 +119,6 @@ def build_differential(residual, steps, *, compensator_steps=(), jacobian=None):
 
 
 def row_differential(lens, rows, steps, criterion, *, compensators=(), compensator_steps=(), wavelengths=None):
-    """用公差行施加扰动，按 Criterion 的加权残差建立局部模型；波长可逐行指定（µm）。"""
     from .perturb import perturb_many
 
     if criterion.higher_is_better:
@@ -153,7 +140,6 @@ def row_differential(lens, rows, steps, criterion, *, compensators=(), compensat
 
 
 def spot_differential(system, variables, steps, px, py, *, compensators=(), compensator_steps=(), hx=0., hy=0.):
-    """单一视场和波长的质心 RMS 点列，输入指定的有效光瞳点。像面坐标的一阶导数用 rtc AD。"""
     variables, compensators = list(variables), list(compensators)
     if len(steps) != len(variables) or len(compensator_steps) != len(compensators):
         raise ValueError("one differentiation step per variable or compensator is required")

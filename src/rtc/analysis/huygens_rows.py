@@ -1,5 +1,3 @@
-"""Huygens 像面强度的切向和弧矢调制传递函数。"""
-
 from functools import partial
 
 import numpy as np
@@ -12,14 +10,12 @@ from .sampling import field_xy
 
 
 def modulation_axes(image, pitch):
-    """用两倍长的 DFT 求两轴调制度，频率刻度以像面采样端点为界。"""
     n = len(image)
     nodes = np.arange(n)*1000/((2*n - 1)*pitch)
     result = {}
     for axis, label in ((0, "Sagittal"), (1, "Tangential")):
         line = image.sum(axis=axis)
         result[label] = np.abs(np.fft.rfft(line, n=2*n))[:n]/line.sum()
-    # 24.1 的弧矢末频点强制为零，轴对称光瞳也如此。
     result["Sagittal"][-1] = 0.
     return nodes, result
 
@@ -62,7 +58,6 @@ def _centroid(request, axis):
     intensity, pitch = field_image(request.source, request.int2, int(field), 16 << int(pupil), pixels, 0.)
     chief = trace(system, [0.], [0.], hx, hy)
     origin = (chief.x if axis == 0 else chief.y)[0, -1]
-    # 质心只使用主光线两边成对的像元，FFT 和 PSF 显示则保留整张偶数网格。
     marginal = intensity[1:, 1:].sum(axis=axis)
     coordinate = (np.arange(1, pixels) - pixels//2)*pitch*.001
     return origin + np.dot(marginal, coordinate)/marginal.sum()

@@ -1,5 +1,3 @@
-"""采样复场及其在当前表面的导引高斯光束。长度单位为 mm。"""
-
 import math
 from dataclasses import dataclass
 
@@ -18,7 +16,6 @@ class Pilot:
 
     @property
     def phase_radius(self):
-        """导引束的物理波前半径，腰面为平面。"""
         return self.position + self.rayleigh**2/self.position if self.position else math.inf
 
     @property

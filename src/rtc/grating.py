@@ -1,5 +1,3 @@
-"""椭圆及变线距光栅的面形和相位，单位分别为镜头长度和波。"""
-
 import numpy as np
 from numba import njit
 
@@ -37,7 +35,6 @@ def _frequency(y, params):
 @njit(**_JIT)
 def phase(kind, x, y, params):
     if kind == ELLIPTICAL1:
-        # SPHS 的五点 Boole 积分与光线使用的端点频率分别计算。
         f = _frequency(y, params)
         integral = (
             y / 90 * (7 * (_frequency(0.0, params) + f) + 32 * (_frequency(y / 4, params) + _frequency(3 * y / 4, params)) + 12 * _frequency(y / 2, params))
@@ -48,7 +45,6 @@ def phase(kind, x, y, params):
         theta = params[5] * np.pi / 180
         along_y = 1000 * params[0] * np.cos(theta)
         along_z = -1000 * params[0] * np.sin(theta)
-        # PLEN 采用投影周期，SPHS 则返回 1000*T*(y*cos - z*sin)。
         return 1000 * params[0] * y / np.cos(theta), along_z * gx, along_y + along_z * gy
     focal, alpha, beta, wavelength = params[1:5]
     if wavelength == 0 or focal == 0:

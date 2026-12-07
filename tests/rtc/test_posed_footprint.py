@@ -1,5 +1,3 @@
-"""在逐面光束足迹中核对 OpticStudio 双精度局部交点。"""
-
 import json
 import re
 from decimal import Decimal

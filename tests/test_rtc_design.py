@@ -1,10 +1,3 @@
-"""rtc 实例上的设计轮次的离线回归，不开 OpticStudio：评价函数、带精确约束的局部优化、搜索、.zmx 往返、
-结构指纹，以及复测记录在 ledger 里的折叠。
-
-镜头取 tests/fixtures/cases/sequential.zmx（OpticStudio 24.1.0 存盘的胶合双片）与 tests/fixtures/rtc/doublet.*（OpticStudio 存出的
-双片和它的 describe_model）。玻璃取本机 Documents/Zemax/Glasscat，找不到 SCHOTT.AGF 时跳过用目录玻璃的测试。
-"""
-
 from __future__ import annotations
 
 import json
@@ -50,26 +43,22 @@ def _designed() -> RtcBackend:
 @needs_glass
 def test_boundary_rows_read_their_target_when_met_and_count_nothing():
     backend = _loaded()
-    # 第 1 面厚 4 mm：CTGT 3 满足（值为目标、不计入），CTGT 5 越界（值为实际厚度）
     backend.merit_add([{"type": "CTGT", "int1": 1, "target": 3.0, "weight": 1.0},
                        {"type": "CTGT", "int1": 1, "target": 5.0, "weight": 1.0}])
     rows = {r["row"]: r for r in backend.merit_rows()}
     met, broken = rows[2], rows[3]
     assert met["value"] == 3.0 and met["contribution"] == 0.0
     assert broken["value"] == pytest.approx(4.0) and broken["contribution"] == pytest.approx(100.0)
-    # MF² = ΣW(V−T)²/ΣW = (0 + 1) / 2
     assert backend.merit_value() == pytest.approx(math.sqrt(0.5))
 
 
 @needs_glass
 def test_local_optimisation_lowers_the_merit_and_meets_every_boundary_exactly():
     backend = _designed()
-    # 第 1 面厚度也是变量，且必须 ≥ 5 mm（起点 4 mm）：精确约束，不能以一点违背换像差
     backend.vary(1, "thickness", True)
     backend.merit_add([{"type": "CTGT", "int1": 1, "target": 5.0, "weight": 1.0}])
     result = backend.optimize("auto", max_seconds=60)
     assert result["final_merit"] < 0.1 * result["initial_merit"]
-    # 约束靠有效集精确满足，剩下的只是非线性边界（边缘厚度）在 1e-9 相对量级的数值残差
     assert result["constraints"] > 0 and result["violation"]["after"] <= 1e-6
     assert backend.get_param("1.thickness") >= 5.0 * (1 - 1e-9)
     assert result["algorithm"] == "dls" and result["backend"] == "rtc"
@@ -81,7 +70,6 @@ def test_dls_restores_violated_constraints_in_damped_steps_when_the_full_step_fa
 
     backend = _designed()
     backend.vary(1, "thickness", True)
-    # 起点第 1 面厚度 4 mm，要求 ≥ 6 mm（违背 2 mm）；单步移动厚度超过 0.8 mm 时模拟追迹失败，整步恢复必被拒，只能靠随阻尼收缩的恢复步
     backend.merit_add([{"type": "CTGT", "int1": 1, "target": 6.0, "weight": 1.0}])
     problem = backend._problem()
     t_idx = problem.keys.index("1.thickness")
@@ -89,7 +77,6 @@ def test_dls_restores_violated_constraints_in_damped_steps_when_the_full_step_fa
     accepted_t = [float(problem.values()[t_idx])]
 
     def bounded_measure(x):
-        # 差分步长极小（~1e-7）直接放行；试探步若一次跨度 > 0.8 mm 则返回 None（模拟大步长导致全反射/追迹失败）
         if abs(float(x[t_idx]) - accepted_t[0]) > 0.8:
             return None
         return raw_measure(x)
@@ -109,7 +96,6 @@ def test_dls_still_lowers_the_merit_when_a_violated_constraint_cannot_move():
     for surface in (1, 2, 3):
         backend.vary(surface, "radius", True)
     backend.merit_wizard({**WIZARD, "air": [0.5, 500.0, 0.5]})
-    # 第 2 面厚度不是变量，CTGT 是唯一违背且永远违背：违背不变而残差下降的步仍要接受，不能一步不走就停
     backend.merit_add([{"type": "CTGT", "int1": 2, "target": 1e3, "weight": 1.0}])
     problem = backend._problem()
     start = problem.measure(problem.values())
@@ -205,7 +191,6 @@ def test_hammer_keeps_the_start_or_finds_a_feasible_better_lens(tmp_path):
     assert result["stopped_by"] == "timeout" and result["systems"] >= 1
     assert result["checkpoints"][0]["systems"] == 1 and result["best_at_s"] is not None
     assert "best_at_s" in progress_events[-1]
-    # 找到可行解时最好的系统写在镜头文件旁，等后台进程归档
     assert (tmp_path / "work_0000_HAMMER.zmx").is_file() == result["solver_succeeded"]
 
 
@@ -230,7 +215,6 @@ def test_search_stops_early_when_checkpoint_gain_is_below_rel():
     backend = _designed()
     backend.optimize("auto", max_seconds=30)
     problem = backend._problem()
-    # 起点已是局部最优：第二个系统试完就到检查点，增益远不到 50%，提前停
     out = rtc_optim.search(problem, "hammer", max_seconds=30, substitutes={}, rel=0.5, checkpoint_s=0.0, local_iterations=3)
     assert out["stopped_by"] == "stalled" and out["systems"] == 2 and len(out["checkpoints"]) == 2
 
@@ -256,11 +240,8 @@ def test_fft_mtf_is_one_at_zero_frequency_and_falls_to_zero_at_cutoff():
     for series in out["series"]:
         for curve in series["y"].values():
             assert curve[0] == pytest.approx(1.0, abs=1e-9)
-            # 截止频率处只剩一个像素的重叠
             assert curve[-1] == pytest.approx(0.0, abs=1e-2)
 
-
-# ---- 复测记录
 
 def _round(n: int, **extra) -> dict:
     return {"round": n, "tier": "local", "tiers": ["local"], "shortfall": 1.0, "achieved": False, "values": {"a": 1.0},
@@ -379,7 +360,6 @@ def test_wavefront_evaluation_uses_one_trace_per_wavelength(monkeypatch):
         if row.type == "OPDC":
             hx, hy, px, py = row.data[:4]
             system = backend.optical_system(row.int2)
-            # 参考球取主波长主光线的，OPD 相对本波长的主光线
             sphere = reference_sphere(primary, trace(primary, [0.0], [0.0], hx, hy))
             opd, ok = opd_from_trace(system, trace(system, [0.0, px], [0.0, py], hx, hy), hx=hx, hy=hy, reference=sphere)
             assert ok[1]
@@ -448,7 +428,6 @@ def test_disagreed_confirmation_returns_to_design_even_at_the_round_limit(achiev
 
 @needs_glass
 def test_medium_indices_follow_indx_at_the_lens_wavelengths():
-    # 玻璃专家在 rtc 实例上取当前材料坐标时不改波长表，直接问材料层；它必须与 INDX 同一条路径
     backend = _loaded()
     waves = [w["um"] for w in backend.system_info()["wavelengths"]]
     for surface in (1, 2):
@@ -458,7 +437,6 @@ def test_medium_indices_follow_indx_at_the_lens_wavelengths():
 
 @needs_glass
 def test_glass_coordinates_of_the_current_material_need_no_opticstudio_on_rtc():
-    # 2026-11-03 验证：rtc 上 GlassExpert.candidates() 取当前材料坐标时进入要 ctx.system 的 _band，报 BACKEND_UNSUPPORTED
     from types import SimpleNamespace
 
     from saos.ctx.experts import GlassExpert
@@ -489,7 +467,6 @@ def test_merit_jacobian_predicts_the_residual_change_and_leaves_the_lens_alone()
     G = np.asarray(jac["constraints"]["jacobian"])
     assert G.shape == (len(jac["constraints"]["labels"]), 3) and len(jac["constraints"]["values"]) == G.shape[0]
 
-    # 沿一个混合方向走 20 个差分步长：残差的变化应当是 J·d（二阶项在千分之几以内）
     problem = rtc_optim.Problem(backend, backend.merit, list(before))
     x = problem.values()
     d = 20.0 * np.asarray(jac["steps"]) * np.array([1.0, -0.7, 0.4])
@@ -498,7 +475,6 @@ def test_merit_jacobian_predicts_the_residual_change_and_leaves_the_lens_alone()
     actual = moved.r - np.asarray(jac["residuals"])
     assert np.linalg.norm(actual) > 0
     assert np.linalg.norm(actual - J @ d) <= 5e-3 * np.linalg.norm(actual)
-    # 三个半径在双胶合上不简并：按列归一后最小奇异值不该是数值零
     singular = np.linalg.svd(J / np.linalg.norm(J, axis=0), compute_uv=False)
     assert singular[-1] > 1e-6 * singular[0]
 
@@ -513,7 +489,6 @@ def test_merit_jacobian_is_refused_where_the_backend_has_none():
 
 @needs_glass
 @pytest.mark.parametrize("settings, operand, shift", [
-    # 2026-11-10 真机：非主波长的行若按本波长主光线取参考，与 OpticStudio 差这么多（F 线、C 线）；按主波长取就对上
     ({"reference": "Unreferenced"}, "OPDC", {1: 1.214e-2, 3: 1.155e-2}),
     ({"reference": "Chief Ray", "data": "Spot Radius"}, "TRAR", {1: 1.408e-4, 3: 1.813e-4}),
 ])
@@ -543,7 +518,6 @@ def test_chief_referenced_rows_use_the_primary_wavelength_chief_ray(settings, op
 
 @needs_glass
 @pytest.mark.parametrize("settings, operand, shift", [
-    # 2026-11-10 真机：向导的半光瞳组若只拿组内的行求质心或倾斜，与 OpticStudio 差这么多（F、d、C 三条线）
     ({"data": "Spot Radius"}, "TRAC", {1: 1.357e-2, 2: 1.447e-2, 3: 1.322e-2}),
     ({"data": "Wavefront"}, "OPDX", {1: 4.499e-1, 2: 4.067e-1, 3: 3.188e-1}),
 ])
@@ -567,7 +541,6 @@ def test_half_pupil_centroid_groups_are_completed_by_mirror_symmetry(settings, o
         if operand == "TRAC":
             x, y = entry["x"][index], entry["y"][index]
             naive = np.hypot(x - np.average(x, weights=weights), y - np.average(y, weights=weights))
-            # 补全后质心在 y–z 平面内，轴上视场的点列关于光轴对称
             assert key[2] != 0.0 or values[members[0]] == pytest.approx(float(np.hypot(x[0], y[0])), abs=1e-12)
         else:
             opd = entry["opd"][index]
@@ -577,7 +550,6 @@ def test_half_pupil_centroid_groups_are_completed_by_mirror_symmetry(settings, o
         for k, value in zip(members, naive):
             worst[key[0]] = max(worst[key[0]], abs(values[k] - value))
     assert worst == pytest.approx(shift, rel=2e-3)
-
 
 
 def test_a_refused_batch_keeps_automatic_semi_diameters_and_the_saved_state():

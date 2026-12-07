@@ -1,5 +1,3 @@
-"""顺序镜头的 LDE 求解，原生记录、单元格依赖及主波长重算。"""
-
 from __future__ import annotations
 
 import copy
@@ -40,7 +38,6 @@ def _index(value):
 
 
 def read_record(surface, parts):
-    """识别独立求解行与曲率、材料、半口径行附带的求解参数；后者仍由面解析器读当前值。"""
     key = parts[0]
     inline = key in ("CURV", "DIAM", "GLAS")
     if inline:
@@ -89,7 +86,6 @@ def read_record(surface, parts):
 
 
 def record(column, solve):
-    """返回独立求解行，或内嵌在 CURV、DIAM、GLAS 当前值之后的字段。"""
     if solve.native:
         return solve.native
     kind = solve.kind
@@ -141,7 +137,6 @@ _KNOWN = frozenset({entry[1] for entry in SPEC_TYPES.values()} | {"SurfacePickup
 
 
 def recompute_issue(lens, index, solve):
-    """返回这一求解在当前坐标系不能重算的原因。"""
     kind = solve.kind
     if kind not in _KNOWN:
         return f"unknown solve {kind}"
@@ -290,7 +285,6 @@ def _chief_ray_parameter(system, index, col):
 
 
 def chief_ray_parameter_derivatives(system, index, variables):
-    """对局部交点、方向余弦的联立零点作隐式微分，返回各求解参数对给定变量的导数。"""
     import numpy as np
 
     from . import adtrace
@@ -350,7 +344,6 @@ def _curvature(system, k, solve, chief_steps):
     if kind in ("MarginalRayAngle", "FNumber"):
         angle *= math.copysign(1.0, n2)
         curvature = (n1 * u - n2 * angle) / ((n2 - n1) * h)
-        # OpticStudio 的边缘角与 F 数从零曲率修正十次；出射介质非空气时留下可测的余差。
         return curvature * (1 - (1 - 1 / abs(n2)) ** 10)
     if n2 < 0:
         raise NotImplementedError("chief ray angle solve diverges in a negative-index propagation space")
@@ -362,7 +355,6 @@ def _curvature(system, k, solve, chief_steps):
 
 
 def evaluate(lens, config, index, col, solve, optical_system, *, chief_steps=10):
-    """求解一个单元格；仅需要追迹的类型才构造光学系统。半径列返回曲率。"""
     kind = solve.kind
     if kind == "SurfacePickup":
         return _pickup(lens, config, index, col, solve)
@@ -435,7 +427,6 @@ def _opd_thickness(system, index, solve):
         trial = OpticalSystem(lens, wavelength_um=system.wavelength, config=system.config,
                               glasses=system.glasses, media=system._media, allow_unverified=system.allow_unverified)
         block = trace(trial, [0, 0], [0, solve.zone])
-        # OpticStudio 的厚度解使用完整光路，中央遮挡不会去掉参考主光线。
         opd, ok = opd_from_trace(trial, replace(block, vig=np.zeros_like(block.vig)), experimental=True)
         if not ok[1]:
             raise ValueError("OPD solve cannot trace its reference and pupil rays")

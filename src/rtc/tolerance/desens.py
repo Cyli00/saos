@@ -1,5 +1,3 @@
-"""在评价函数中读取 OpticStudio 公差分析结果。RTC_ZEMAX_CONFIGS 可指定原生配置目录。"""
-
 import copy
 import os
 from pathlib import Path
@@ -26,7 +24,6 @@ class _CombinedCriterion(Criterion):
 
 
 def sab_variance(nominal_variance, diagonal, linear, cross):
-    """由 CODE V 的 ABC 系数求单场 SAB 残差（波平方）。cross 为上三角的非对角项。"""
     import numpy as np
 
     diagonal, linear, cross = (np.asarray(a, dtype=float) for a in (diagonal, linear, cross))
@@ -41,7 +38,6 @@ def sab_variance(nominal_variance, diagonal, linear, cross):
 
 
 def tolerance_result(lens, file, configuration, last_conf=1):
-    """从 24.1 的 TOP 读取准则、采样、视场和补偿方式，计算一次灵敏度统计。"""
     if not 0 <= file <= 999 or int(configuration) != configuration or not -2 <= configuration <= lens.num_configs:
         raise ValueError("invalid TOLR file or configuration number")
     directory = Path(os.environ.get("RTC_ZEMAX_CONFIGS", Path.home() / "Documents" / "Zemax" / "Configs"))
@@ -90,7 +86,6 @@ def tolerance_result(lens, file, configuration, last_conf=1):
 
 @register("TOLR", reconciled=True, summary="Tolerance sensitivity change, nominal or estimated criterion from a saved TOP")
 def tolr(request):
-    """Int1 选择变化量、名义值、预计值；Int2 选择 TOP 文件，Data1 选择结构。"""
     if request.int1 not in (0, 1, 2):
         raise ValueError("TOLR Data must be 0, 1 or 2")
     lens = getattr(request.source, "lens", request.lens)
@@ -98,13 +93,11 @@ def tolr(request):
 
 
 def hyld_supported(item) -> bool:
-    """HYLD 只同原生结果对过均匀折射的标准面和偶次非球面。"""
     return not item.reflect and item.type in ("STANDARD", "EVENASPH")
 
 
 @register("HYLD", reconciled=True, summary="High manufacturing yield penalty for a ray at a refracting surface")
 def hyld(request):
-    """折射界面的加工敏感度，Int1 面号，Int2 波长，Data1–4 为视场及光瞳坐标。"""
     import numpy as np
 
     from ..trace import trace

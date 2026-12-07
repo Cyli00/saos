@@ -1,5 +1,3 @@
-"""矩形网格上一格的张量积 Hermite 插值及其一、二阶导数。"""
-
 import math
 
 import numpy as np
@@ -43,7 +41,6 @@ def _bicubic(row, corners, u, v, dx, dy, column):
         fyy = u*fyy + 6*d*v + 2*c
         fx = u*fx + f
         fy = u*fy + (3*d*v + 2*c)*v + b
-        # 常数项在外层累加后加入；矢高差分得到的近轴曲率对这一位舍入敏感。
         f = u*f + ((d*v+c)*v+b)*v + a
     return f, fx/dx, fy/dy, fxx/(dx*dx), fxy/(dx*dy), fyy/(dy*dy), fxy/(dx*dy), fx/dx, fy/dy
 

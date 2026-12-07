@@ -1,5 +1,3 @@
-"""记录顺序双胶合变体上的 LDE 求解，逐次编辑上游单元格并回读。"""
-
 import json
 import tempfile
 from datetime import date

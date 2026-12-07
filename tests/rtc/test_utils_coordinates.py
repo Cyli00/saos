@@ -1,5 +1,3 @@
-"""坐标转换的原生编辑器行与变换后的像面实光线。"""
-
 from dataclasses import replace
 import json
 from pathlib import Path

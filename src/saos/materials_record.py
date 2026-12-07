@@ -50,7 +50,6 @@ def validate(data: Any) -> dict[str, Any]:
     for m in materials:
         if not isinstance(m, dict) or not m.get("id"):
             raise _bad(f"each material needs an id: {m!r}")
-        # 材料的身份是 id 和来源，不是 OpticStudio 牌号；牌号只在用它的目录里才需要（zemax.name 可省略，此时用 name）
         zemax = m.get("zemax") or {}
         if not isinstance(zemax, dict) or (not zemax.get("name") and not m.get("name")):
             raise _bad(f"{m['id']}: give name, or zemax.name when the material is an OpticStudio catalog glass")

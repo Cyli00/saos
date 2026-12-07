@@ -1,9 +1,3 @@
-"""OpticStudio 读得进 rtc 写的热结构文件、两个后端交接与多结构评价函数一致：这几项要真机现算，录不成离线真值。
-
-SAOS_RUN_ZEMAX=1 uv run pytest tests/test_zemax_thermal.py -s
-真值由 tests/record_truth.py thermal 录入，离线回放在 tests/rtc/test_thermal_truth.py。
-"""
-
 from __future__ import annotations
 
 import math
@@ -28,11 +22,8 @@ def zos():
     backend.close()
 
 
-# seq_asphere 一个变体就含全部行类型（含 PRAM）；iris_6 换一种结构数，并带空气光阑、面孔径和 Float By Stop Size。
-# 其余变体只差求解码的数值（结构数 + 2），规则由离线的 tests/rtc/test_thermal_truth.py 逐个对真值核对
 @pytest.mark.parametrize("name", ["seq_asphere", "iris_6"])
 def test_opticstudio_reads_rtc_file(zos, tmp_path, name):
-    """rtc 改过结构 1 再写盘：OpticStudio 读进来，每个单元格和 rtc 算的相同，说明行格式、求解码和热跟随都对。"""
     data = truth(name)
     source = tmp_path / "source.zmx"
     source.write_bytes(rtc_lens.BOM + data["zmx"].encode("utf-16-le"))
@@ -60,7 +51,6 @@ def test_opticstudio_reads_rtc_file(zos, tmp_path, name):
 
 
 def test_opticstudio_computes_a_config_pickup_as_rtc_does(zos, tmp_path):
-    """CRVT 结构拾取（比例 2、偏移 0.001）：rtc 写盘时缓存值故意留错，OpticStudio 读进来重算，和 rtc 求的值相同。"""
     source = tmp_path / "source.zmx"
     source.write_bytes(rtc_lens.BOM + truth("seq_3")["zmx"].encode("utf-16-le"))
     rtc = RtcBackend(None, standalone=True)
@@ -87,7 +77,6 @@ def test_opticstudio_computes_a_config_pickup_as_rtc_does(zos, tmp_path):
 
 @pytest.mark.parametrize("name", ["iris_6"])
 def test_handover_agrees_in_every_configuration(zos, tmp_path, name):
-    """rtc 和 OpticStudio 打开同一份热结构文件，每个结构的面数据和光线都一致（交付前复测走的路径）。"""
     from saos import handover
 
     source = tmp_path / "source.zmx"
@@ -100,7 +89,6 @@ def test_handover_agrees_in_every_configuration(zos, tmp_path, name):
         zos.select_configuration(c)
         result = handover.compare(rtc, zos)
         assert result["rays_agree"], (c, result["rays"])
-        # 像面半口径两边各自自动算，INDX 的差和固定值的差都不应该出现
         others = [m for m in result["mismatches"] if not m.startswith(f"surface {rtc.surface_count() - 1} semi_diameter")]
         assert not others, (c, others)
     zos.select_configuration(1)
@@ -108,7 +96,6 @@ def test_handover_agrees_in_every_configuration(zos, tmp_path, name):
 
 @pytest.mark.parametrize("name", ["seq_3"])
 def test_multi_configuration_merit_matches_opticstudio_row_by_row(zos, tmp_path, name):
-    """rtc 写盘的多结构评价函数：OpticStudio 读进来行序相同，已对账的操作数逐行同值。"""
     source = tmp_path / "source.zmx"
     source.write_bytes(rtc_lens.BOM + truth(name)["zmx"].encode("utf-16-le"))
     rtc = RtcBackend(None, standalone=True)
@@ -140,7 +127,6 @@ def test_multi_configuration_merit_matches_opticstudio_row_by_row(zos, tmp_path,
 
 
 def test_prescription_thermal_builds_the_same_rows_on_both_backends(zos):
-    """同一份处方的 thermal 块，两个后端建出的行、求解一致；标称半口径两边各自算，所以数值只比温度。"""
     raw = ALL[1].prescription()
     raw["thermal"] = {"temperatures": [-40.0, 65.0], "housing_tce": TCE}
     normalized = prescription.normalize(raw)
@@ -153,7 +139,6 @@ def test_prescription_thermal_builds_the_same_rows_on_both_backends(zos):
 
 
 def test_opticstudio_reads_a_surface_converted_on_rtc(zos, tmp_path):
-    """rtc 上把热结构的一面换成非球面、补 PRAM 行、写盘：OpticStudio 读进来，单元格和求解码都和 rtc 相同。"""
     from rtc import zmx
 
     raw = ALL[1].prescription()

@@ -1,5 +1,3 @@
-"""用 OpticStudio 的原生处方与 MFE 实际读数回放厚度、口径和材料约束。"""
-
 import json
 from pathlib import Path
 

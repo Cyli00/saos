@@ -1,8 +1,3 @@
-"""FFT MTF 与逐条光线 OPD（rtc.psf.otf_fft、mtf_fft、opd_rays）的解析检查，镜头取 fixtures/golden/paraxial-glass。
-
-无像差圆形光瞳的衍射极限 MTF 有闭式解 (2/π)(acos x − x√(1−x²))，x = ν/ν_c；与 OpticStudio FFT MTF 的对账尚未做。
-"""
-
 from __future__ import annotations
 
 import json
@@ -36,7 +31,6 @@ def test_diffraction_limited_mtf_follows_the_circular_pupil_formula(system):
     nu = df * np.arange(n)
     x = np.clip(nu / cutoff, 0.0, 1.0)
     exact = (2 / np.pi) * (np.arccos(x) - x * np.sqrt(1 - x * x))
-    # 方格取样的圆边是台阶，误差随 1/n 收敛
     assert np.abs(otf_y) == pytest.approx(exact, abs=0.02)
     assert np.abs(otf_x) == pytest.approx(exact, abs=0.02)
 

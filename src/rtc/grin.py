@@ -1,6 +1,3 @@
-"""梯度折射率、局部空间导数与按工作波长打包的原生介质系数。"""
-
-
 from pathlib import PureWindowsPath
 
 import numpy as np
@@ -42,7 +39,6 @@ def _add_powers(n, p, first, count, stride, x):
 
 @njit(**_JIT)
 def analytic_gradient(p, x, y, z):
-    """给定入口局部坐标，返回折射率和三个偏导；同一表达式传播复数切向。"""
     kind = int(p[0].real)
     zero = 0.*(x+y+z+p[0])
     nx = ny = nz = zero
@@ -134,7 +130,6 @@ def analytic_gradient(p, x, y, z):
 
 @njit(**_JIT)
 def index_gradient(p, x, y, z):
-    """Gradient 5、10、12 在原生步进中以 Δt/10000 的正向位移求空间梯度。"""
     n, nx, ny, nz = analytic_gradient(p, x, y, z)
     if int(p[0].real) in (5, 10, 12):
         h = p[1]*1e-4
@@ -170,7 +165,6 @@ def _records(folder, filename, name, length):
 
 @njit(**_JIT)
 def interface_index(p, x, y, z):
-    """真机实光线只在入口乘空气修正；近轴折射在两界面都使用它。"""
     return analytic_gradient(p, x, y, z)[0]*p[AIR_SCALE]
 
 

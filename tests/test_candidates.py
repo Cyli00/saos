@@ -1,6 +1,3 @@
-"""结构探索（candidates 计划）的离线测试：假后端，worker 子进程也用假后端。
-Structure exploration (candidates plans) offline: fake backend, worker subprocesses included."""
-
 from __future__ import annotations
 
 import json
@@ -19,23 +16,18 @@ from saos.protocol import ErrorCode, SaosError
 LINE = demand.QUESTION_LINE["zh"]
 LENGTH = {"id": "length", "description": "total track", "check": {"operand": {"type": "TOTR"}}, "origin": "user",
           "must": {"max": 95.0}, "scale": 5.0, "source": "user"}
-# 假镜头总长 100 mm：LOOSE 通过，TIGHT 不通过
 LOOSE = {**LENGTH, "must": {"max": 150.0}}
 TIGHT = {**LENGTH, "must": {"max": 95.0}}
-# 硬条件：总长不超过 50 mm，假镜头不满足
 SHORT = {"id": "short", "description": "hard total limit", "check": {"operand": {"type": "TOTR"}}, "goal": {"max": 50.0}, "source": "user"}
 CRASH = {"id": "crash", "description": "an operand that raises", "check": {"operand": {"type": "CRASH"}}, "origin": "user",
          "must": {"max": 1.0}, "scale": 1.0, "source": "user"}
 WARNED = {"id": "warned", "description": "an operand that warns", "check": {"operand": {"type": "WARN"}}, "origin": "user",
           "must": {"max": 10.0}, "scale": 1.0, "source": "user"}
 LENS = {"id": "lens", "description": "the sample singlet", "value": "a.zmx", "source": "user"}
-# 硬条件（常量）：总长上限。
 MAX_LENGTH = {"id": "max_length", "description": "hard total track limit", "check": {"operand": {"type": "TOTR"}}, "goal": {"max": 150.0}, "source": "user"}
 MAX_LENGTH_TIGHT = {**MAX_LENGTH, "goal": {"max": 95.0}}
-# 判定时出现材料数据错误的目标项
 MATERIAL_PROBE = {"id": "glass_probe", "description": "an operand that needs a glass without data", "check": {"operand": {"type": "MATERIAL"}},
                   "origin": "user", "must": {"max": 10.0}, "scale": 1.0, "source": "user"}
-# 判定时出现非数值类警告的目标项
 DEPRECATED = {"id": "dep", "description": "an operand that raises a deprecation warning", "check": {"operand": {"type": "DEPRECATED"}},
               "origin": "user", "must": {"max": 10.0}, "scale": 1.0, "source": "user"}
 DEMAND = {"schema": 2, "constants": [LENS, MAX_LENGTH],
@@ -44,7 +36,6 @@ DEMAND = {"schema": 2, "constants": [LENS, MAX_LENGTH],
 
 
 def with_limit(limit, **extra):
-    """DEMAND 的总长硬条件换成 limit，其余字段用 extra 覆盖 / DEMAND with its total-track hard limit replaced by limit"""
     return {**DEMAND, "constants": [LENS, limit], **extra}
 NOTES = {"surfaces": {"0": "object", "1": "lens front", "2": "lens back", "3": "image"}, "assumptions": ["test"], "first_order": ["f = 50 mm"], "exploration": {"fixed_by_user": {"parts": "the test lens", "quote": "就用这个镜头"}}}
 
@@ -55,7 +46,7 @@ def call(daemon, op, **args):
 
 def write_demand(job, data=DEMAND, confirm="确认，开始吧"):
     (job.root / "sources" / "demand.yaml").write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
-    demand._PREPARED.clear()  # 需求文件刚改过，丢掉按修改时间缓存的旧版本
+    demand._PREPARED.clear()
     if confirm:
         demand.confirm(job.root, confirm)
 
@@ -66,8 +57,6 @@ def cand(cid, lens, **extra):
 
 @pytest.fixture
 def explore(saos_home, fake_lens_file):
-    """四个镜头：a 是基线；b 只改半径（结构与 a 相同）；c 第一面换成空气；d 第一面不是光阑。
-    Four lenses: a the baseline; b only a different radius (same structure as a); c air at the first surface; d no stop."""
     backend = FakeBackend()
     daemon = Daemon(backend, backend.start())
     job = jobs.create_job("explore")
@@ -94,12 +83,9 @@ def plan(stages, **extra):
 
 
 def judge(job, cands, stages=(), folder_name="001", **extra):
-    """在本进程里按真实的候选流程逐个判定（无 worker 子进程），返回各候选的行；用来测结论，不测比较。
-    Judge candidates in-process along the real candidate path (no worker subprocess); returns the rows, for verdicts."""
     d = demand.load_job(job.root)
     items = {i["id"]: i for i in demand.checked(d)}
     padded = list(cands)
-    # 所测项与 scan 的默认一致：所有带界限的条目
     measure = [i for i, item in items.items() if item["goal"] is not None]
     spec = candidates.validate(job.root, {"candidates": padded, "stages": list(stages), **extra}, items, measure)
     folder = job.root / "scans" / folder_name
@@ -132,8 +118,6 @@ def test_identical_candidates_do_not_count_twice(explore):
 
 
 def test_screening_without_stages_makes_no_optimiser_call(explore, monkeypatch):
-    """G03：没有优化阶段时，各候选仍保存证据与比较依据，优化调用次数为 0。
-    Screening only: every candidate still leaves its evidence, and the optimiser is never called."""
     daemon, job = explore
     write_demand(job, with_limit(MAX_LENGTH_TIGHT))
     calls = []
@@ -149,7 +133,6 @@ def test_screening_without_stages_makes_no_optimiser_call(explore, monkeypatch):
 
 
 def test_rows_say_how_far_off_a_valid_candidate_is_and_whether_it_converged(explore):
-    """valid 只说明能追迹、不交叠：离需求多远、是否超时要另外写明。/ valid only says it traces and fits."""
     daemon, job = explore
     tight = {**LOOSE, "must": {"max": 1.0}, "class": "quality", "scale": 1.0}
     write_demand(job, {**DEMAND, "objectives": [tight]})
@@ -163,7 +146,6 @@ def test_rows_say_how_far_off_a_valid_candidate_is_and_whether_it_converged(expl
 
 
 def test_verdicts_follow_what_failed(explore):
-    """硬条件失败属于预算内无效，通过者有效。"""
     daemon, job = explore
     write_demand(job, {**DEMAND, "objectives": [LOOSE]})
     rows = judge(job, [cand("ok", "explore/a.zmx")])
@@ -174,7 +156,6 @@ def test_verdicts_follow_what_failed(explore):
 
 
 def test_unmet_objective_keeps_valid_geometry_and_records_gap(explore):
-    """目标项未达标仍记录真实差距，几何有效的候选可以继续优化。"""
     daemon, job = explore
     write_demand(job, {**DEMAND, "objectives": [TIGHT]})
     rows = judge(job, [cand("g", "explore/a.zmx")])
@@ -182,7 +163,6 @@ def test_unmet_objective_keeps_valid_geometry_and_records_gap(explore):
 
 
 def test_failed_hard_limits_are_invalid_within_budget(explore):
-    """所有硬条件都参与判定，同结构的无效结果只计一次。"""
     daemon, job = explore
     write_demand(job, {**DEMAND, "constants": [*DEMAND["constants"], SHORT], "objectives": [LOOSE]})
     rows = judge(job, [cand("p1", "explore/a.zmx"), cand("p2", "explore/b.zmx")])
@@ -217,14 +197,11 @@ def test_material_and_computation_failures_are_not_evaluated(explore, monkeypatc
     rows = judge(job, [cand("m", "explore/m.zmx")], folder_name="002")
     assert rows[0]["verdict"] == "material" and "dispersion" in rows[0]["error"]
     assert candidates.counted(rows) == []
-    # 比较页把它单列为未评估，并写出原因
     page = candidates.page(job, job.root / "scans" / "002", {"stages": [], "measure": ["length"]}, rows, "zh").read_text(encoding="utf-8")
     assert "未评估" in page and "dispersion" in page and "说明" in page
 
 
 def test_numeric_warnings_keep_a_valid_candidate_and_fail_an_invalid_one(explore, monkeypatch):
-    """有效的候选出现数值警告仍有效（带警告记录）；无效的候选出现警告，结论记为计算出错。
-    A valid candidate with a numeric warning stays valid and records it; an invalid one with a warning becomes computation."""
     daemon, job = explore
     real_operand = FakeBackend.operand
 
@@ -240,15 +217,12 @@ def test_numeric_warnings_keep_a_valid_candidate_and_fail_an_invalid_one(explore
     assert rows[0]["verdict"] == "valid" and rows[0]["valid"] is True
     assert rows[0]["numeric_warnings"]["count"] >= 1
     assert "invalid value encountered in multiply" in rows[0]["numeric_warnings"]["first"]
-    # 无效的候选：硬条件失败，带警告的记为计算出错
     write_demand(job, with_limit(MAX_LENGTH_TIGHT, objectives=[LOOSE, WARNED]))
     rows = judge(job, [cand("bad", "explore/a.zmx")], folder_name="002")
     assert rows[0]["verdict"] == "computation" and rows[0]["numeric_warnings"]["count"] >= 1
 
 
 def test_other_warnings_reach_their_output_and_are_not_counted(explore, monkeypatch):
-    """非数值类警告（如弃用）原样交给原来的输出，不计入 numeric_warnings；只有 RuntimeWarning 计数。
-    A non-numeric warning (deprecation) goes to the original output and is not counted; only RuntimeWarnings are."""
     daemon, job = explore
     real_operand = FakeBackend.operand
 
@@ -276,8 +250,6 @@ def test_numeric_counter_keeps_only_runtime_warnings_and_forwards_the_rest():
 
 
 def test_a_material_error_inside_a_check_is_filed_as_material(explore, monkeypatch):
-    """判定里的材料错误（不是加载时的）也归为材料：类型来自 demand.measure 记下的 error_kind，不靠消息文字。
-    A material error raised inside a check (not at load) is filed as material: the kind comes from measure's error_kind, not the text."""
     daemon, job = explore
     real_operand = FakeBackend.operand
 
@@ -294,7 +266,6 @@ def test_a_material_error_inside_a_check_is_filed_as_material(explore, monkeypat
 
 
 def test_twins_by_structure_count_once_even_with_different_glass(explore):
-    """相同结构即使换了真实玻璃也只计一次。"""
     daemon, job = explore
     write_demand(job, {**DEMAND, "objectives": [LOOSE]})
     rows = judge(job, [cand("a", "explore/a.zmx"), cand("b", "explore/b.zmx"), cand("c", "explore/c.zmx"),
@@ -316,7 +287,6 @@ def test_each_candidate_records_its_structure_and_the_end_of_the_run(explore):
 
 
 def row(cid, verdict, fingerprint=None, materials=()):
-    """结果里的一行（只含比较要用的字段）。/ One result row, with only the fields the comparison reads."""
     fp = fingerprint or cid
     built = {"fingerprint": fp, "materials": list(materials)}
     return {"id": cid, "verdict": verdict, "valid": verdict == "valid", "problems": [],
@@ -324,8 +294,6 @@ def row(cid, verdict, fingerprint=None, materials=()):
 
 
 def test_the_plan_and_the_snapshot_are_sealed_before_the_screening(explore):
-    """初筛开始前封存的计划和候选副本，之后改动会被 verify_seals 发现，也让结果不再是比较。
-    The plan and the candidate copies are sealed before screening; a later change shows in verify_seals."""
     daemon, job = explore
     write_demand(job)
     out = call(daemon, "scan.run", job=job.id, plan=plan([]))
@@ -380,7 +348,6 @@ def test_candidate_configuration_error_reaches_scan_entry(explore, monkeypatch):
         scan._execute(job,job.root,{"mode":"candidates"},[{"i":0}],None,None,1,{},None,lambda:False)
     assert error.value.code == ErrorCode.BAD_ARGS
     assert error.value.details["configuration_errors"] == [{"candidate":"a","message":"empty merit"}]
-
 
 
 @pytest.mark.parametrize("name,body", [

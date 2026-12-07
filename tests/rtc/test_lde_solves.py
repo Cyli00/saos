@@ -1,5 +1,3 @@
-"""从真机文件建镜头，改上游面，逐项回放 ZOS-API 的单元格读数。"""
-
 import json
 from pathlib import Path
 
@@ -106,7 +104,6 @@ def test_config_pickups_follow_the_source_row_as_well_as_configuration(tmp_path)
     backend.set_param("2.material", "N-BK7")
     backend.select_configuration(2)
     assert backend.get_param("1.material") == backend.get_param("config.2.10") == "N-BK7"
-
 
 
 def test_edit_on_an_rtc_copy_recomputes_a_native_pickup(tmp_path):

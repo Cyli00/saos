@@ -1,5 +1,3 @@
-"""在同一份原生起型上运行 OpticStudio 优化器，保存评价函数、终点与公开工具的运行统计。"""
-
 from __future__ import annotations
 
 import json
@@ -89,7 +87,6 @@ def _snapshot(zos, path):
 
 
 def retained(start, paths):
-    """按起型变量尺度比较保存的镜头，最大归一化坐标差不超过 0.01 的计为同一解。"""
     backend = RtcBackend(None, standalone=True)
     try:
         backend.load(start)

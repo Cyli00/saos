@@ -1,5 +1,3 @@
-"""单模光纤的高斯模式重叠。数值孔径取 1/e² 强度半角的 n sin θ。"""
-
 from __future__ import annotations
 
 import operator
@@ -16,7 +14,6 @@ from .sampling import require_homogeneous_media
 
 @dataclass(frozen=True)
 class FiberCoupling:
-    """系统收集的功率比例、接收模式效率、总功率耦合率，以及相对于源总功率的复振幅。"""
 
     system_efficiency: float
     receiver_efficiency: float
@@ -26,7 +23,6 @@ class FiberCoupling:
 
 @dataclass(frozen=True)
 class FiberSettings:
-    """场号、单边网格点数、两轴 NA、光纤对齐、旋转（度）及接收器位移（mm）。"""
 
     field: int
     sampling: int
@@ -56,7 +52,6 @@ def _na(value):
 
 
 def na_from_mode_field(wavelength_um, diameter_mm, *, index=1.):
-    """由腰面 1/e² 强度直径（mm）换算光纤 NA。波长为真空 µm，可分别传入两轴的直径。"""
     diameter = np.asarray(diameter_mm, dtype=float)
     if (diameter.ndim > 1 or not np.isfinite(diameter).all() or np.any(diameter <= 0)
             or not np.isfinite([wavelength_um, index]).all() or min(wavelength_um, index) <= 0):
@@ -67,8 +62,6 @@ def na_from_mode_field(wavelength_um, diameter_mm, *, index=1.):
 def fiber_coupling(system, *, wave=0, sampling=64, field=1, source_na=.1, receiver_na=.1, ignore_source=False,
                    polarization=False, method="huygens", align_source=False, align_receiver=False,
                    source_angles=(0., 0.), receiver_tilt=(0., 0.), receiver_decenter=(0., 0., 0.)):
-    """按所选光瞳采样计算当前波长的单模耦合。NA 可为标量或一对 x/y 值，method 取 fast 或 huygens。
-    ignore_source 时分母为入瞳总功率；使用源光纤时分母为源的全部辐射功率。"""
     if isinstance(system, (Path, str)):
         system = fiber_system(system, wave)
     elif wave:
@@ -120,8 +113,6 @@ def _ficl(request):
 
 @register("FICP", summary="POP fiber overlap from a propagated field and receiver settings")
 def _ficp(request):
-    """源的 pop_fiber_inputs(surface, wave, field) 应解析保存的 POP 设置，返回终面场与接收模，关闭耦合时返回 None。
-    原始的零值选择保留给源，以便其选择 POP 保存的面、波长与视场。"""
     from .pop_fiber import pop_fiber_overlap
 
     data, field = request.data[:2]

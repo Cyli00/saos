@@ -1,5 +1,3 @@
-"""由 POP 输入束参数生成首面之前的标量或 Jones 场。"""
-
 import math
 from dataclasses import replace
 
@@ -122,7 +120,6 @@ def _multimode(settings, coords, steps, wavelength, medium_wave):
 
 
 def launch(settings: PopSettings, wavelength: float, index: float = 1.) -> BeamPlane:
-    """以真空波长 mm 和入射折射率生成光束。返回首面相互作用之前的复场及导引束。"""
     if not all(math.isfinite(v) and v > 0 for v in (wavelength, index)):
         raise ValueError("wavelength and incident index must be finite and positive")
     medium_wave = wavelength / index

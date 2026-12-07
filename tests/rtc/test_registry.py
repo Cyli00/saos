@@ -1,5 +1,3 @@
-"""rtc.registry：登记、查表与按 OpticStudio 参数约定求值。"""
-
 from __future__ import annotations
 
 from pathlib import Path

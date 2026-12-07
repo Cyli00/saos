@@ -1,5 +1,3 @@
-"""在每一行原有上下限内求公差预算，保留控制行及禁止反算的端点。"""
-
 from dataclasses import dataclass, replace
 import math
 
@@ -11,7 +9,6 @@ from .criteria import Criterion
 
 @dataclass(frozen=True)
 class InverseSensitivity:
-    """调整后的完整公差表，及在这些新端点上计算的灵敏度报告。"""
 
     rows: tuple
     report: engine.Sensitivity
@@ -41,11 +38,6 @@ def _limited_endpoint(lens, row, wave, bound, nominal, sign, budget, mode, chang
 
 def inverse_sensitivity(lens, limit, *, mode="increment", rows=None, criterion=None, compensation="paraxial",
                         change="linear", cycles=5):
-    """逆增量按有符号的劣化量收紧，逆限值按准则的绝对目标收紧。光学输入保持不变。
-
-    高值较优的准则（MTF）按下降量计算预算。满足预算、或禁止反算的端点保留原值。
-    每一端从零到起始公差之间求根，需要该段准则在目标附近连续、单调。
-    """
     criterion = criterion or Criterion()
     if mode not in ("increment", "limit") or change not in ("linear", "rss") or not math.isfinite(limit):
         raise ValueError("invalid inverse sensitivity mode, change or limit")

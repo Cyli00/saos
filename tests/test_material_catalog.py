@@ -28,7 +28,6 @@ def test_models_against_authors_separate_spectral_table(material):
     errors = [abs(catalog.refractive_index(material, float(r['lambda_nanometre'])) -
                   float(r['n_' + material['spectral_column_suffix'] + '_Sellmeier']))
               for r in rows if 405 <= float(r['lambda_nanometre']) <= 1940]
-    # 作者提供的 IPX-Clear 系数与独立拟合表有差异；库以 AGF 系数为准，并在说明中记录差异。
     assert max(errors) < (3.4e-5 if material['id'] == 'ipxclear-darus2026' else 1.1e-8)
 
 

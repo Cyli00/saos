@@ -1,12 +1,3 @@
-"""材料回归与 .zmx 解析回归。
-
-材料对照值来源：
-- N-BK7 @0.55 µm = 1.518522388 —— ORACLE.md §7.2 用 RAGA 实测反推得到（观测）。
-- WATER2 @0.5875618 µm 应回到目录里的 nd = 1.333044 —— AGF 自洽性检查，
-  同时验证"公式 1 = Schott Laurent 级数"这一读法。
-- WATER2 @0.55 / 0.92 µm 是手算对照（±2e-4），尚待 INDX 实测确认。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -42,9 +33,6 @@ def test_unknown_dispersion_formula_is_rejected_not_approximated():
         Glass(name="X", formula=14, nd=1.5, vd=50, coef=[1, 2, 3, 4, 5, 6]).index(0.55)
 
 
-# ---------------------------------------------------------------- .zmx 解析
-
-
 @pytest.mark.parametrize(
     "name,surfaces,configs,stop,aperture,raim,types",
     [
@@ -70,7 +58,7 @@ def test_multi_config_overrides_thickness_only():
     lens = zmx.parse(FIX / "lenses" / "piA-r012.zmx")
     assert lens.thickness(4, 1) == pytest.approx(0.311503)
     assert lens.thickness(4, 3) == pytest.approx(0.0372)
-    assert lens.thickness(10, 2) == lens.surface(10).thickness  # 未被 MCE 覆盖
+    assert lens.thickness(10, 2) == lens.surface(10).thickness
 
 
 def test_xdat_slots_map_to_parameters_from_13():

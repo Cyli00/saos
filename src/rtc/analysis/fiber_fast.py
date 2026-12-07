@@ -1,5 +1,3 @@
-"""快速单模耦合。以入瞳网格采样，在接收光纤的方向斜率空间积分复振幅。"""
-
 from copy import copy
 from dataclasses import replace
 
@@ -40,7 +38,6 @@ def _angular_area(slopes, mask, samples):
 
 
 def finite_source_amplitude(direction, chief_index, settings):
-    """源光纤各截面的角谱振幅；主光线对齐与附加角在这两个截面中独立定义。"""
     na = np.asarray(settings.source_na)
     tangent = na / np.sqrt(1 - na**2)
     slopes = direction[:, :2] / direction[:, 2, None]
@@ -53,7 +50,6 @@ def finite_source_amplitude(direction, chief_index, settings):
 
 
 def transmission_amplitude(system, rays, start):
-    """已发射光线通过界面的振幅透过率；入瞳切趾由入射场计入。"""
     optical = system
     if system.lens.apodization != "Uniform":
         optical = copy(system)
@@ -63,7 +59,6 @@ def transmission_amplitude(system, rays, start):
 
 
 def incident_path(system, rays, start, chief):
-    """由发射点和首面交点求入射光程。无穷远物的相位参考为垂直于主光线的平面。"""
     local = np.column_stack((rays.x[:, 0], rays.y[:, 0], rays.z[:, 0]))
     pose = system.items[0].launch_pose()
     points = local @ pose[:3, :3].T + pose[:3, 3]
@@ -102,12 +97,10 @@ def _source(system, settings):
 
 
 def finite_source_efficiency(system, settings):
-    """有限源的系统效率，用整个角谱归一化进入入瞳并透过系统的功率。"""
     return _source(system, settings)[-1]
 
 
 def evaluate(system, settings):
-    """在接收光纤的斜率网格中计算单色光瞳复场与高斯模式的归一化积分。"""
     rays, start, source, weights, mask, valid, efficiency = _source(system, settings)
     position = np.column_stack((rays.x[:, -1], rays.y[:, -1], rays.z[:, -1]))
     direction = np.column_stack((rays.l[:, -1], rays.m[:, -1], rays.n[:, -1]))

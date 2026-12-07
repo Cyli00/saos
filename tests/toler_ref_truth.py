@@ -1,5 +1,3 @@
-"""由 MFE 单元格标题和 TDE SAVE 镜头记录被重编号的操作数参数。"""
-
 from pathlib import Path
 
 from rtc import zmx

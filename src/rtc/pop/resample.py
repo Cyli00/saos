@@ -1,5 +1,3 @@
-"""按处方面的 POPS 参数，在新像元上分别重建辐照度与复振幅相位。"""
-
 import math
 from dataclasses import replace
 
@@ -21,7 +19,6 @@ def _interpolate(values, coordinate, start, pitch, axis):
 
 
 def resample(beam, sampling, width):
-    """把复场投影至新矩形网格，保持离散积分功率，维持每轴的导引束参考。"""
     f = beam.field
     nx, ny = sampling
     if any(n < 32 or n > 16384 or n & (n-1) for n in sampling):

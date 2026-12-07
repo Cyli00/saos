@@ -121,9 +121,6 @@ def na_proxy(surface, wave, *, index, target, minimum=None, axis="y", weight=1, 
     return rows
 
 
-# 以下约束的种类与 DeepLens（vccimaging/DeepLens，Apache-2.0）geolens_pkg/optim.py 的正则项对应，只借鉴约束集合，不含其代码；
-# 阈值一律由调用方给出（DeepLens 的手机/相机默认值只是参考，不是本任务的依据）。操作数语义在 2024 R1 上实测（2026-10-27）。
-
 def _bound_rows(kinds, bounds, params, weight):
     rows = []
     for (kind_min, kind_max), pair in zip(kinds, bounds):

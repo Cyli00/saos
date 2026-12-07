@@ -18,7 +18,6 @@ from saos.protocol import ErrorCode, SaosError
 from ._session import (Session, Rejected, covered, editable, feasible, integer, merit, number,
                        optimize, references, sequential)
 
-# 厂家目录的部分色散 P_g,F = (n_g - n_F)/(n_F - n_C) 用的谱线（µm）
 G_LINE, F_LINE, C_LINE = .4358343, .4861327, .6562725
 PARTIALS = ("working", "gF")
 
@@ -68,7 +67,6 @@ def candidate_window(glasses, n, v, neighbors=7, *, special=(), feasibility_phas
     scored.sort(key=lambda x: x[0])
     nearest = next((i for i,(d,_) in enumerate(scored) if d >= 0), None)
     if nearest is None:
-        # 窗口需要普通候选作为距离基准；不能将全是 special 的集合当作普通 top-k。
         raise ValueError("no nonnegative-distance glass remains in the candidate database")
     end = min(nearest+neighbors, len(scored)-1)
     if feasibility_phase:
@@ -97,7 +95,6 @@ class GlassExpert:
             raise SaosError(ErrorCode.BAD_ARGS, f"partial must be one of {PARTIALS}")
         self.partial = partial
         self._databases = {}
-        # 坐标各由哪边算：{"rtc": 片数, "opticstudio": 片数}；materials 给定时为 None
         self.sources = None
         if isinstance(catalogs, str):
             catalogs = [catalogs]
@@ -154,7 +151,7 @@ class GlassExpert:
         if any(not math.isfinite(n) or n <= 1 for n in indices):
             raise Rejected("material is invalid at a coordinate wavelength")
         long, reference, short = indices[:3]
-        dispersion = short-long or 1e-9  # 避免零色散导致除零
+        dispersion = short-long or 1e-9
         if self.partial == "gF":
             g, f, c = indices[3:]
             partial = (g-f)/(f-c or 1e-9)
@@ -168,7 +165,6 @@ class GlassExpert:
             if len(values) != 3 or not all(math.isfinite(x) for x in values):
                 raise Rejected("coordinates(ctx, surface) must return finite n, V, partial dispersion")
             return values
-        # rtc 实例没有 OpticStudio 的波长编辑器（_band 要 ctx.system）：在材料层直接算，和候选库同一条路径
         if getattr(self.ctx.backend, "standalone", False):
             return self._from_indices(self.ctx.backend.medium_indices(surface, self._band_waves()))
         with self._band() as count:
@@ -178,7 +174,6 @@ class GlassExpert:
         if self.substitute is not None:
             self.substitute(self.ctx, surface, glass)
         else:
-            # 模型/替换求解先固定，避免局部优化器又自行改变已由外层选中的材料。
             self.ctx.backend.set_solve(surface, "material", {"type": "fixed"})
             self.ctx.set({f"{surface}.material": glass.name})
         actual = self.ctx.get(f"{surface}.material")
@@ -198,9 +193,7 @@ class GlassExpert:
             catalogs = [preferred] if preferred else self.ctx.backend.system_info()["material_catalogs"]
         folder = Path(self.directory) if self.directory else (
             self.ctx.backend._glass_dir() if hasattr(self.ctx.backend, "_glass_dir") else glasscat.DEFAULT_GLASSCAT_DIR)
-        # rtc 实例：目录加进 GCAT，全部牌号在 rtc 材料层算
         rtc_instance = getattr(self.ctx.backend, "standalone", False)
-        # 目录设置随镜头事务保存；不永久安装或改写厂家目录。
         if rtc_instance:
             for catalog in catalogs:
                 self.ctx.backend._use_catalog(str(catalog).upper())
@@ -211,7 +204,6 @@ class GlassExpert:
                     mc.AddCatalog(catalog)
                 if not mc.IsCatalogInUse(catalog):
                     raise SaosError(ErrorCode.BAD_ARGS, f"OpticStudio cannot enable catalog {catalog}")
-        # 坐标只取决于材料、坐标波长与环境，同一个实例里 candidates() 与 run() 复用
         key = (tuple(catalogs), str(folder), self.spectral_waves, self.partial)
         if key in self._databases:
             database, rejected, self.sources = self._databases[key]
@@ -222,7 +214,6 @@ class GlassExpert:
                 seen.add(g.name.upper())
                 source.append(g)
         database, rejected = [], []
-        # 已准入的色散路径在 rtc 材料层直接算（与 INDX 差 ≤ 1e-8），不动镜头
         from saos.backend.rtc import catalog_indices
 
         if rtc_instance:
@@ -237,7 +228,6 @@ class GlassExpert:
         for g in source:
             if g.name not in computed:
                 if rtc_instance:
-                    # rtc 实例上没有 OpticStudio 可以补测
                     rejected.append({"glass": g.name, "reason": left.get(g.name, "rtc cannot compute this glass")})
                 else:
                     rest.append(g)
@@ -247,7 +237,6 @@ class GlassExpert:
                 database.append(GlassCandidate(g.catalog, g.name, n, v, partial, g.status))
             except Rejected as exc:
                 rejected.append({"glass": g.name, "reason": str(exc)})
-        # 其余逐片换料后用 INDX 测：波长只切换一次，镜头只在最后恢复一次
         if rest:
             base = session.save()
             try:
@@ -270,7 +259,6 @@ class GlassExpert:
         def power(i):
             if self.power is not None:
                 return abs(number(self.power(self.ctx, i), "element_power"))
-            # 共轴厚透镜的一阶光焦度；复杂系统可通过 element_power 提供排序值。
             b = self.ctx.backend
             wave = b.primary_wave()
             n0 = abs(float(self.ctx.op("INDX", i-1, wave)))
@@ -371,10 +359,9 @@ class GlassExpert:
                 database, rejected = self._database(session, surfaces[0])
                 if not database:
                     raise Rejected("no in-production glass is valid in the coordinate band")
-                best = session.save()  # 保留启用的目录，但不保留探测时的换料
+                best = session.save()
                 special = special_glasses(database)
                 acceptable = set()
-                # 先满足材料可行性条件，此阶段不以 merit 改善作为接受门槛。
                 for _ in range(self.max_passes):
                     found = False
                     for surface in self._order(surfaces):
@@ -438,7 +425,6 @@ class GlassExpert:
                                 changed |= material_changed
                                 best_merit, best = value, session.save()
                                 accepted.append(dict(record, material_changed=material_changed))
-                                # 立即以新 best 为后续候选的起点，不能恢复成元件入口快照。
                             session.report_progress("glass_expert", surface=surface, glass=g.name, candidate=idx,
                                                     of=len(options), accepted=improved, merit=value, best_merit=best_merit)
                         session.restore(best)

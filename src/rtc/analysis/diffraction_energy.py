@@ -1,5 +1,3 @@
-"""从 FFT 或 Huygens 图计算 24.1 的衍射包围、方围与两向狭缝能量操作数。"""
-
 from functools import partial
 
 import numpy as np
@@ -29,7 +27,6 @@ def _energy_nodes(image, pitch, samples, shape, center):
     weights = image.ravel()[order]
     cumulative = np.cumsum(np.r_[0., weights])
     moment = np.cumsum(np.r_[0., weights*d])
-    # 每个像元沿所选距离贡献一个像元宽的线性坡道；末节点可能只收集角点的一半。
     lo = np.searchsorted(d, radii - .5)
     hi = np.searchsorted(d, radii + .5)
     energy = cumulative[lo] + (radii + .5)*(cumulative[hi] - cumulative[lo]) - (moment[hi] - moment[lo])
@@ -42,7 +39,6 @@ def _energy_nodes(image, pitch, samples, shape, center):
 def _interpolate_energy(radii, energy, target, inverse):
     step = radii[1]
     seed = np.interp(target, energy, radii) if inverse else None
-    # DENC 的线性初猜用原始首个非零节点；正向样条把这一节点换成第二节点的四分之一。
     energy[1] = energy[2]/4.
     curve = CubicSpline(radii, energy, bc_type="natural")
     if not inverse:
@@ -105,7 +101,6 @@ def _operand(request, inverse):
     total = image.sum()
     if not np.isfinite(total) or total <= 0.:
         raise ValueError("no finite positive diffraction energy")
-    # 原厂边缘检查把四个角各算两次，顶点参考跳过检查。
     if ref % 3 != 2 and image[[0, -1]].sum() + image[:, [0, -1]].sum() > .01*total:
         return 0.
     if ref < 3 and _ambiguous_fft_rim(systems, hx, hy, n, pitch):

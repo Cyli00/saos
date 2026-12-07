@@ -1,5 +1,3 @@
-"""用 OpticStudio 的 OSCD 操作数逐波长核对正弦条件偏差。"""
-
 import json
 from pathlib import Path
 

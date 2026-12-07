@@ -1,12 +1,9 @@
-"""近轴矩阵对每轴传播两个实光线探针；两界面的近轴折射另算。"""
-
 import numpy as np
 
 from .grin_integrator import propagate
 
 
 def paraxial_profile(profile):
-    """近轴追迹忽略横向一阶漂移；Gradium 还忽略轴线的偏心和倾斜。"""
     p = profile.copy()
     kind = int(p[0].real)
     if kind == 4:
@@ -21,7 +18,6 @@ def paraxial_profile(profile):
 
 
 def transfer(p, thickness, axis):
-    """入口、出口均使用介质内斜率。在顶点平面用同斜率、反高度的两个探针解出四个矩阵元。"""
     probe = .002
     axial = np.sqrt(1. / (1. + probe * probe))
     rows = []

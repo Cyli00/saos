@@ -1,8 +1,3 @@
-"""流程图窗口布局数据在真实 OpticStudio 2024 R1 上的回归。默认跳过：SAOS_RUN_ZEMAX=1 uv run pytest tests/test_zemax_layout.py -s
-
-GRIN 介质里的光线是弯的：布局光线在 GRIN 面和下一面之间带中间点，且不在两端点连线上；导出不改动主系统。
-"""
-
 from __future__ import annotations
 
 import json
@@ -43,7 +38,6 @@ def test_rays_bend_inside_a_grin_lens_in_the_live_view(daemon, monkeypatch):
     assert call(daemon, "lens.import", job=job.id, src=str(SAMPLE), name="cooke.zmx")["ok"]
     assert call(daemon, "lens.load", job=job.id, file="cooke.zmx")["ok"]
     backend = daemon.backend
-    # 第一片改成 Gradient 1（n = n0 + nr2·r²）；nr2 = -0.003 时口径边缘（r 9.5 mm）n 仍为 1.35，光线在 3.26 mm 内明显弯曲
     row = backend.system.LDE.GetSurfaceAt(1)
     row.ChangeType(row.GetSurfaceTypeSettings(_load_zosapi(backend.root).Editors.LDE.SurfaceType.Gradient1))
     assert "Gradient" in str(row.TypeName)
@@ -52,8 +46,7 @@ def test_rays_bend_inside_a_grin_lens_in_the_live_view(daemon, monkeypatch):
         assert call(daemon, "lens.set", job=job.id, surface=1, param=param, value=value)["ok"]
     view = json.loads((job.root / jobs.VIEW_FILE).read_text(encoding="utf-8"))
     assert view["ok"] and not view.get("errors", {}).get("grin"), view.get("errors")
-    assert float(backend.system.LDE.GetSurfaceAt(1).Thickness) == thickness  # 主系统不动
-    # 不分段再导出一次作对照：同一条光线多出来的点就是 GRIN 里的中间点
+    assert float(backend.system.LDE.GetSurfaceAt(1).Thickness) == thickness
     from saos.backend import zos
 
     monkeypatch.setattr(zos, "GRIN_SLICES", 1)
@@ -65,10 +58,9 @@ def test_rays_bend_inside_a_grin_lens_in_the_live_view(daemon, monkeypatch):
         pts, extra = ray["points"], len(ray["points"]) - len(ref["points"])
         assert extra >= 5, extra
         checked += 1
-        # 物在无穷远：第一点是第 1 面的交点，接着是 GRIN 里的中间点，然后是第 2 面
         a, inner, b = pts[0], pts[1:1 + extra], pts[1 + extra]
         assert a == ref["points"][0] and b == ref["points"][1]
-        assert all(p[2] < q[2] for p, q in zip([a, *inner], [*inner, b]))  # 沿光轴依次排列
+        assert all(p[2] < q[2] for p, q in zip([a, *inner], [*inner, b]))
         for p in inner:
             t = (p[2] - a[2]) / (b[2] - a[2])
             bent = max(bent, math.hypot(p[0] - (a[0] + t * (b[0] - a[0])), p[1] - (a[1] + t * (b[1] - a[1]))))

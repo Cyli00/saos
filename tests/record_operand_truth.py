@@ -1,5 +1,3 @@
-"""从已安装的公开 ZOS-API 导出 MeritOperandType 枚举，并录制操作数真值。"""
-
 import importlib
 import json
 import math
