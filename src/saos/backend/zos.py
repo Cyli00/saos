@@ -1617,6 +1617,30 @@ class ZosBackend(Backend):
 
 
     _CELLS = {"radius": "RadiusCell", "thickness": "ThicknessCell", "conic": "ConicCell"}
+    _MCE_OPS = {"radius": "CRVT", "thickness": "THIC", "conic": "CONN"}
+
+    def _mce_surface_cell(self, surface: int, param: str):
+        mce = getattr(self.system, "MCE", None)
+        if mce is None or int(mce.NumberOfOperands) <= 0:
+            return None, None
+        if is_par(param):
+            op_name, par = "PRAM", int(param[3:])
+        else:
+            op_name, par = self._MCE_OPS.get(param), None
+        if not op_name:
+            return None, None
+        cur = int(mce.CurrentConfiguration)
+        found = None
+        for j in range(1, int(mce.NumberOfOperands) + 1):
+            op_row = mce.GetOperandAt(j)
+            if str(op_row.TypeName) != op_name:
+                continue
+            if int(op_row.Param1) != surface:
+                continue
+            if par is not None and int(op_row.Param2) != par:
+                continue
+            found = op_row.GetOperandCell(cur)
+        return found, cur
 
     def _glass_constants(self, name: str) -> tuple[float, float]:
         constants = catalog_constants(self.system, name)
@@ -1665,9 +1689,27 @@ class ZosBackend(Backend):
             raise SaosError(ErrorCode.BAD_ARGS, f"surface {surface} {param} cannot be a variable")
         if param == "material":
             return self._vary_material(row, surface, on, mode, catalog)
-        cell = self._par_cell(row, surface, param) if is_par(param) else getattr(row, self._CELLS[param])
+        mce_cell, cur_cfg = self._mce_surface_cell(surface, param)
+        if mce_cell is not None:
+            before = str(mce_cell.GetSolveData().Type)
+            if before not in ("Fixed", "Variable"):
+                raise SaosError(
+                    ErrorCode.BAD_ARGS,
+                    f"surface {surface} {param} is controlled by a {before} solve in configuration {cur_cfg}; "
+                    "select the driving configuration to make it a variable",
+                )
+            cell = mce_cell
+        else:
+            cell = self._par_cell(row, surface, param) if is_par(param) else getattr(row, self._CELLS[param])
         cell.MakeSolveVariable() if on else cell.MakeSolveFixed()
-        return str(cell.GetSolveData().Type)
+        after = str(cell.GetSolveData().Type)
+        expected = "Variable" if on else "Fixed"
+        if after != expected:
+            raise SaosError(
+                ErrorCode.VALUE_NOT_APPLIED,
+                f"surface {surface} {param} solve stayed {after} instead of {expected}",
+            )
+        return after
 
     def merit_wizard(self, settings: dict[str, Any]) -> int:
         if nsc.is_nsc(self.system):

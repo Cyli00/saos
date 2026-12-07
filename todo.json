@@ -1,13 +1,6 @@
 {
   "items": [
     {
-      "id": 13,
-      "priority": "P1",
-      "area": "saos",
-      "topic": "OpticStudio 后端",
-      "detail": "OpticStudio 上 `saos opt vary --param radius` 碰到被 CRVT 行盖住的格时不生效也不报错：`RadiusCell.MakeSolveVariable()` 之后存盘的 `CURV` 和 `CRVT` 仍是固定（2026-11-07 实测）。rtc 已改成设在单元格上，ZOS 后端没动。"
-    },
-    {
       "id": 15,
       "priority": "P1",
       "area": "saos",
@@ -103,7 +96,7 @@
       "priority": "P2",
       "area": "saos",
       "topic": "真机测试",
-      "detail": "`tests/test_zemax_*.py` 里改成断言公开接口的几处（`ctx.dirty`、`configurations()`、`optical_system()`）没有在真机上跑过；下次 `SAOS_RUN_ZEMAX=1` 时确认。"
+      "detail": "`tests/test_zemax_*.py` 里改成断言公开接口的几处（`ctx.dirty`、`configurations()`、`optical_system()`）以及 `ZosBackend.vary` 在被 MCE（`CRVT`/`THIC`/`CONN`/`PRAM`）覆盖单元格时的变量切换与回读校验没有在真机上跑过；下次 `SAOS_RUN_ZEMAX=1` 时确认。"
     },
     {
       "id": 1,
