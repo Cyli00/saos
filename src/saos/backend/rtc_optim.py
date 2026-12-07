@@ -107,6 +107,9 @@ class Problem:
             if not math.isfinite(merit):
                 return None
             return Point(x_arr.copy(), r, g, self._fast.scale, merit, self._fast.labels)
+        return self._evaluate(x)
+
+    def _evaluate(self, x: np.ndarray) -> Point | None:
         try:
             self.apply(x)
         except SaosError as exc:
@@ -155,6 +158,8 @@ class Problem:
                 if np.isfinite(J).all() and np.isfinite(G).all():
                     self.differenced_rows = []
                     return J, G
+        if not base.row_values:
+            base = self._evaluate(base.x) or base
         if not np.array_equal(self.values(), base.x):
             self.apply(base.x)
         if not base.row_values:
@@ -188,7 +193,7 @@ class Problem:
                 def sample(delta, column=j):
                     x = base.x.copy()
                     x[column] += delta
-                    trial = self.measure(x)
+                    trial = self._evaluate(x)
                     if trial is not None and trial.labels == base.labels:
                         values = np.asarray(trial.row_values,dtype=float) if effects is not None else np.empty(0)
                         return np.r_[trial.r,trial.g,values]

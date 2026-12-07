@@ -479,6 +479,35 @@ def test_merit_jacobian_predicts_the_residual_change_and_leaves_the_lens_alone()
     assert singular[-1] > 1e-6 * singular[0]
 
 
+def _model_glass_doublet() -> RtcBackend:
+    from saos import prescription
+
+    raw = json.loads((CASES / "sequential.json").read_text(encoding="utf-8"))
+    raw.pop("catalogs")
+    raw["surfaces"][0]["material"] = {"model": {"nd": 1.5168, "vd": 64.17}}
+    raw["surfaces"][1]["material"] = {"model": {"nd": 1.67271, "vd": 32.25}}
+    backend = RtcBackend(None, standalone=True)
+    backend.build(prescription.normalize(raw))
+    for surface in (1, 2, 3):
+        backend.vary(surface, "radius", True)
+    backend.merit_wizard(WIZARD)
+    return backend
+
+
+@pytest.mark.parametrize("method, extra", [("difference", []), ("hybrid", [{"type": "RWCE", "int1": 2, "target": 0.0, "weight": 1.0}])])
+def test_merit_jacobian_differences_agree_with_the_analytic_columns(method, extra):
+    backend = _model_glass_doublet()
+    backend.merit_add(extra)
+    jac = backend.merit_jacobian(method=method)
+    J = np.asarray(jac["jacobian"])
+    assert J.shape == (len(jac["rows"]), 3) and np.isfinite(J).all()
+    assert len(jac["variable_effects"]["rows"]) == len(backend.merit)
+    assert jac["differenced_rows"]
+    if method == "difference":
+        analytic = np.asarray(backend.merit_jacobian(method="hybrid")["jacobian"])
+        assert np.linalg.norm(J - analytic) <= 1e-3 * np.linalg.norm(analytic)
+
+
 def test_merit_jacobian_is_refused_where_the_backend_has_none():
     from saos.backend.fake import FakeBackend
 
