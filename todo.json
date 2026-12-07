@@ -1,0 +1,433 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "area": "saos",
+      "topic": null,
+      "detail": "评价函数剩余逐行缺口与实测原因见 `tests/fixtures/rtc/operands/coverage.json`。补齐 GRIN 六点局部折射率、方波 MTF 的采样与插值、高频 Huygens MTF、近零 PSF 质心、参数化面曲率及保存的分析设置。偏心或非圆孔的自动鬼像渐晕及带位姿的鬼瞳倍率仍需核对。"
+    },
+    {
+      "id": 2,
+      "area": "saos",
+      "topic": null,
+      "detail": "单模光纤：补齐两轴均截去瞳采样边缘、带位姿处方的非零重叠、浸没或弯曲接收面，以及离轴、反向或虚出瞳球面参考的 Huygens 耦合。补测大于 256 的入瞳采样；有限源瞄准与视场渐晕因子的源功率归一化仍待测。"
+    },
+    {
+      "id": 3,
+      "area": "saos",
+      "topic": null,
+      "detail": "POP：追查不等腰导引束和宽束穿过曲面后的整体相位。顺序镜头 .5/.3 mm 两轴独立传播时记录到 0.0247 rad；5 mm 圆束、50 mm 窗口记录到 0.000862 rad。核对暗像元相位、其峰谷值及近零交叉矩。扩展离轴、反射与跨面光线传递，读取原生 CFG 并对账 ZMM 随机权重与外部 DLL。"
+    },
+    {
+      "id": 4,
+      "area": "saos",
+      "topic": null,
+      "detail": "鬼像：24.1 公开接口未能导出 Ghost Focus Generator 原表或 GH 镜头。已用独立光线测得斜率、F 数和 EFL 大小，单反射点列与 MakeDoublePass 的六环采样对齐；仍需核对原表自身的列约定与采样。混合镜头 GPIM 导致真机退出。无镀膜辐照度已用 GAOI/RAID 和实际交点复核，镀膜双反射通量已对到独立展开镜头的 CODA。"
+    },
+    {
+      "id": 5,
+      "area": "saos",
+      "topic": null,
+      "detail": "近轴高斯光束：轴向矩形平板组已通过原生文件入口对账；通用 rtc 后端仍不能载入混合镜头。其他非序列物体及其逐光线交互待内核支持。"
+    },
+    {
+      "id": 6,
+      "area": "saos",
+      "topic": null,
+      "detail": "并发评估已有 `ctx.map` 和 `saos scan`（许可证上限 8 个实例）。暂缓：与 CPU 线程数配套的每实例优化线程分配。等真实任务需要时再做。"
+    },
+    {
+      "id": 7,
+      "area": "saos",
+      "topic": null,
+      "detail": "没有显式孔径的非圆零件（例如只写了半口径的切边镜片）仍按圆处理，可能漏报或误报。柱面管壁按孔径画成一圈，看不出管子的长度。"
+    },
+    {
+      "id": 8,
+      "area": "saos",
+      "topic": null,
+      "detail": "用户恢复目录 `Documents/Zemax/Autosave/Recovered` 中的 `fiber-air.*`（2026-10-14 00:29）会让每个新启动的 OpticStudio 弹出自动保存恢复提示，standalone 实例会因此卡住。是否清理由用户决定。"
+    },
+    {
+      "id": 9,
+      "area": "saos",
+      "topic": null,
+      "detail": "流程图窗口没有显示第 2 轮（2026-10-18，同一任务）：ledger 有第 0–2 轮，`evaluations/025/viz.json` 正常写出，用户反映第 2 轮结果没更新到界面、看不出第 1、2 轮的差别。界面服务 pid 103460 自 01:30 起运行。未查原因。"
+    },
+    {
+      "id": 10,
+      "area": "saos",
+      "topic": null,
+      "detail": "`saos report` 只交付目标差距最小的一轮（本例 r001），其他轮次只在历史里列一行 G。用户要“交付这两轮的报告”时没有办法指定轮次或并排比较两轮的各项数值。"
+    },
+    {
+      "id": 11,
+      "area": "saos",
+      "topic": null,
+      "detail": "非序列还没覆盖的（第 0 步定为不在范围内，等用户的 issue 再做；2026-10-20 按 ZOS-API 2024 R1 反射核对）：光源页（偏振、光源颜色/光谱文件、Sobol/随机采样、预传播、阵列）；Type 页（Rays Ignore This Object、Consider/Ignore Objects、Object Is A Detector、探测器记录光谱）；衍射页（光栅 DLL、按级次分裂）；折射率页（GRIN、双折射）；体物理的光致发光模型（PhotoluminescenceModel：吸收、发射、量子产率文件）；混合模式（序列系统里的 NonSequential 面）；源功率单位（Watts/Lumens/Joules）；极坐标、彩色、体探测器的读数，Path Analysis；NSC 下的优化（NSDD/NSTR 进评价函数）和公差没试过。Standard Lens、CAD、多边形等常用类型没有轮廓（画不出，交叠检查也不覆盖），`GetFacetedObjectData` 的三角网格可能是通用办法，没试。方形探测器超出所在体物体时会把从体侧面漏出的光记进去（杂散荧光任务实测多记 1.8 个百分点），建模说明还没有这条检查。"
+    },
+    {
+      "id": 12,
+      "area": "saos",
+      "topic": null,
+      "detail": "GlassExpert 的成本、重量、透过率、热膨胀过滤只能由调用方的 `feasible(ctx, surface)` 提供：saos 没有材料的价格、密度、内透过率和 CTE 数据，达不到 CODE V 配好材料属性后的筛选能力。等真实任务给出这类限制时再决定数据来源。"
+    },
+    {
+      "id": 13,
+      "area": "saos",
+      "topic": null,
+      "detail": "OpticStudio 上 `saos opt vary --param radius` 碰到被 CRVT 行盖住的格时不生效也不报错：`RadiusCell.MakeSolveVariable()` 之后存盘的 `CURV` 和 `CRVT` 仍是固定（2026-11-07 实测）。rtc 已改成设在单元格上，ZOS 后端没动。"
+    },
+    {
+      "id": 14,
+      "area": "saos",
+      "topic": null,
+      "detail": "`ZOS_ERROR` 这个错误码实际表示任一后端的操作失败；改名会破坏协议，暂时只在 `saos --help` 里说明。"
+    },
+    {
+      "id": 15,
+      "area": "saos",
+      "topic": null,
+      "detail": "rtc 上 `lens save` 出现过一次 `VERIFY_FAILED`（`sph2.zmx differs after reloading from the state before saving`，2026-11-07 评测任务 evalafter），原因没查。"
+    },
+    {
+      "id": 16,
+      "area": "saos",
+      "topic": null,
+      "detail": "`tests/record_truth.py cases` 录 `wavefront_rms` 时把归一化视场坐标当视场单位传给了 `ctx.wavefront_rms`，`truth.json` 里的值因此对应 0.6°、1.0° 这类视场而不是视场表的 3°、5°（2026-11-10 离线回放确认）。`tests/rtc/test_case_truth.py` 按录入时的调用回放，数值可用；下次重录时改成按视场单位传，并同步那条测试。"
+    },
+    {
+      "id": 17,
+      "area": "saos",
+      "topic": null,
+      "detail": "`capability.table()` 为取 `OPTICSTUDIO_ONLY`、`OPTICSTUDIO_SCANS`、`STAGE_BACKENDS` 三个常量导入了整个 `saos.daemon`。"
+    },
+    {
+      "id": 18,
+      "area": "saos",
+      "topic": null,
+      "detail": "`tests/test_zemax_*.py` 里改成断言公开接口的几处（`ctx.dirty`、`configurations()`、`optical_system()`）没有在真机上跑过；下次 `SAOS_RUN_ZEMAX=1` 时确认。"
+    },
+    {
+      "id": 19,
+      "area": "saos",
+      "topic": null,
+      "detail": "worker 单个条目的时限 `SAOS_WORKER_ITEM_S` 默认 7200 s 是兜底估计，没有业务依据；等真实任务里出现长条目时按实测定。"
+    },
+    {
+      "id": 20,
+      "area": "saos",
+      "topic": "切趾",
+      "detail": "顺序镜头的 GFAC、批追迹功率、点列图与几何 MTF 的等功率取样已对账。有限物距下 GENC 的半径仍差 1.85–15.14 µm，相对照度仍待对账。"
+    },
+    {
+      "id": 21,
+      "area": "saos",
+      "topic": null,
+      "detail": "rtc 的点列、MTF、相对照度和包围能量还要接入 `rtc.analysis.transmission.ray_weights`。与波动分析共用瞳切趾时核对归一化：OpticStudio 24.1 的均匀、高斯和余弦三次切趾分别写 GFAC 0 0、0.8 1 和 0 2（实测样本在 `tests/fixtures/rtc/polar/probes/illumination.json`）。"
+    },
+    {
+      "id": 22,
+      "area": "saos",
+      "topic": null,
+      "detail": "Jones 瞳的系统二向衰减与延迟已用两次正交输入的真机复场核对，尚缺独立整瞳分析对照。待核对衍射/理想相位面、膜层拾取。混合系统依赖 NONSEQCO 输出组内界面与介质。加密膜只读名称；处方构建、Jones 面准入和分析报告对偏振设置的覆盖待工作流集成。"
+    },
+    {
+      "id": 23,
+      "area": "saos",
+      "topic": null,
+      "detail": "判定上收进度量目录（2026-11-13 统计 `work/` 里 18 份需求单的 254 个脚本判定；其中 `20261015-205649-fiber-grin-no1b` 在 `fiber`、`fiber-no1b` 两个工作区各有一份，按任务去重是 17 个任务、237 个）。2026-11-14 按判定 id 逐个重新归类（括号里是 id 种数）：点列/PSF/包围能量/波前 57（17），零件间隙与边厚 35（11），收集与 NA 31（7），畸变/视场 25（4），材料与透过率 24（14），长度类 23（11），焦点/变焦/热/F 数 22（14），有效性 15（6），外形尺寸与质量 7（4），CRA/相对照度 7（4），MTF 6（4），另有 2 个未归类（`monotonic`、`stat_error`），合计 254。原来的十类合计 235，间隙、长度、焦点、材料四类的边界没记下来，无法复核；95 个脚本没有 docstring。目录现有 11 项，`spot` 只算单波长、绕自身质心。最值得先收的是多色点列（参考点和波长权重要做成参数，各任务定义不一），其次是零件间隙/边厚和收集比例（`saos.micro` 已有原语）。按 `AGENTS.md`，上收前后同一批镜头的数值要逐项一致，需要把这些任务的镜头和脚本拿来对跑，还没做。"
+    },
+    {
+      "id": 24,
+      "area": "saos",
+      "topic": null,
+      "detail": "起型子 agent 实验（2026-11-13 暂缓，起型仍由主会话做）：当时的子 agent 草稿（只读检索、一阶/三阶估算、`opus` + `effort: high`）已按用户要求删除，重启时重写。评测方案已定：取 `work/` 里 ar-glasses-camera、lll-nightvision-obj、ar-glasses-telephoto、fiber-air 四份需求单复制成新任务，对照组主会话自己起型、实验组委托子 agent，之后同一优化预算、autonomous、只在 rtc 上跑，每格 3 次共 24 次；主量是最后一轮 `shortfall`（unreconciled 单列），另比 reach gate 是否通过、起型耗时与 token。重启前要先补工具隔离：frontmatter 的 `tools` 只能整件开关，按命令收窄要靠 frontmatter 的 `PreToolUse` hook；专利检索现在只能 `python -c` 调、hook 审查不了，需要一个只读的检索/缩放 CLI；草稿没给 Write 却要求写处方，`saos measure` 也不收处方。`effort` 会被环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 覆盖。"
+    },
+    {
+      "id": 25,
+      "area": "saos",
+      "topic": null,
+      "detail": "通用接口计划（2026-11-13）原定验收里没达成、本轮不做的："
+    },
+    {
+      "id": 26,
+      "area": "saos",
+      "topic": null,
+      "detail": "ctx 方法的 docstring 没有逐个写齐参数与单位、返回结构、后端差别、错误码四项（例：`ctx.op` 缺返回结构和单位）。"
+    },
+    {
+      "id": 27,
+      "area": "saos",
+      "topic": null,
+      "detail": "`saos backends` 的能力表没有拿 `tests/rtc/omnibus.py` 的全覆盖案例核对；预测为 `refused` 的操作数只测了 MSWA 一个。"
+    },
+    {
+      "id": 28,
+      "area": "saos",
+      "topic": null,
+      "detail": "原要求技能里点名后端的行数明显下降，2026-11-13 计数反而由 57 增至 61。"
+    },
+    {
+      "id": 29,
+      "area": "saos",
+      "topic": null,
+      "detail": "没有用 `non_sequential`、`mixed`、`reflective` 三个案例逐节走查阶段 1–2 的文字。"
+    },
+    {
+      "id": 30,
+      "area": "saos",
+      "topic": null,
+      "detail": "`saos measure` 只收操作数和度量目录项，追迹和点列没有无状态入口（脚本仍走 `exec`，分析走 `lens analysis`）。",
+      "subitems": [
+        "按对通用接口的阻塞程度排（2026-11-13，计划第 11 步）：前两项决定序列系统（第 0 步定的 A2）能不能整段留在 rtc 上，其后是会把整份镜头或整类判定挡在 rtc 外面的，再往后是数值差异和性能。非序列不在范围内。"
+      ]
+    },
+    {
+      "id": 31,
+      "area": "rtc",
+      "topic": "非同轴光路的严格对账",
+      "detail": "（OpticStudio 24.1，2026-12-05，18 个变体）：偏心倾斜光阑的近轴/实际瞄准都以本面坐标为目标；打开和关闭瞄准缓存时，真机迭代停止后少数交点仍相差至 3.06e−8 mm。该范围符合光线位置容差。EXPP 已通过 18 个几何原型与 221 个压力变体，临界处一步之差最大 1.12e-7 相对。EXPD 已对账无穷物距、角视场、EPD、无瞄准且无视场渐晕的双光线探针；36 个浮动光阑压力样本仍差至 5.36 mm。有限物距锥角配余弦三次切趾的 EXPD 差 0.0389 mm。补测 Consider Coordinate Breaks 配物方 NA 的 EFFL 发射高度；已有 OPD 对账覆盖主波长、有限/无限物距及折叠平面镜，其余波长和曲面折镜待对照。"
+    },
+    {
+      "id": 32,
+      "area": "rtc",
+      "topic": "带姿态系统的衍射",
+      "detail": "平面 Huygens PSF/MTF 的单元宽度已在 folded 和两种 SCBD 处方对账。有限物距、非 EPD、瞄准或视场渐晕因子的位姿系统仍待测。复色 FFT 改为按各波长的方向孔径比采样；sequential_reverse 和 sequential_explicit 的轴上复色 FFT PSF 在 64/128/256 点真机均无可用网格。"
+    },
+    {
+      "id": 33,
+      "area": "rtc",
+      "topic": "波前",
+      "detail": "真实瞄准的出瞳位置会影响 OPD。iris_real 的 ZERN 系数在 32 点采样差到 1.35e-5 波；基础 iris 在 32/64/128 点的系数差小于 4e-8 波。强渐晕 iris 的 32 点、231 项 Standard 拟合矩阵条件数 3.62e8，QR 解与真机最大差 1.48 波，在 rtc 拒绝这一病态拟合。真实瞄准下 RWCH 从轴上的 8.94e-10 波增到边场的 1.01e-7 波；四种 RW 保留此限制。矩形质心 RWRE 在两种蜘蛛遮拦的边场还有 8 行超差，最大 2.97 波。ZERN 仍未全域对账。含非序列组的传播与带渐晕因子的 Zernike 随视场扫描待实现。成组 OPDX 的完整方格和 Y 视场的半瞳向导已对账，非对称系统半瞳组尚待测量。"
+    },
+    {
+      "id": 34,
+      "area": "rtc",
+      "topic": "FFT 衍射",
+      "detail": "32 点 iris_ellipse 场 2 波 2/3 与 iris_semi_2 场 2 波 1 原厂有 64² 网格，rtc 返回空图；sequential_fno 的场 2 复色在原厂为空，rtc 有网格。sequential_fno_real 的 FFT MTF 从轴上的 4.81e-11 差到场 3 的 7.44e-8，保留真实瞄准限制。随视场扫描使用 FieldDensity 个稀疏间隔（至少 5），沿场方向插值为 300 个显示点。离焦扫描移动末段厚度，三例以真机稀疏节点重建离焦曲线最大差 1.15e-10；普通 FFT 网格代入原厂 Grid=0 的节点在 20 cycles/mm 可差 0.03865。两种扫描仍拒绝。待测 MTF 相位显示、MTF 操作数的稀疏模式和自动采样加倍、MSW 系列。sequential 单色轴上 20 cycles/mm 在 32/64/128 点用 FFT 曲线代入稀疏 MTFT，差 −0.03007/+0.00506/+0.00316，MSWT 差 +0.00142/+0.00427/+0.00084。"
+    },
+    {
+      "id": 35,
+      "area": "rtc",
+      "topic": "衍射包围能量",
+      "detail": "DENC、DENF 的圆、狭缝和方形四种距离、六种参考已接入。2208 行真机回放中 2168 行可算，能量最大绝对差 6.36e-10、逆查半径 5.73e-8 µm。其余 40 行的 FFT 光瞳采样点精确落在单位圆边界，拒绝该条件。仅改变像面采样间距 1 ulp，原厂复振幅反演显示四个对角样点同时进出；三个处方的舍入方向不同。同一 sequential 首面半径只减 6.15e-12 mm，10 µm 的 DENF 从 0.87802018 跳到 0.87456066。13 个半径变体按原厂复振幅给出的边界状态重建能量，最大差 4.64e-12。无焦和有位姿系统的能量操作数仍待测。"
+    },
+    {
+      "id": 36,
+      "area": "rtc",
+      "topic": "Huygens",
+      "detail": "平面参考、平像面的 PSF/MTF 和 STRH 已实测。待测球面参考、带渐晕因子的视场、反射系统含理想面的传播，以及 MTF 的自定义最高频率。STRH 仍拒绝偏振、多配置和未对账的球面参考。"
+    },
+    {
+      "id": 37,
+      "area": "rtc",
+      "topic": "后端仍拒绝、底层已有候选实现的",
+      "detail": "奇次等尚未测量的非球面反射镜、环面反射镜及反射后的近轴面。环面镜非零横向曲率与末段近轴面的压力变体，几何光线已对上；前者大批量 Huygens 遭遇并行核编译错误，后者反射后传播相位缺真值。反射系统的三阶像差仍拒绝。折叠系统在坐标断点的 RAID 最多差 45°。"
+    },
+    {
+      "id": 38,
+      "area": "rtc",
+      "topic": "还没对账的",
+      "detail": "优化路径（步长和阻尼与 OpticStudio 的 DLS 不同，局部极小可能不同）。"
+    },
+    {
+      "id": 39,
+      "area": "rtc",
+      "topic": "曲面统计",
+      "detail": "DSAG/DSLP/DCRV 的非球面最佳拟合球、复合/STAR 矢高、离轴或非圆孔径及 DCRV 非球面曲率仍待对账；球面曲率极差及旋转对称面的零弧矢斜率极值位置受数值舍入影响。DPHS/QSLP 已对账 Binary 2 一级衍射面的居中相位统计；其他级次和 Mode 1 未录制。"
+    },
+    {
+      "id": 40,
+      "area": "rtc",
+      "topic": "体积和质量操作数",
+      "detail": "VOLU/TMAS 的偏心及非圆孔、存在共同通光区域的环形遮挡、两面相交或积分未收敛的双锥面及渐变材料密度仍待真机对账。OpticStudio 24.1 的公开评价函数枚举没有 OMMI、OMMX、OMSD。"
+    },
+    {
+      "id": 41,
+      "area": "rtc",
+      "topic": "曲率求解与出瞳",
+      "detail": "主光线高度非零且面后折射率为负时，OpticStudio 的 ChiefRayAngle 每次编辑都会发散，rtc 报 BACKEND_UNSUPPORTED。PupilPosition 在平常光焦度上的实测与真机相符，强面自动降低差分视场的规则和强制迭代选项还需录制。零区带 OPD 用主光线与自身比较，厚度不定；真机接受目标后产生约 9.95e9 mm，rtc 报 BACKEND_UNSUPPORTED。坐标断点的主光线偏心/倾斜求解已对账；其他非同轴系统的光线求解和跨坐标系的几何求解仍待对账。"
+    },
+    {
+      "id": 42,
+      "area": "rtc",
+      "topic": "CODE V AUT 对照",
+      "detail": "同一 AUT 四轮终点，中心加权点列的误差函数与 CODE V 在 sequential 相差 0.0807%，iris 相差 0.7430%；核查 iris 的入瞳瞄准和非零 WTA 的加权约定。"
+    },
+    {
+      "id": 43,
+      "area": "rtc",
+      "topic": "自动半口径",
+      "detail": "实测普通有限物距与局部倾斜平面光阑的半径均符合长度容差。有旋转渐晕的矩形角视场和近轴像高仍差 5.08935e-4 / 3.04764e-4 mm，复杂位姿转换的快照可差 0.354591 mm。以自动半口径定义孔径的路径仍需单独核实。"
+    },
+    {
+      "id": 44,
+      "area": "rtc",
+      "topic": "出瞳 EXPP、EXPD",
+      "detail": "同轴角度和物高视场、瞄准开关及缓存开关已在存盘的有效 PUSH 下对账。修改镜头后的自动瞳偏移、横向偏移与压缩仍需补测。RAIM 第六项与 EERA 首项分别保存 robust、enhanced，同时启用时真机保留 robust；一个 sequential 的 180 条光线打开任一开关逐位相同，打开缓存最大变化 1.74e−8 mm。困难光线的备选瞄准路径待测。"
+    },
+    {
+      "id": 45,
+      "area": "rtc",
+      "topic": "有限物距及近轴瞄准",
+      "detail": "有限物距、关闭瞄准的 sequential 在 85、0、−30 mm 下，浮动光阑的近轴入瞳标定与实测相符。另测 38 个强正负光焦度、光阑位置和倾斜变体，入瞳直径最大偏差 1.14e−13 mm。有限物距瞄准打开时，18 个 sequential 组合中有三个像面位置残差超过 1e−9 mm，最大 1.039e−9 mm。另测 84 个变体、每个 180 条入射光线。无偏移的首面平面光阑关闭缓存时直达光阑；曲面首光阑或后置光阑的无限物距近轴瞄准可差 1.463e−6 mm。缓存只在表内场点使用，二维表的插值种子仍需核实。补测 4 个处方，每个 16 条光线，反转批次顺序逐位不变。缓存开关在两组表外视场没有影响；物方 NA 和近轴瞄准的表内最大变化为 2.13e-8 mm。iris_real 的 EXPP/EXPD 已达标，同一份镜头 324 个像面交点仍最多差 5.22e−9 mm。"
+    },
+    {
+      "id": 46,
+      "area": "rtc",
+      "topic": "遮挡",
+      "detail": "窗口和报告叠画了遮挡折线，没做人工核对；实体交叠检查不扣除遮挡区。"
+    },
+    {
+      "id": 47,
+      "area": "rtc",
+      "topic": "光阑半口径变量",
+      "detail": "只在内存里，存盘只留数值。**换料变量**同样只在内存里：缺一份 OpticStudio 存盘样本，重新加载后要重新 `opt vary --param material`。"
+    },
+    {
+      "id": 48,
+      "area": "rtc",
+      "topic": "优化与求导",
+      "detail": "分析类评价函数行、部分特殊出瞳、热结构及未覆盖的求解使用混合差分，可在雅可比诊断中查具体行号。光阑前反向传播的 Float By Stop Size 保留未对账标记：iris_full 自动 DLS 终点第一面曲率 +1258.755 mm⁻¹，rtc 入瞳直径 5.51393e−5 mm；OpticStudio 为 5 mm，第二面丢光；ISFN、WFNO、EXPP 和 EXPD 也超差。另三个 rtc 终点及三个原厂终点的同项回放通过。"
+    },
+    {
+      "id": 49,
+      "area": "rtc",
+      "topic": "顺序自由曲面",
+      "detail": "Alternate Even/Odd 下游含坐标断点、非球面或反射时的逆向交点和波前均待测。"
+    },
+    {
+      "id": 50,
+      "area": "rtc",
+      "topic": "衍射面的光程与波前",
+      "detail": "普通、Extended、Generalized、Cylinder Fresnel 的第一、第二面实光线已对账。第二面仅计几何光程的 PLEN 差分别为 0.0422、0.08993、0.00260、0.04646 mm。普通 Fresnel 按瞳坐标积分的三波长 OPDX 仍差 2.21e−6 波，四型波前接口均拒绝。ABCD 的波前定义待测。环形 Zernike Phase 暂准入 80 项，真机第 81 项可读，第 92 项 SPHS 使实例断开。体全息待测。"
+    },
+    {
+      "id": 51,
+      "area": "rtc",
+      "topic": "Slide 与 Lenslet Array",
+      "detail": "Slide 的外部 RGB 位图、像素边界、24 个波长的强度和偏振振幅已测。批量追迹、Jones 场和衍射瞳需共用逐面透射率。Lenslet Array 使用用户自定义面 DLL，留待该接口接入。"
+    },
+    {
+      "id": 52,
+      "area": "rtc",
+      "topic": "后续媒质及自定义面",
+      "detail": "Grid Gradient（Gradient 11）、双折射、NURBS、TrueFreeForm 与用户自定义面待测。其余十一种梯度媒质已回放同轴圆锥出口；自由曲面或相对倾斜的出口、反射后返回梯度介质的传播、偏振传输、近轴和偏斜高斯束、光纤耦合与鬼像尚待对账。"
+    },
+    {
+      "id": 53,
+      "area": "rtc",
+      "topic": null,
+      "detail": "顺序特殊面的出瞳直径待严格对账。Elliptical Grating 1/2 与 Variable Line Space Grating 的 EXPD 最大差 9.73e−5 mm（Elliptical Grating 2）。Conjugate、Elliptical Grating 1、Variable Line Space Grating 的逐面 PARY/PATY 已核对特殊面在首面时的轴上 Y 瞳光线；非零视场、X 瞳和多个特殊面组合仍缺真值。"
+    },
+    {
+      "id": 54,
+      "area": "rtc",
+      "topic": "Expert 类",
+      "detail": "与 CODE V 的速度对比没跑完（`tests/bench_experts.py`；CODE V 的 Glass Expert 双胶合 210.6 s、6 片专利镜头 1020.5 s）；CODE V 的 Asphere Expert 在 0 个非球面时的误差函数与 Glass Expert 的初值不一致，原因没查；切向排名在光阑前候选面上没和 OpticStudio 比过。"
+    },
+    {
+      "id": 55,
+      "area": "rtc",
+      "topic": "用 ZEBASE 选起点",
+      "detail": "只有草案，没实现。动手前要用户确认许可条款：能否用程序只读访问 `ZebaseDb.db` 的明文规格表；能否把设计另存为 `.zmx` 放进任务目录；以它为起点的镜头交付第三方有没有限制；出处是专利的设计是否要做侵权排查。"
+    },
+    {
+      "id": 56,
+      "area": "rtc",
+      "topic": "点列",
+      "detail": "`kit.spot` 可接入 `rtc.analysis.spot.standard_spot` 已对账的六环和方格。Dithered 在 sequential 首面将密度从 3 调至 6 后逐项调回，RMS 与最大半径逐位重复。公开 Standard Spot 结果只给聚合半径，无逐点序列，仍拒绝此采样。24.1 的 Through Focus 和 Full Field 窗口没有数值输出。八份处方的五个离焦平面已通过移动像面的 Standard Spot 独立回放；Full Field 的非主光线共参考与放大倍率仍待直接验证。"
+    },
+    {
+      "id": 57,
+      "area": "rtc",
+      "topic": "几何分析对账",
+      "detail": "有位姿的 Coddington 场曲仍缺主截面在各面局部坐标间的传递；微分场曲、网格矩阵与畸变已对账。24.1 的 Grid Distortion 文本未单列 keystone、smile。混合处方有原厂窗口结果，等 rtc 支持组内非序列追迹后再启用。"
+    },
+    {
+      "id": 58,
+      "area": "rtc",
+      "topic": "相对照度",
+      "detail": "均匀瞳、无偏振的像方方向余弦积分已经实现。RELI、EFNO 保持未对账。iris 的 RI 在密度 10、32、50 的最大相对差分别为 7.17e-5、3.01e-4、1.73e-4，单个遮拦积分胞的 EFNO 阶跃已确认像面位移用 Rimmer 一阶修正；整权重面积已对上，10° 边场反求截点仍差至 0.000171 mm。密度 5/10/15 的相同目标位置在 6.9e−7 mm 内不变，反向移动遮拦时部分阈值移动至 2.45e−5 mm。保持包围盒和反求目标固定，只改密度到 20/40，离轴截点分别移动 1.92e-5 / 1.85e-5 mm。渐晕瞳的自动半口径现已逐面对账；照度积分边界的残差仍存在。"
+    },
+    {
+      "id": 59,
+      "area": "rtc",
+      "topic": "OSCD",
+      "detail": "同轴无穷远、瞄准关闭时的零瞳带 Welford 定义已对账。Shack 非零瞳带仍须查参考场角和投影，iris_vignetting 的候选公式最大绝对误差 2.69e-6。强曲面出瞳探测角自适应、有限物距及瞄准打开的模式也待核对。"
+    },
+    {
+      "id": 60,
+      "area": "rtc",
+      "topic": "几何能量与 MTF",
+      "detail": "衍射缩放的几何能量曲线在显式物理半径、质心参考、有焦圆形下已对账；自动量程仍可能把 20 µm 判为 2 或 5 µm，归一化能量差达 0.8723。GMTA、GMTS、GMTT 的方格模式已对账，快速模式的取样和权重待实测。GENC/GENF 无衍射缩放时 3,456 行中对上 3,168 行；另 288 行的光斑比艾里半径小且参考点不为顶点，自动量程待核。带衍射缩放的操作数也待核。"
+    },
+    {
+      "id": 61,
+      "area": "rtc",
+      "topic": "功率场图、瞳图",
+      "detail": "POWF/POWP 的轴上瞳心已核对 1,944 个数据项和 72 个缺省参数组合。离轴或偏瞳环的投影仍未定，8/16 方位的候选方法在 iris 上最高差 0.0863 D，在 reflective 上最高差 8.21 mm。"
+    },
+    {
+      "id": 62,
+      "area": "rtc",
+      "topic": "有面位姿的中间面扇图",
+      "detail": "folded 的第 1、3 面所在前组没有有限近轴焦点，OpticStudio 仍给出有限的横向与 OPD 扇图。用局部面交点和平面波直接作参考，第 3 面分别差 1.55e-3 µm、3.78e-3 波。待核对原厂无焦参考平面。这两类中间面请求已显式拒绝。"
+    },
+    {
+      "id": 63,
+      "area": "rtc",
+      "topic": "有面位姿的相对照度",
+      "detail": "folded 与 sequential_explicit 在原厂采样上的最大相对误差分别为 1.39e-6、1.71e-3，有效 F/# 为 1.10e-6、3.01e-3。应用一阶面积修正后，8 个常规姿态变体上的 60 个 RELI 数值最大相对差 9.14e-7；同一 sequential_explicit 的视场放大四倍时差 1.253e-5。须核对离轴出瞳参考球与积分边界。相对照度窗口、RELI、EFNO 已显式拒绝有面位姿的系统。"
+    },
+    {
+      "id": 64,
+      "area": "rtc",
+      "topic": "Quick Focus / Quick Adjust 的原生终点",
+      "detail": "有焦复色光斑、波前与中间面半径的 RMS 极小值已可求。将初始像距增减 2%，sequential 的径向质心 Quick Focus 各次都返回 97.07394390510508 mm，与 rtc 二次极小点差 4.55e-5 mm。Quick Adjust 的 sequential 首面半径重复运行三次从 83.44614924 到 83.44928338 mm；folded 的焦面第二次移动 1.01e-7 mm。视场和首面光焦度均乘 1.5 后，sequential 的径向质心焦面误差增至 2.16e-4 mm，超过容差 3.23 倍。分别复现 OpticStudio 的停机准则及无焦分支选择后，再将后端 quick_focus 切到 rtc.quick。"
+    },
+    {
+      "id": 65,
+      "area": "rtc",
+      "topic": "坐标返回与混合系统",
+      "detail": "真机全局返回的虚拟面可能与入射光线平行。追迹需处理这种坐标断点。混合处方已能在末端非序列组入口前更新几何，跨组的近轴量、自动口径和任意 NSC 物体的缩放仍依赖其物体模型；机械表与系统报告需补全跨组量。含涂层拾取或未识别面引用的编辑器重编号须先明确原生字段。"
+    },
+    {
+      "id": 66,
+      "area": "rtc",
+      "topic": "扫描与处方报告",
+      "detail": "补测有状态评价函数和更多二维结构变量组合；补测其他镜头单位和特殊截面的体积。"
+    },
+    {
+      "id": 67,
+      "area": "rtc",
+      "topic": "高阶与逐面贡献",
+      "detail": "用额外系统独立交叉核对 CODE V 高阶系数。Aldis 实光线横向像差贡献及其逐面和仍待实现。"
+    },
+    {
+      "id": 68,
+      "area": "rtc",
+      "topic": "系统视场、孔径组合",
+      "detail": "近轴像高、实像高、经纬角、工作 F/# 和物方锥角的同轴关闭瞄准路径已与 sequential 样本对比。有限物距实像高通过 25 个物距、曲率、孔径和场表压力变体。EPD 配近轴像高或经纬角、工作 F/# 配角度，在关闭缓存的首面平面光阑下，有限和无限物距的两种瞄准均已对账（12 个组合，最大 3.03e−14 mm）。后置光阑下这些组合及锥角仍可差 5.09e−8 mm；首面锥角的直接发射可差 0.06469 mm。非同轴、倒向经纬角、实像高带渐晕及远心开启瞄准仍待测。"
+    },
+    {
+      "id": 69,
+      "area": "rtc",
+      "topic": "无焦像空间",
+      "detail": "六种角度单位下的单色像面扇图、平面 OPD、点列半径及 FFT 角频率标定已用 sequential 对账。4° 场单色 FFT MTF 合并衍射光瞳采样后，在 32、64、128、256 采样的 300 点双轴曲线上最大绝对差分别为 2.73e−11、1.15e−11、8.67e−12、4.40e−12；多色 OPDC 和 OPD 扇图、实际准直出射的双胶合望远镜已核对；四个 RMS 光斑半径操作数在单色与多色下使用系统角度单位。衍射能量、艾里圈与多色 FFT 幅值待核对。"
+    },
+    {
+      "id": 70,
+      "area": "rtc",
+      "topic": "制造去敏",
+      "detail": "补齐 SABR 的元件组倾斜/偏心与面形交叉项、多色共同补偿和补偿器到限后的分段解。5° 离轴双片的 RTC 一阶波前与 CODE V AUT 仍有约 0.0017 波⁴ 的场贡献差异。TOLR 继续对账衍射 MTF、脚本准则、OD 补偿及多结构共同补偿；HYLD 继续对账反射、衍射和特殊面。"
+    },
+    {
+      "id": 71,
+      "area": "rtc",
+      "topic": "公差分析",
+      "detail": "补齐需要复合附加面的面形扰动，以及滚动公差与其它元件组的组合。扩展稀疏 MTF 到无焦和非均匀光瞳，核对高像差下更多 FFT 网格的升档条件。复测向导焦距恰处台阶时的舍入。在能执行原生 TESTPLATEFIT 的环境中比较选板顺序和最终评价值。"
+    }
+  ]
+}

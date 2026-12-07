@@ -1859,5 +1859,32 @@
         "体积收缩 远小于 2%（厂商原文 <<2）；不将 589 nm 的值自动替代为 587.56 nm 的 nd，也不由单点和阿贝数伪造精确双色数据。"
       ]
     }
-  ]
+  ],
+  "excluded": [
+    {
+      "materials": [
+        "EPO-TEK 301",
+        "EPO-TEK 301-2",
+        "EPO-TEK 353ND"
+      ],
+      "reason": "Mixed liquid/cured index reporting without confirmed cured state."
+    }
+  ],
+  "export_notes": {
+    "agf_range_nm": [
+      405,
+      1940
+    ],
+    "noa61_range_nm": [
+      435.8,
+      1500
+    ],
+    "ipxclear_max_diff_vs_table": 3.321e-05,
+    "ipdip2_max_fit_residual": 0.001131,
+    "omitted_fields": [
+      "IT",
+      "thermal",
+      "mechanical"
+    ]
+  }
 }

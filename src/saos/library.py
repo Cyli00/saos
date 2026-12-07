@@ -67,7 +67,6 @@ def _patents() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     return read_jsonl(_file("patents", "index.jsonl")), {}
 
 
-# 每个库：读法、用途、按规格检索的函数（没有则 None）
 LIBRARIES: dict[str, tuple[Callable[[], tuple[list[dict[str, Any]], dict[str, Any]]], str, str | None]] = {
     "materials": (_materials, "optical adhesives and printable resins: reported indices, dispersion, sources", "saos.library.index(id, wavelength_nm)"),
     "coatings": (_coatings, "coating layer materials (n, k tables for SAOS_COATING.DAT) and checked published designs", None),
@@ -90,11 +89,11 @@ def _load(name: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
 
 
 def catalog() -> list[dict[str, Any]]:
-    """每个库：名字、用途、当前条目数、条目的字段、README 与按规格检索的函数。条目数现读文件，库缺文件时 entries 为 None 并写明原因。
-    Each library with its purpose, current entry count, entry fields, README and specification search."""
+    """每个库：名字、用途、当前条目数、条目的字段与按规格检索的函数。条目数现读文件，库缺文件时 entries 为 None 并写明原因。
+    Each library with its purpose, current entry count, entry fields and specification search."""
     out = []
     for name, (_, purpose, search) in LIBRARIES.items():
-        item: dict[str, Any] = {"library": name, "purpose": purpose, "readme": (root() / name / "README.md").as_posix(), "search": search}
+        item: dict[str, Any] = {"library": name, "purpose": purpose, "search": search}
         try:
             rows, _ = _load(name)
             item["entries"] = len(rows)

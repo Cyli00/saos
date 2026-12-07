@@ -40,5 +40,16 @@
         {"file": "MISC.AGF", "sha256": "391b9ef601b92c6e314f293f6ace2f70c7df77dbe5a1cf6f10bb94677f7ecd88", "names": ["ACRYLIC", "COC", "POLYCARB", "POLYSTYR", "SAN"]}
       ]
     }
+  ],
+  "excluded": [
+    {
+      "materials": ["TOPAS (3 grades)", "MISC PMMA"],
+      "reason": "No dn/dT in AGF; use MISC ACRYLIC or COC instead."
+    }
+  ],
+  "gaps": [
+    "NHG 2026-08 dropped 347 grades vs 2024-08 (S-, L-, leaded F/ZF/QF, IRG); L-series production status unverified.",
+    "GBJ (2022-08, 111 grades all marked Standard) omitted due to no verifiable vendor production status.",
+    "Newer OKP grades (e.g. OKP-Z5) require direct request from Osaka Gas Chemicals."
   ]
 }
