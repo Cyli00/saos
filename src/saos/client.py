@@ -1,5 +1,3 @@
-"""命令行一侧：启动、停止后台进程，并把请求转发给它。"""
-
 from __future__ import annotations
 
 import ctypes
@@ -20,7 +18,6 @@ from saos import config
 from saos.protocol import ErrorCode, SaosError, decode, encode
 
 DEFAULT_REQUEST_TIMEOUT_S = 600.0
-# 分离运行的子进程等多久（一周）：计算本身有 --max-seconds 和 saos job cancel 管着
 DETACHED_TIMEOUT_S = 7 * 24 * 3600.0
 DEFAULT_START_TIMEOUT_S = 120.0
 STOP_WAIT_S = 60.0
@@ -33,54 +30,78 @@ _CREATE_NEW_PROCESS_GROUP = 0x00000200
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
 
-_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_kernel32.OpenProcess.restype = ctypes.c_void_p
-_kernel32.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
-_kernel32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
-_kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+if os.name == "nt":
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.OpenProcess.restype = ctypes.c_void_p
+    _kernel32.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
+    _kernel32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
+    _kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+
+    class _ProcessEntry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", ctypes.c_ulong),
+            ("cntUsage", ctypes.c_ulong),
+            ("th32ProcessID", ctypes.c_ulong),
+            ("th32DefaultHeapID", ctypes.c_void_p),
+            ("th32ModuleID", ctypes.c_ulong),
+            ("cntThreads", ctypes.c_ulong),
+            ("th32ParentProcessID", ctypes.c_ulong),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", ctypes.c_ulong),
+            ("szExeFile", ctypes.c_wchar * 260),
+        ]
+
+    _kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    _kernel32.CreateToolhelp32Snapshot.argtypes = (ctypes.c_ulong, ctypes.c_ulong)
+    _kernel32.Process32FirstW.argtypes = (ctypes.c_void_p, ctypes.POINTER(_ProcessEntry))
+    _kernel32.Process32NextW.argtypes = (ctypes.c_void_p, ctypes.POINTER(_ProcessEntry))
+else:
+    _kernel32 = None
 
 
 def pid_alive(pid: int) -> bool:
-    # 不能用 os.kill(pid, 0)：Windows 上 0 是 CTRL_C_EVENT
-    # PID 是 32 位 DWORD；更大的数会被 ctypes 截成低 32 位，误判成别的进程（如 2**32 + 4 → System）
     if not 0 < pid < 2**32:
         return False
-    handle = _kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+    handle = _kernel32.OpenProcess(0x1000, False, pid)
     if not handle:
-        return ctypes.get_last_error() == 5  # 拒绝访问说明进程存在
+        return ctypes.get_last_error() == 5
     try:
         code = ctypes.c_ulong()
         if not _kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
             return False
-        return code.value == 259  # STILL_ACTIVE
+        return code.value == 259
     finally:
         _kernel32.CloseHandle(handle)
 
 
-class _ProcessEntry(ctypes.Structure):
-    _fields_ = [
-        ("dwSize", ctypes.c_ulong),
-        ("cntUsage", ctypes.c_ulong),
-        ("th32ProcessID", ctypes.c_ulong),
-        ("th32DefaultHeapID", ctypes.c_void_p),
-        ("th32ModuleID", ctypes.c_ulong),
-        ("cntThreads", ctypes.c_ulong),
-        ("th32ParentProcessID", ctypes.c_ulong),
-        ("pcPriClassBase", ctypes.c_long),
-        ("dwFlags", ctypes.c_ulong),
-        ("szExeFile", ctypes.c_wchar * 260),
-    ]
-
-
-_kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
-_kernel32.CreateToolhelp32Snapshot.argtypes = (ctypes.c_ulong, ctypes.c_ulong)
-_kernel32.Process32FirstW.argtypes = (ctypes.c_void_p, ctypes.POINTER(_ProcessEntry))
-_kernel32.Process32NextW.argtypes = (ctypes.c_void_p, ctypes.POINTER(_ProcessEntry))
-
-
 def process_pids(image: str, parent: int | None = None) -> list[int]:
-    """映像名为 image 的进程号；给出 parent 时只看它的直接子进程。"""
-    snapshot = _kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if os.name != "nt":
+        run = subprocess.run(["ps", "-eo", "pid=,ppid=,comm="], capture_output=True, text=True, check=False)
+        found = []
+        target = image.lower()
+        for line in run.stdout.splitlines():
+            parts = line.split(None, 2)
+            if len(parts) < 3:
+                continue
+            try:
+                p_id, pp_id = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            comm = Path(parts[2].strip()).name.lower()
+            if (parent is None or pp_id == parent) and comm == target:
+                found.append(p_id)
+        return found
+    snapshot = _kernel32.CreateToolhelp32Snapshot(0x2, 0)
     if not snapshot or snapshot == ctypes.c_void_p(-1).value:
         return []
     try:
@@ -98,7 +119,6 @@ def process_pids(image: str, parent: int | None = None) -> list[int]:
 
 
 def child_pids(parent: int, image: str) -> list[int]:
-    """parent 的直接子进程中，映像名为 image 的进程号。"""
     return process_pids(image, parent)
 
 
@@ -115,8 +135,6 @@ def _clear_stale_state() -> None:
 
 
 def running_ops(pid: int, home=None) -> list[dict[str, Any]]:
-    """后台进程 pid 正在跑的长操作（各任务 progress.json 里 status 为 running、daemon_pid 相同的），只读文件。
-    The long operations daemon pid is running (status running with its daemon_pid in a job's progress.json); files only."""
     found = []
     for progress_file in sorted(((home or config.saos_home()) / "jobs").glob("*/progress.json")):
         try:
@@ -128,17 +146,10 @@ def running_ops(pid: int, home=None) -> list[dict[str, Any]]:
     return found
 
 
-# 后台进程忙着长操作时照样排队的请求：ping 有自己的短超时，shutdown 由后台进程自己判断能否退出
 QUEUE_WHEN_BUSY = frozenset({"ping", "shutdown"})
 
 
 def request(op: str, args: dict[str, Any] | None = None, timeout: float = DEFAULT_REQUEST_TIMEOUT_S, *, queue: bool = False) -> Any:
-    """发送一个请求，成功时返回 result，失败时抛出 SaosError。后台进程一次只处理一个请求：它正跑着长操作时直接报 BUSY，
-    不排在后面等到客户端超时，免得调用方把超时当失败、重复提交昂贵的计算。
-    Send a request; return its result or raise SaosError. The daemon serves one request at a time: while it runs a long
-    operation the request fails at once with BUSY instead of queueing until the client times out, so that a caller does
-    not take the timeout for a failure and submit an expensive computation again. queue=True waits its turn instead
-    (the workflow window's control panel, which tells the user it is queued)."""
     state = read_state()
     if state is None or not pid_alive(int(state.get("pid", 0))):
         raise SaosError(ErrorCode.DAEMON_NOT_RUNNING, "the daemon is not running; run saos daemon start first")
@@ -150,7 +161,7 @@ def request(op: str, args: dict[str, Any] | None = None, timeout: float = DEFAUL
                             {"running": busy, "op": op})
     try:
         authkey = config.daemon_authkey_file().read_bytes()
-        conn = Client(state["address"], family="AF_PIPE", authkey=authkey)
+        conn = Client(state["address"], family=config.pipe_family(), authkey=authkey)
     except (OSError, KeyError) as exc:
         raise SaosError(ErrorCode.DAEMON_NOT_RUNNING, f"cannot connect to the daemon: {exc}") from exc
     try:
@@ -182,7 +193,6 @@ def _log_tail(lines: int = 20) -> list[str]:
 
 
 def kill_tree(pid: int) -> None:
-    """强制结束进程及其子进程（OpticStudio 是调用它的进程的子进程）。/ Kill a process and its children (OpticStudio included)."""
     if os.name != "nt":
         try:
             os.kill(pid, signal.SIGKILL)
@@ -199,15 +209,15 @@ def _spawn(token: str, backend: str | None = None) -> subprocess.Popen:
     config.daemon_dir().mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, "-m", "saos", "daemon", "run", "--token", token, *(["--backend", backend] if backend else [])]
     log_fh = config.daemon_log_file().open("ab")
-    # DETACHED_PROCESS 只作用于 venv 启动器，其解释器子进程仍可能创建可见控制台。
-    # CREATE_NO_WINDOW 让整条启动链继承无窗口控制台，不能与 DETACHED_PROCESS 混用。
-    base_flags = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
     kwargs = dict(stdin=subprocess.DEVNULL, stdout=log_fh, stderr=log_fh, cwd=str(config.saos_home()), close_fds=True, env={**os.environ, "SAOS_HOME": str(config.saos_home())})
     try:
-        # 脱离调用方的作业对象，避免命令行退出时后台进程被一起结束
-        return subprocess.Popen(cmd, creationflags=base_flags | _CREATE_BREAKAWAY_FROM_JOB, **kwargs)
-    except OSError:
-        return subprocess.Popen(cmd, creationflags=base_flags, **kwargs)
+        if os.name != "nt":
+            return subprocess.Popen(cmd, start_new_session=True, **kwargs)
+        base_flags = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
+        try:
+            return subprocess.Popen(cmd, creationflags=base_flags | _CREATE_BREAKAWAY_FROM_JOB, **kwargs)
+        except OSError:
+            return subprocess.Popen(cmd, creationflags=base_flags, **kwargs)
     finally:
         log_fh.close()
 
@@ -226,7 +236,6 @@ def status() -> dict[str, Any]:
 
 
 def instance_daemons() -> list[dict[str, Any]]:
-    """work/ 下每个实例的后台进程（只读状态文件，不连管道，忙着的进程也不会拖慢），以及它正在跑的任务。"""
     found = []
     if not config.WORK_ROOT.is_dir():
         return found
@@ -245,16 +254,12 @@ def instance_daemons() -> list[dict[str, Any]]:
 
 
 def all_daemons() -> list[dict[str, Any]]:
-    """本机所有 daemon：work/ 下各实例的状态文件，加上本机登记目录里 work/ 之外的（例如测试用临时 SAOS_HOME）。
-    只读文件、不连管道；alive 为假的是进程已不在、文件残留的条目。
-    Every daemon on the machine: the instances under work/ plus registered ones elsewhere. Files only."""
     found = instance_daemons()
     for item in found:
         item["home"] = str((config.WORK_ROOT / item["instance"]).resolve())
     known = {item["home"].lower() for item in found}
     current = str(config.saos_home()).lower()
     registry = config.daemon_registry_dir()
-    # 登记文件名是 pid：按数值排，否则 "4.json" 与 "51234.json" 的先后随字符串比较而变
     by_pid = lambda p: (0, int(p.stem), "") if p.stem.isdigit() else (1, 0, p.stem)
     for entry in sorted(registry.glob("*.json"), key=by_pid) if registry.is_dir() else []:
         try:
@@ -266,7 +271,6 @@ def all_daemons() -> list[dict[str, Any]]:
             continue
         known.add(home.lower())
         try:
-            # 进程号可能已被别的进程复用：只有该实例的状态文件也指向同一进程才算在跑
             same = int(json.loads((Path(home) / "daemon" / "state.json").read_text(encoding="utf-8")).get("pid", 0)) == pid
         except (OSError, ValueError, TypeError):
             same = False
@@ -278,7 +282,6 @@ def all_daemons() -> list[dict[str, Any]]:
 
 @contextmanager
 def _at_home(home: str):
-    """在本进程里临时把 SAOS_HOME 指向另一个实例，复用按 SAOS_HOME 求路径的 stop/read_state。CLI 单线程调用。"""
     before = os.environ.get("SAOS_HOME")
     os.environ["SAOS_HOME"] = home
     try:
@@ -295,9 +298,6 @@ def _clear_registry(pid: int) -> None:
 
 
 def stop_all(discard: bool = False, force: bool = False) -> dict[str, Any]:
-    """逐个停止本机所有 daemon（与 daemon stop 同样的规则：未保存修改要 discard，分离扫描要先结束，force 才强杀），
-    并清掉进程已不在的状态文件与登记。有一个停不下来就报错，details 里是每个实例的结果。
-    Stop every daemon on the machine one by one, under the same rules as daemon stop, and clear leftovers of dead ones."""
     stopped, stale, failed = [], [], []
     for item in all_daemons():
         label = {"instance": item["instance"], "home": item["home"], "pid": item["pid"]}
@@ -311,7 +311,6 @@ def stop_all(discard: bool = False, force: bool = False) -> dict[str, Any]:
                 result = stop(discard=discard, force=False)
             except SaosError as exc:
                 if exc.code == ErrorCode.DAEMON_NOT_RUNNING:
-                    # 管道连不上：状态文件是残留，进程号多半已被别的进程复用，不能去强杀它
                     _clear_stale_state()
                     _clear_registry(item["pid"])
                     stale.append(label)
@@ -333,16 +332,10 @@ def stop_all(discard: bool = False, force: bool = False) -> dict[str, Any]:
     return summary
 
 
-# ---- 分离运行：命令立即返回，结果写进任务的 runs/
-
 RUNS_DIR = "runs"
 
 
 def detach(op: str, args: dict[str, Any], job_root) -> dict[str, Any]:
-    """在一个脱离的子进程里发送请求并等到结束，结果写成 runs/NNN-<op>.json；本命令立即返回。调用方的等待时限
-    （代理工具常见 2–4 分钟）因此不再决定一次计算的成败。
-    Send the request from a detached child process that waits for the end and writes runs/NNN-<op>.json; this command
-    returns at once, so the caller's own wait limit (often 2–4 minutes for agent tools) no longer decides a computation."""
     from saos import jobs
     from saos.protocol import write_json
 
@@ -359,23 +352,22 @@ def detach(op: str, args: dict[str, Any], job_root) -> dict[str, Any]:
     request_file = folder / f"{stem}.request.json"
     write_json(request_file, {"op": op, "args": args, "created": jobs.now_iso()})
     cmd = [sys.executable, "-c", "import sys; from saos.client import run_detached; sys.exit(run_detached(sys.argv[1]))", str(request_file)]
-    base_flags = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
     kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(config.saos_home()),
                   close_fds=True, env={**os.environ, "SAOS_HOME": str(config.saos_home())})
-    try:
-        proc = subprocess.Popen(cmd, creationflags=base_flags | _CREATE_BREAKAWAY_FROM_JOB, **kwargs)
-    except OSError:
-        proc = subprocess.Popen(cmd, creationflags=base_flags, **kwargs)
+    if os.name != "nt":
+        proc = subprocess.Popen(cmd, start_new_session=True, **kwargs)
+    else:
+        base_flags = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
+        try:
+            proc = subprocess.Popen(cmd, creationflags=base_flags | _CREATE_BREAKAWAY_FROM_JOB, **kwargs)
+        except OSError:
+            proc = subprocess.Popen(cmd, creationflags=base_flags, **kwargs)
     rel = f"{RUNS_DIR}/{stem}.json"
-    # venv 的 python.exe 是启动器，真正发请求的解释器是它的子进程，PID 写在结果文件的 pid 里
     return {"detached": True, "op": op, "run": rel, "launcher_pid": proc.pid,
             "follow": f"saos job show {job_root.name} (progress and this run's status); the result lands in {rel}"}
 
 
 def run_detached(request_path: str) -> int:
-    """分离子进程的入口：发送 request.json 里的请求，等到结束（不设客户端时限），把响应写到同名的 .json。
-    Entry of the detached child: send the request in request.json, wait for its end without a client limit, and write
-    the response next to it as .json."""
     from pathlib import Path
 
     from saos import jobs
@@ -398,7 +390,6 @@ def run_detached(request_path: str) -> int:
 
 
 def detached_runs(job_root, last: int = 5) -> list[dict[str, Any]]:
-    """任务最近几次分离运行的状态；子进程已不在而结果没写出来的记为 lost。/ Recent detached runs; a vanished child without a result is lost."""
     folder = job_root / RUNS_DIR
     if not folder.is_dir():
         return []
@@ -420,7 +411,6 @@ def detached_runs(job_root, last: int = 5) -> list[dict[str, Any]]:
 
 
 def environment() -> dict[str, Any]:
-    """会话开始时一次查清外部条件：各实例的后台进程与 OpticStudio 进程占用的许可。"""
     opticstudio = process_pids("OpticStudio.exe")
     return {
         "opticstudio_processes": opticstudio,
@@ -438,7 +428,6 @@ def start(timeout: float = DEFAULT_START_TIMEOUT_S, backend: str | None = None) 
     error_file = config.daemon_dir() / "start_error.json"
     error_file.unlink(missing_ok=True)
     started = time.monotonic()
-    # venv 的 python.exe 是启动器，真正的解释器是它的子进程，PID 对不上，所以用一次性令牌识别
     token = secrets.token_hex(8)
     proc = _spawn(token, backend)
     while time.monotonic() - started < timeout:
@@ -463,7 +452,6 @@ def stop(discard: bool = False, force: bool = False) -> dict[str, Any]:
         _clear_stale_state()
         raise SaosError(ErrorCode.DAEMON_NOT_RUNNING, "the daemon is not running")
     pid = int(state["pid"])
-    # OpticStudio 在后台进程退出后才异步关闭，要等它也退出，避免紧接着重启时两个实例同时占用许可证
     opticstudio = child_pids(pid, "OpticStudio.exe")
     try:
         request("shutdown", {"discard": discard}, timeout=30)

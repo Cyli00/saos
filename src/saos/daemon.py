@@ -1,9 +1,3 @@
-"""常驻后台进程：持有 OpticStudio 连接，依次处理命令行发来的请求。
-
-同一时间只加载一个任务的一个镜头文件。所有镜头操作都必须带上任务编号，
-与当前加载的任务不一致时直接拒绝，保证不同设计任务的文件不会混用。
-"""
-
 from __future__ import annotations
 
 import glob
@@ -30,41 +24,27 @@ log = logging.getLogger("saos.daemon")
 
 
 def _t(zh: str, en: str) -> str:
-    """日志给人看，按 SAOS_LANG 或系统界面语言选中英文。"""
     return i18n.text(i18n.resolve(), zh, en)
 
 
 REQUEST_READ_TIMEOUT_S = 30
-# 可能跑很久的操作：开始和结束都写进 progress.json，开始前清掉旧的取消请求
 LONG_OPS = frozenset({"opt.local", "opt.hammer", "opt.global", "opt.escape", "script.exec", "round.record", "round.confirm", "demand.check", "scan.run"})
-# 不改镜头的操作；其余操作（含以后新加的）回复之后都重写 view.json 并测当前镜头的指标
 VIEW_KEEPS = frozenset({"ping", "shutdown", "daemon.use", "lens.import", "lens.info", "lens.surfaces", "lens.describe", "lens.approve",
                         "lens.save", "lens.operand", "lens.analysis", "demand.check", "scan.run",
                         "metrics.list", "metrics.get", "metrics.select"})
-# 优化运行中、长脚本报告进度时多久给流程图窗口推一次当前镜头；导出慢时（OpticStudio 上 1–4.5 s）间隔放长，
-# 让导出至多占运行时间的 VIEW_SHARE
 VIEW_DURING_OPT_S = 5.0
 VIEW_SHARE = 0.1
-# 全局搜索与 rtc 的 Hammer 在镜头文件旁写出的系统（文件名模式；OpticStudio 的 Hammer 实测不写文件）
 SEARCH_FILES = {"hammer": "{stem}_*_HAMMER.zmx", "global": "GLOPT_*.zmx", "escape": "GLOPT_*.zmx"}
-# 距上次记轮次累计到这么多次优化（或脚本）时，结果里提醒记一轮：执行记录很多而账本几乎空着，停止判断就没有依据
 ROUND_REMINDER = {"opt": 2, "exec": 15}
-# 结果里给出 computed_by 与 trust 的操作（lens analysis --list 除外）；exec、check、round 自己给（判定按项分档）
 STAMPED = frozenset({"lens.operand", "lens.analysis", "metrics.get", "opt.merit", "opt.local", "opt.hammer", "opt.global", "opt.escape"})
 RUN_KINDS = {"opt.local": "opt", "opt.hammer": "opt", "opt.global": "opt", "opt.escape": "opt", "script.exec": "exec", "scan.run": "scan"}
 COMPARED_TEXT_KEYS = ("type", "comment", "material", "is_stop", "solves")
-# 交付之前的计算都在 rtc 上（模型页的布局图在 rtc 上由 saos 自己画）；复测要 OpticStudio
 OPTICSTUDIO_ONLY = frozenset({"round.confirm"})
-# 公差分析属于交付，要在 OpticStudio 上做
 OPTICSTUDIO_SCANS = ("tolerance",)
-# 一个后台进程持有两个后端时按流程阶段（saos.ui.stage）选后端：交付阶段是 zemax 的最后优化与测量
-# 分析任务（job create --mode analyse）只有 analyse 一步，同交付前各步在 rtc 上算；rtc 拒绝或没对上的量由 agent 用 daemon use zos 补
 STAGE_BACKENDS = {"interview": "rtc", "demand_confirm": "rtc", "modeling": "rtc", "model_approve": "rtc", "design": "rtc", "deliver": "zos",
                   "analyse": "rtc"}
-# 不切换后端的操作：只读当前状态，或是切换前的准备（保存）
 UNROUTED = frozenset({"ping", "shutdown", "daemon.use", "lens.import", "lens.unload", "lens.info", "lens.surfaces", "lens.save",
                        "metrics.list", "metrics.select"})
-# 换上另一份镜头的操作：切换时不交接旧镜头，未保存修改按 lens load 的规则处理
 REPLACING = {"lens.load": "loading another lens", "lens.build": "building a new lens"}
 BACKEND_CHOICES = ("auto", "rtc", "zos")
 COMPARED_NUMBER_KEYS = ("radius", "thickness", "conic", "semi_diameter")
@@ -75,7 +55,6 @@ class Loaded:
     job: jobs.Job
     path: Path
     dirty: bool = False
-    # fast.push 写回过 rtc 的结果、之后还没在 OpticStudio 上优化过（saos exec --help fast 的收尾优化）
     rtc_unclosed: bool = False
 
     def __post_init__(self) -> None:
@@ -86,7 +65,6 @@ class Loaded:
         self._persist()
 
     def _persist(self) -> None:
-        # 写进 job.json，流程图窗口据此在设计节点上提示
         if bool(self.job.read_state().get("rtc_unclosed", False)) != self.rtc_unclosed:
             self.job.update_state(rtc_unclosed=self.rtc_unclosed)
 
@@ -99,8 +77,6 @@ UNCLOSED_RTC = ("this lens holds rtc results pushed with fast.push and no OpticS
 
 
 def _warn_unclosed(loaded: Loaded | None, out: dict[str, Any]) -> dict[str, Any]:
-    """判定和记录轮次照常进行，只在结果里提醒：不为防 agent 规避流程加锁（AGENTS.md）。
-    Checks and rounds go ahead; the result only carries a reminder: no locks against skipping steps (AGENTS.md)."""
     if loaded is not None and loaded.rtc_unclosed:
         out.setdefault("warnings", []).append(UNCLOSED_RTC)
     return out
@@ -120,7 +96,6 @@ def _arg(args: dict[str, Any], name: str, kind: type | tuple[type, ...], *, defa
 
 
 def compare_surfaces(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """保存前后的面数据逐项对比，返回不一致的条目。"""
     diffs = []
     if len(before) != len(after):
         return [{"field": "num_surfaces", "before": len(before), "after": len(after)}]
@@ -138,44 +113,29 @@ def compare_surfaces(before: list[dict[str, Any]], after: list[dict[str, Any]]) 
 class Daemon:
     def __init__(self, backend: Backend, zos_info: dict[str, Any],
                  start_zos: Callable[[], tuple[Backend, dict[str, Any]]] | None = None):
-        """backend 是启动时的后端。它是 rtc 且给了 start_zos 时，一个进程持有两个后端：第一次需要 OpticStudio
-        时调用 start_zos 启动它，之后一直开着；每个操作按流程阶段选后端，镜头随之交接。
-        backend is the backend started with. When it is rtc and start_zos is given, the daemon holds both:
-        start_zos starts OpticStudio the first time it is needed, and it stays up; each op picks a backend by the
-        workflow stage and the lens is handed over."""
         on_rtc = backend.identity().get("backend") == "rtc"
         self.rtc: Backend | None = backend if on_rtc else None
         self.zos: Backend | None = None if on_rtc else backend
         self.backend = backend
-        # 当前后端的身份与版本（状态文件、ping、流程图窗口用）
         self.zos_info = zos_info
         self._start_zos = start_zos if on_rtc else None
         self._zos_identity: dict[str, Any] | None = None if on_rtc else zos_info
-        # auto 按流程阶段选后端；rtc、zos 由 saos daemon use 固定，流程阶段离开 pinned_stage 时自动放开
         self.preference = "auto"
         self.pinned_stage: str | None = None
-        # 本次操作的固定说明（在用、或刚放开），附在结果里
         self._pin_note: dict[str, Any] | None = None
-        # rtc 复现不了的镜头：(路径, 修改时间) → 原因，免得每个操作都重试
         self._rtc_refused: dict[tuple[str, int], str] = {}
-        # 本次操作里发生的后端切换，附在结果里
         self._switched: dict[str, Any] | None = None
-        # serve() 写状态文件时的固定部分（pid、令牌、管道地址等）
         self.state_base: dict[str, Any] | None = None
-        # 启动时加载的代码版本；实验记录每轮核对，防止不同后台进程运行不同版本
         self.code_sha256 = config.code_sha256()
         self.started_at = time.time()
         self.loaded: Loaded | None = None
         self.stopping = False
-        # ctx.map / saos scan 的常驻 worker 池，第一次用时启动
         self.pool = parallel.Pool()
         self.live_worker = None
-        # 分离运行的扫描线程，键为任务内的 scans/NNN
         self.background: dict[str, Any] = {}
         self.view_seq = 0
         self._view_at = 0.0
         self._view_cost = 0.0
-        # 回复之后要做的刷新，由 idle() 执行
         self._after: dict[str, Any] | None = None
         self.pool.select_backend(self.active)
         self.handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
@@ -210,7 +170,6 @@ class Daemon:
             "metrics.select": lambda args: self.op_metrics({**args, "action": "select"}),
         }
 
-    # ---- 请求分发 ----
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         op = request.get("op")
@@ -238,17 +197,15 @@ class Daemon:
             if op not in ("ping", "shutdown") and not self.backend.healthy():
                 raise self._connection_lost({"detected": "connection check before the operation"})
             self._progress_start(op, args)
-            # 操作数记录从这次请求开始算，前一个请求用过的不算进来
             take_used = getattr(self.backend, "take_used", None)
             if take_used is not None:
                 take_used()
             result = handler(args)
             if op in STAMPED and isinstance(result, dict) and not args.get("list"):
-                # 单个操作数的结果按它实际依赖的未对账路径分档
                 result.update(stamp(self.backend, single=op == "lens.operand"))
         except SaosError as exc:
             error = exc
-        except Exception as exc:  # 后台进程不能因单个请求崩溃
+        except Exception as exc:
             log.exception(_t("操作 %s 出现未预期异常", "unexpected error in op %s"), op)
             error = self._unexpected(exc)
         duration_ms = round((time.perf_counter() - started) * 1000, 1)
@@ -261,7 +218,6 @@ class Daemon:
                 result["since_round"] = reminder
         self._queue_refresh(op, args, result if error is None else None)
         if self._switched is not None:
-            # 这次操作前切换了后端：结果里说明换到哪边、交接比对是否一致
             if error is not None:
                 error.details = {**(error.details or {}), "backend_switch": self._switched}
             elif isinstance(result, dict):
@@ -274,9 +230,6 @@ class Daemon:
         return fail(error) if error else ok(result)
 
     def _since_round(self, args: dict[str, Any]) -> dict[str, Any] | None:
-        """设计阶段（需求已确认、有获确认的建模说明）里，上次成功记轮次之后跑了多少次优化、脚本和扫描；到 ROUND_REMINDER 时附一句提醒。
-        In the design phase (demand confirmed, a model approved), how many optimisations, scripts and scans ran since the
-        last recorded round; a note is added once ROUND_REMINDER is reached."""
         from saos import demand, model_gate
 
         try:
@@ -331,16 +284,13 @@ class Daemon:
         job.clear_cancel()
 
     def export_view(self, *, rays: bool = True) -> dict[str, Any] | None:
-        """把当前镜头的布局、Lens Data 和交叠检查写进任务的 view.json，流程图窗口据此显示；失败只记在文件里，不影响操作。
-        Write the current lens's layout, Lens Data and interference check to the job's view.json for the workflow window;
-        a failure is noted in the file and never fails the operation."""
         loaded = self.loaded
         if loaded is None or os.environ.get("SAOS_VIEW") == "0":
             return None
         started = time.perf_counter()
         try:
             data: dict[str, Any] = {"ok": True, **self.backend.viz_data(None, full=False, rays=rays)}
-        except Exception as exc:  # 视图只是给人看的
+        except Exception as exc:
             log.exception(_t("导出当前视图失败", "exporting the live view failed"))
             data = {"ok": False, "error": f"{type(exc).__name__}: {getattr(exc, 'message', exc)}"[:500]}
         described_at = time.perf_counter()
@@ -361,12 +311,9 @@ class Daemon:
 
     @property
     def view_token(self) -> str:
-        """当前视图的版本，跨后台进程重启也不重复；指标按它判断是否过时 / the live view's version, unique across restarts"""
         return f"{os.getpid()}-{self.view_seq}"
 
     def view_tick(self, job: jobs.Job) -> None:
-        """长脚本报告进度时顺带刷新当前镜头视图（ctx.progress），间隔见 VIEW_DURING_OPT_S 与 VIEW_SHARE。
-        Refresh the live view when a long script reports progress (ctx.progress), spaced by VIEW_DURING_OPT_S and VIEW_SHARE."""
         loaded = self.loaded
         if loaded is None or loaded.job.id != job.id:
             return
@@ -389,9 +336,6 @@ class Daemon:
             log.exception("提交实时指标快照失败")
 
     def _queue_refresh(self, op: Any, args: dict[str, Any], result: Any) -> None:
-        """记下回复之后要做的刷新：改了镜头（或换了后端）就重写 view.json、测指标；check 和 round 的结果直接当指标。
-        Note the refresh due after the reply: a changed lens (or backend) rewrites view.json and measures the metrics;
-        a check or round result becomes the metrics as it is."""
         loaded = self.loaded
         if loaded is None or self.stopping or not isinstance(args, dict) or args.get("job") != loaded.job.id:
             return
@@ -407,10 +351,6 @@ class Daemon:
             self._after = {**pending, "args": args}
 
     def idle(self) -> None:
-        """回复之后、读下一个请求之前（serve 循环里）：刷新窗口、重写 view.json，再记下或测量当前镜头的指标。
-        出错只记日志，下一个请求照常处理。
-        After the reply and before the next request (in the serve loop): refresh the windows, rewrite view.json, then
-        store or measure the live metrics. Errors are only logged."""
         pending, self._after = self._after, None
         loaded = self.loaded
         if pending is None or loaded is None or self.stopping or pending["args"].get("job") != loaded.job.id:
@@ -433,11 +373,10 @@ class Daemon:
                     self._submit_live(loaded.job)
                 else:
                     live.measure(self, loaded.job, self.view_token)
-        except Exception:  # 刷新只是给人看的
+        except Exception:
             log.exception(_t("回复之后刷新当前镜头失败", "refreshing the live lens after the reply failed"))
 
     def _relabel_view(self) -> None:
-        """保存只改文件名和未保存标记：改写 view.json 的这两项，不重算视图 / a save only changes the file name and the unsaved mark"""
         loaded = self.loaded
         path = loaded.job.root / jobs.VIEW_FILE
         try:
@@ -454,8 +393,6 @@ class Daemon:
         return self._connection_lost(detail)
 
     def _connection_lost(self, detail: dict[str, Any]) -> SaosError:
-        # 实测（2024 R1）：OpticStudio 进程退出后，同一进程内无论复用还是新建 ZOSAPI_Connection，
-        # CreateNewApplication 都报 RemotingException，无法重连。所以直接退出后台进程，由调用方重新启动。
         detail["lost_lens"] = self.loaded.describe() if self.loaded else None
         detail["daemon_exiting"] = True
         self.loaded = None
@@ -476,11 +413,9 @@ class Daemon:
         except SaosError:
             return
         if "source" in args:
-            # 脚本全文已存进 scripts/，执行记录只留长度。
             args = {**args, "source": f"<{len(str(args['source']))} chars>"}
         record: dict[str, Any] = {"op": op, "args": args, "ok": error is None, "duration_ms": duration_ms}
         if phases:
-            # 包含式分项会重叠，不能相加。
             record["phases"] = phases
         if error is not None:
             record["error"] = {"code": error.code, "message": error.message}
@@ -532,7 +467,6 @@ class Daemon:
         return self.zos
 
     def _wanted(self, op: str, args: dict[str, Any]) -> str | None:
-        """这个操作该在哪个后端上算；None 表示不切换。/ The backend this op should run on; None keeps the current one."""
         if not self.dual or op in UNROUTED:
             return None
         if op in OPTICSTUDIO_ONLY or (op == "scan.run" and any(k in (args.get("plan") or {}) for k in OPTICSTUDIO_SCANS)):
@@ -551,7 +485,6 @@ class Daemon:
         return STAGE_BACKENDS.get(current) if current else None
 
     def _stage_of(self, args: dict[str, Any]) -> str | None:
-        """请求所属任务的流程阶段；请求不带任务时取已加载镜头的任务。/ The workflow stage of the request's job, or of the loaded lens's job."""
         job_id = args.get("job")
         if not isinstance(job_id, str):
             job_id = self.loaded.job.id if self.loaded is not None else None
@@ -563,14 +496,12 @@ class Daemon:
             snapshot = stage.snapshot(jobs.get_job(job_id))
         except SaosError:
             return None
-        # 停在第一轮之前没有镜头要交付，不为它启动 OpticStudio
         return "modeling" if snapshot.get("no_design") else snapshot["current"]
 
     def _route(self, op: str, args: dict[str, Any]) -> None:
         want = self._wanted(op, args)
         refused = self._rtc_cannot_build(op, args) if want == "rtc" and self.preference == "auto" else None
         if refused is not None:
-            # 处方里有 rtc 建不了的项（反射镜、坐标断点等）：这份镜头在 OpticStudio 上建，和 lens load 的 stayed 同理
             want = "zos"
             if want == self.active:
                 self._switched = {"from": self.active, "to": self.active, "stayed": refused}
@@ -586,15 +517,11 @@ class Daemon:
             self._switched["reason"] = refused
 
     def _rtc_cannot_build(self, op: str, args: dict[str, Any]) -> str | None:
-        """lens build 的处方 rtc 建不了时返回原因（不改任何状态）；处方本身有错留给 op_build 报。
-        Why rtc cannot build this lens build prescription, without changing state; a malformed prescription is op_build's to report."""
         if op != "lens.build" or not isinstance(args.get("prescription"), dict):
             return None
         from saos.backend.rtc import RtcBackend
 
         try:
-            # 在一份临时实例上建一遍：未支持的反射面型、材料这类拒绝要建出系统才查得到，只转处方会漏过去，
-            # 镜头就会在 rtc 上建到一半报错，而不是留在 OpticStudio 上建
             glasses = getattr(self.rtc, "glasses", None)
             RtcBackend(None, glass_dir=glasses.folder if glasses is not None else None, standalone=True).build(
                 prescription.normalize(args["prescription"]))
@@ -603,10 +530,6 @@ class Daemon:
         return None
 
     def _switch(self, want: str, op: str, args: dict[str, Any]) -> None:
-        """换到 want 后端。当前镜头没有未保存修改时由另一边从文件加载，两边逐值比对（saos.handover）；rtc 复现不了的镜头
-        留在 OpticStudio 上算。换镜头的操作（REPLACING）不交接旧镜头。
-        Switch to the want backend. A lens without unsaved changes is loaded from its file by the other side and both are
-        compared value by value; a lens rtc cannot reproduce stays on OpticStudio. Ops that replace the lens hand nothing over."""
         from saos import handover
 
         source = self.active
@@ -615,7 +538,6 @@ class Daemon:
         if loaded is not None and op in REPLACING:
             self._check_not_dirty(bool(args.get("discard", False)), REPLACING[op])
         if want == "rtc" and op == "lens.load":
-            # 先试读：rtc 复现不了的镜头留在 OpticStudio 上加载
             path = jobs.get_job(str(args.get("job"))).resolve_lens(_arg(args, "file", str), must_exist=True)
             try:
                 self.rtc.load(path)
@@ -640,7 +562,6 @@ class Daemon:
             except SaosError as exc:
                 if exc.code != ErrorCode.BACKEND_UNSUPPORTED:
                     raise
-                # rtc 复现不了（反射镜、坐标断点等）：这份镜头继续在 OpticStudio 上算
                 self._rtc_refused[key] = exc.message
                 self._switched = {**note, "to": source, "stayed": exc.message}
                 return
@@ -659,7 +580,6 @@ class Daemon:
             try:
                 note["handover"] = handover.compare(self.rtc, self.zos)
             except SaosError as exc:
-                # 比对只是证据：失败时照常切换，原因写进结果
                 self.rtc.handover = {"agrees": False, "mismatches": [f"comparison failed: {exc.message}"], "rays_agree": True, "rays": None}
                 note["handover"] = dict(self.rtc.handover)
             note["handover"]["elapsed_s"] = round(time.perf_counter() - started, 3)
@@ -668,9 +588,6 @@ class Daemon:
         log.info(_t("后端 %s → %s（%s）", "backend %s -> %s (%s)"), source, want, op)
 
     def op_use(self, args: dict[str, Any]) -> dict[str, Any]:
-        """固定或放开后端：auto 按流程阶段选，rtc、zos 固定到流程阶段改变为止（需要 OpticStudio 的操作仍在 OpticStudio 上算）。
-        Pin or release the backend: auto picks by workflow stage; rtc or zos holds until the workflow stage changes (ops
-        that need OpticStudio still use it)."""
         choice = _arg(args, "backend", str)
         if choice not in BACKEND_CHOICES:
             raise SaosError(ErrorCode.BAD_ARGS, f"backend must be one of {list(BACKEND_CHOICES)}, got {choice!r}")
@@ -704,7 +621,6 @@ class Daemon:
                 self.loaded.describe(),
             )
 
-    # ---- 操作 ----
 
     def op_ping(self, args: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -806,12 +722,10 @@ class Daemon:
         return {**loaded.describe(), "surfaces": self.backend.surfaces(), **({"objects": objects} if objects else {})}
 
     def _object_count(self) -> dict[str, Any]:
-        # 非序列系统没有面，报物体数
         info = self.backend.system_info()
         return {"num_objects": len(info["objects"])} if info.get("mode") == "non_sequential" else {}
 
     def op_describe(self, args: dict[str, Any]) -> dict[str, Any]:
-        """建模说明：models/NNN-<镜头>/ 下的 index.html、model.json 和布局图，给用户在优化前核对模型。"""
         job = self._job(args)
         loaded = self._require_loaded(job)
         notes = _arg(args, "notes", dict, default=None)
@@ -821,7 +735,6 @@ class Daemon:
         try:
             return self._describe_into(job, loaded, folder, notes, args)
         except BaseException:
-            # 编号目录是这次新建的：失败（例如 notes 校验不过）时整份删掉，不留半成品，下一份说明沿用这个编号
             shutil.rmtree(folder, ignore_errors=True)
             raise
 
@@ -829,7 +742,6 @@ class Daemon:
         from saos import model_report
 
         if self.active == "rtc":
-            # rtc 没有 OpticStudio 的布局导出：用流程图窗口同一份 viz 数据画剖面
             desc = self.backend.describe_model(None)
             desc["layout"] = model_report.section_layout(self.backend.viz_data(None, full=False), folder)
         else:
@@ -839,7 +751,6 @@ class Daemon:
         except SaosError as exc:
             desc["interference"] = {"error": exc.message}
         lens = loaded.path.relative_to(job.lenses_dir).as_posix()
-        # 确认页的“需求逐项”用需求单现有的判定入口测当前镜头（不存证据）
         measured = model_report.measure_requirements(scripting.ScriptContext(self, job, {}))
         result = model_report.write(job, desc, folder, notes, lens, _arg(args, "lang", str, default=None), measured=measured)
         if notes is not None:
@@ -850,8 +761,6 @@ class Daemon:
         return {**loaded.describe(), **result, "folder": folder.relative_to(job.root).as_posix()}
 
     def op_approve(self, args: dict[str, Any]) -> dict[str, Any]:
-        """记录用户对某份建模说明的确认（原话）；之后结构一致的镜头才能记录调试轮次。
-        Record the user's approval (their words) of a model description; rounds then require a matching structure."""
         from saos import model_gate
 
         return model_gate.approve(self._job(args), _arg(args, "model", str), str(args.get("quote") or ""), args.get("rebuild_reason") or "",
@@ -888,7 +797,6 @@ class Daemon:
         job.update_state(current_lens=rel, last_saved=rel)
         result: dict[str, Any] = {"job": job.id, "file": rel, "verified": False}
         if verify:
-            # 从磁盘重新加载刚保存的文件，与保存前的内存数据逐项比对
             self.backend.load(target)
             diffs = compare_surfaces(snapshot or [], self.backend.surfaces())
             if diffs:
@@ -916,7 +824,6 @@ class Daemon:
         return {"job": job.id, "file": rel, "num_surfaces": len(self.backend.surfaces()), **self._object_count()}
 
     def op_analysis(self, args: dict[str, Any]) -> dict[str, Any]:
-        """运行一个分析并导出数值：analyses/NNN-<类型>.json 与 OpticStudio 的文本导出 .txt。"""
         job = self._job(args)
         if args.get("list"):
             return {"types": self.backend.analysis_types()}
@@ -930,7 +837,6 @@ class Daemon:
         write_json(folder / f"{stem}.json", record)
         job.seal(*(p for p in (folder / f"{stem}.json", folder / f"{stem}.txt") if p.is_file()))
         rel = (folder / f"{stem}.json").relative_to(job.root).as_posix()
-        # 返回值省略网格本体，只留统计量；完整数据在存档文件里
         brief = {**record, "grids": [{k: v for k, v in g.items() if k != "values"} for g in data["grids"]]}
         return {"file": rel, "text": f"analyses/{stem}.txt" if data.get("text_file") else None, **brief}
 
@@ -944,7 +850,6 @@ class Daemon:
             return self._vary_objects(loaded, args)
         param = _arg(args, "param", str)
         surfaces = _arg(args, "surfaces", list)
-        # 面号先校验成整数：否则 int() 的异常出在循环里，会被当成改动途中的错误而把镜头标为未保存
         if any(isinstance(s, bool) or not isinstance(s, int) for s in surfaces):
             raise SaosError(ErrorCode.BAD_ARGS, f"surfaces must be integers, got {surfaces!r}")
         on = bool(args.get("on", True))
@@ -954,7 +859,6 @@ class Daemon:
         extra: dict[str, Any] = {}
         if substitute:
             catalog = self.backend.substitute_catalog(catalog)
-            # 现在的玻璃不在所选目录里的面：替换会把它换成别家的玻璃，提醒 agent 必要时按面给 --catalog
             rows = self.backend.surfaces()
             glass = {int(s): str(rows[int(s)].get("material") or "") for s in surfaces if 0 <= int(s) < len(rows)}
             outside = [{"surface": s, "material": m} for s, m in glass.items() if m and self.backend.catalog_has(m, catalog) is False]
@@ -967,18 +871,15 @@ class Daemon:
             for s in surfaces:
                 solves[int(s)] = self.backend.vary(int(s), param, on, mode, catalog)
         except Exception as exc:
-            # BAD_ARGS 是改动前的校验；其他错误可能出在加目录或设 solve 之后，保守地当作镜头已改
             if not (isinstance(exc, SaosError) and exc.code == ErrorCode.BAD_ARGS):
                 loaded.dirty = True
             raise
         finally:
-            # 中途某面失败时，前面的面（和替换目录）已经改了
             if solves:
                 loaded.dirty = True
         return {**loaded.describe(), "param": param, "solves": solves, **extra}
 
     def _vary_objects(self, loaded, args: dict[str, Any]) -> dict[str, Any]:
-        """非序列物体的参数设为变量或固定。/ Parameters of non-sequential objects variable or fixed."""
         objects = _arg(args, "objects", list)
         param = _arg(args, "param", str)
         group = _arg(args, "group", int, default=None)
@@ -994,7 +895,6 @@ class Daemon:
         return {**loaded.describe(), "param": param, "object_solves": solves}
 
     def _vary_config(self, loaded, args: dict[str, Any]) -> dict[str, Any]:
-        """多重结构的格设为变量或固定（变焦间隔、调焦量等）。/ Multi-configuration cells variable or fixed (zoom spacings, focus, …)."""
         rows = _arg(args, "config_rows", list)
         configs = _arg(args, "configs", list, default=None)
         if any(isinstance(x, bool) or not isinstance(x, int) for x in rows + (configs or [])):
@@ -1034,7 +934,6 @@ class Daemon:
 
         def on_progress(data: dict[str, Any]) -> None:
             job.write_progress(stage=stage, **data)
-            # 运行中只读得到几何：优化器占着工具，追迹不了光线；实测读几何不改变优化结果（Double Gauss，2026-10-17）
             if time.monotonic() - last_view[0] >= VIEW_DURING_OPT_S:
                 self.export_view(rays=False)
                 self._submit_live(job, iteration=data.get("iteration", data.get("systems")), merit=data.get("merit"))
@@ -1043,8 +942,6 @@ class Daemon:
         return on_progress
 
     def _measure_ids(self, job: jobs.Job, args: dict[str, Any]) -> list[str] | None:
-        """--measure：hard 为常量和变量范围，all 为所有进 G 的项，否则逗号分隔的判定 id；没给时 None。
-        --measure: hard means the constants and variable ranges, all every item entering G, else comma-separated ids."""
         from saos import demand
 
         spec = _arg(args, "measure", str, default=None)
@@ -1071,12 +968,6 @@ class Daemon:
         return demand.quick(scripting.ScriptContext(self, job, {}), ids)
 
     def _review(self, job: jobs.Job, ids: list[str] | None, before: dict[str, Any] | None) -> dict[str, Any]:
-        """优化之后复核：交叠检查（零件相交、穿插、最薄玻璃和最小空气间隔），给了 measure 时正式判定的前后对比。
-        merit 变小不等于设计变好（nightvision 出现过 merit 下降而轴外像质恶化的候选），所以把变差的项和无效状态直接列出来。
-        Review after an optimisation: the interference check (crossing or interpenetrating parts, thinnest glass, smallest
-        air gap) and, with measure, the demand's own checks before and after. A smaller merit is no proof of a better design
-        (nightvision had a candidate whose merit fell while off-axis image quality got worse), so worse items and invalid
-        states are listed outright."""
         from saos import demand
 
         out: dict[str, Any] = {}
@@ -1090,17 +981,16 @@ class Daemon:
                 out["parts_clash"] = parts
                 valid = False
                 warnings.append("parts cross or interpenetrate: the editor holds a physically invalid system")
-        except Exception as exc:  # 复核出错不能吞掉已经完成的优化结果
+        except Exception as exc:
             log.exception("interference check after the optimisation failed")
             out["interference"] = {"error": f"{type(exc).__name__}: {getattr(exc, 'message', exc)}"[:500]}
-            # 没检查完不能说没问题
             valid = False
             warnings.append("the interference check after the run failed; check the lens before you trust it")
         if ids is not None and before is not None:
             job.write_progress(stage="measure after")
             try:
                 after = demand.quick(scripting.ScriptContext(self, job, {}), ids)
-            except Exception as exc:  # 同上
+            except Exception as exc:
                 log.exception("measuring after the optimisation failed")
                 out["measured"] = {"error": f"{type(exc).__name__}: {getattr(exc, 'message', exc)}"[:500]}
                 out["valid"] = False
@@ -1162,7 +1052,6 @@ class Daemon:
         result["optimizer_elapsed_s"] = result.get("elapsed_s")
         result["elapsed_s"] = round(time.monotonic() - budget.started, 3)
         result["budget_s"] = seconds
-        # 零件交叠写在结果顶层并计入 hard_failing（有 --measure 时 demand.quick 已计入）
         top: dict[str, Any] = {}
         if review.get("parts_clash"):
             top = {"parts_clash": review["parts_clash"],
@@ -1174,7 +1063,6 @@ class Daemon:
             raise SaosError(ErrorCode.BAD_ARGS, "device is not a ZOS optimisation option")
         job = self._job(args)
         loaded = self._require_loaded(job)
-        # 优化可能跑很久：需求未确认或有 blocking 问题时先问用户，不进入优化
         workflow.require_optimise(job, self.backend)
         def run(seconds):
             return self.backend.optimize(str(args.get("cycles", "auto")), args.get("cores") or config.compute_cores(),
@@ -1183,11 +1071,6 @@ class Daemon:
         return self._run_budgeted_optimization(job, loaded, args, run)
 
     def op_search(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Hammer 或全局搜索。两者都不会自己结束，必须给 max_seconds。全局搜索（和 rtc 的 Hammer）运行中把找到的系统写在
-        镜头文件旁边，结束后移到 lenses/<kind>/NNN/；OpticStudio 的 Hammer 只把最好的系统留在内存里。
-        Hammer or global search. Neither ends on its own, so max_seconds is required. Global search (and rtc's Hammer)
-        writes the systems it finds next to the lens file, moved to lenses/<kind>/NNN/ afterwards; OpticStudio's Hammer
-        only leaves the best system in memory."""
         job = self._job(args)
         loaded = self._require_loaded(job)
         if args.get("method") is not None:
@@ -1199,8 +1082,6 @@ class Daemon:
         from saos.budget import Budget
         Budget(max_seconds)
         workflow.require_optimise(job, self.backend)
-        # 结果写在后端自己的镜头文件旁（rtc 的 Hammer 以它的文件名开头；OpticStudio 的 Hammer 实测不写文件）。
-        # 实测 OpticStudio 全局搜索之后它是镜头旁的 GLOPT_0000_001.zmx；从临时副本恢复后它在任务目录之外，结果会找不到
         native = self.backend.native_file() or loaded.path
         if not same_path(native.parent, loaded.path.parent):
             raise SaosError(ErrorCode.BAD_ARGS, f"the lens in memory was restored from a temporary copy ({native.name}), so {kind} search "
@@ -1209,8 +1090,6 @@ class Daemon:
         lens_dir = loaded.path.parent
         pattern = SEARCH_FILES[kind].format(stem=glob.escape(native.stem))
         before = self._search_stamps(lens_dir, pattern)
-        # GLOPT 的编号跟文件夹里已有的文件无关（实测每次运行前文件夹为空，编号仍是 0000、0001、0002），同名直接覆盖：
-        # 镜头取自 lenses/global/NNN/ 时会冲掉上一次的结果，甚至当前镜头本身
         if kind in ("escape", "global") and before:
             raise SaosError(ErrorCode.BAD_ARGS, f"{len(before)} GLOPT_*.zmx files already lie next to {job.relative_lens(loaded.path)}; "
                             f"{kind} search would overwrite them. Save the lens elsewhere first (saos lens save --as NAME)")
@@ -1232,8 +1111,6 @@ class Daemon:
 
     @staticmethod
     def _search_stamps(folder: Path, pattern: str) -> dict[str, int]:
-        """搜索结果的文件名 → 最新修改时间。只有快照的系统也算结果，所以按镜头的全部文件取最新时间。
-        Result file name -> newest modification time. Snapshot-only systems count as results too, so every file of a lens counts."""
         return {p.name: max(f.stat().st_mtime_ns for f in lens_files.files(p)) for p in lens_files.listing(folder, pattern)}
 
     @staticmethod
@@ -1246,27 +1123,22 @@ class Daemon:
         folder.mkdir()
         out = []
         for p in written:
-            # 系统的 .zmx 与快照（若有）一起移走
             for src in lens_files.files(p):
                 shutil.move(str(src), folder / src.name)
             out.append(job.relative_lens(folder / p.name))
         return out
 
     def op_exec(self, args: dict[str, Any]) -> dict[str, Any]:
-        """执行 agent 编写的脚本。当前加载的是其他任务的镜头时拒绝。"""
         job = self._job(args)
         if self.loaded is not None:
             self._require_loaded(job)
         try:
             return scripting.execute(self, job, _arg(args, "name", str), _arg(args, "source", str), _arg(args, "args", dict, default={}))
         finally:
-            # 脚本可能改动了镜头而没有声明；按 OpticStudio 的 NeedsSave 只升不降地标记。
-            # 实测只读的 Zernike 拟合也会让 NeedsSave 置位，所以这样做偏保守
             if self.loaded is not None and self.backend.healthy() and self.backend.needs_save():
                 self.loaded.dirty = True
 
     def op_scan(self, args: dict[str, Any]) -> dict[str, Any]:
-        """并发扫描或多起点寻优（saos.scan），不改动当前镜头。"""
         from saos import scan
 
         job = self._job(args)
@@ -1275,7 +1147,6 @@ class Daemon:
         if refused and self.rtc_instance:
             raise SaosError(ErrorCode.BACKEND_UNSUPPORTED, f"{refused[0]} scans run on OpticStudio (they belong to delivery); "
                             "this daemon runs rtc only, so restart it with saos daemon start", {"backend": "rtc"})
-        # 结构探索的候选是各自的文件，不用当前镜头，所以不要求加载镜头
         if "candidates" not in plan:
             self._require_loaded(job)
         return scan.run(scripting.ScriptContext(self, job, {}), plan, _arg(args, "workers", int, default=None),
@@ -1285,14 +1156,12 @@ class Daemon:
         return [name for name, thread in self.background.items() if thread.is_alive()]
 
     def op_check(self, args: dict[str, Any]) -> dict[str, Any]:
-        """按需求对当前镜头逐项取值判定，不记录轮次。"""
         job = self._job(args)
         self._require_loaded(job)
         return _warn_unclosed(self.loaded, workflow.check(scripting.ScriptContext(self, job, {}),
                                                           only=_arg(args, "only", list, default=None)))
 
     def op_round(self, args: dict[str, Any]) -> dict[str, Any]:
-        """记录一个调试轮次并给出终止判断（规则见 saos.ledger）。"""
         job = self._job(args)
         self._require_loaded(job)
         ctx = scripting.ScriptContext(self, job, {})
@@ -1301,10 +1170,6 @@ class Daemon:
             merit=_arg(args, "merit", (int, float), default=None), viz=_arg(args, "viz", bool, default=True)))
 
     def op_confirm(self, args: dict[str, Any]) -> dict[str, Any]:
-        """在 OpticStudio 上复测 rtc 实例记下的一轮。不要求先加载镜头：复测加载归档镜头，结束后从文件重载原来的镜头，
-        后端的文件路径不变。换镜头前同 lens load：未保存修改要先保存或 discard。
-        Re-measure an rtc round on OpticStudio. No lens needs to be loaded: the archive is loaded, then the previous lens is
-        reloaded from its file. As with lens load, unsaved changes must be saved or discarded first."""
         job = self._job(args)
         loaded = self._require_loaded(job) if self.loaded is not None else None
         self._check_not_dirty(bool(args.get("discard", False)), "re-measuring a round")
@@ -1325,9 +1190,6 @@ class Daemon:
         data = _arg(args, "data", list, default=[])
         value = self.backend.operand(name, int1, int2, data)
         return {**loaded.describe(), "type": name.upper(), "int1": int1, "int2": int2, "data": data, "value": value}
-
-
-# ---- 进程生命周期 ----
 
 
 def _serve_one(daemon: Daemon, conn: Connection) -> None:
@@ -1359,7 +1221,6 @@ def serve(token: str = "") -> int:
     eager = None
     try:
         if name in ("auto", "zos"):
-            # 两个后端：rtc 立即可用，OpticStudio 第一次需要时启动；--backend zos 在启动时就连上
             backend = make_backend("rtc")
             zos_info = backend.start()
             if name == "zos":
@@ -1384,9 +1245,21 @@ def serve(token: str = "") -> int:
         return 1
 
     authkey = secrets.token_bytes(32)
+    address = config.pipe_address()
+    family = config.pipe_family()
+    if family == "AF_UNIX":
+        sock_path = Path(address)
+        if sock_path.exists():
+            prev = client.read_state()
+            if prev and client.pid_alive(int(prev.get("pid", 0))):
+                backend.close()
+                if eager is not None:
+                    eager[0].close()
+                write_json(error_file, SaosError(ErrorCode.DAEMON_ALREADY_RUNNING, f"the socket is in use: {address}").to_dict())
+                return 1
+            sock_path.unlink(missing_ok=True)
     try:
-        # AF_PIPE 以“首个实例”方式创建命名管道，同名管道已存在时会失败，防止重复启动
-        listener = Listener(config.pipe_address(), family="AF_PIPE", authkey=authkey)
+        listener = Listener(address, family=family, authkey=authkey)
     except OSError as exc:
         backend.close()
         if eager is not None:
@@ -1416,7 +1289,6 @@ def serve(token: str = "") -> int:
                 log.exception(_t("处理请求时出错", "error while handling a request"))
             finally:
                 conn.close()
-            # 回复已发出：调用方不等这一步；下一个请求在它之后处理
             daemon.idle()
     finally:
         log.info(_t("正在退出", "shutting down"))
@@ -1432,8 +1304,6 @@ def serve(token: str = "") -> int:
 
 
 def _register() -> Path | None:
-    """在本机登记目录写一条 <pid>.json（SAOS_HOME、启动时间），让 daemon list/stop --all 能找到它。
-    写不进去只记日志：登记只服务清理，不影响 daemon 本身。"""
     entry = config.daemon_registry_dir() / f"{os.getpid()}.json"
     try:
         entry.parent.mkdir(parents=True, exist_ok=True)
