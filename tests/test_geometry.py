@@ -187,3 +187,136 @@ def test_a_parts_clash_fails_check_opt_and_scan_at_the_top_level(saos_home, tmp_
         assert opt["parts_clash"]["overlaps"] and opt["hard_failing"] == ["parts_clash"] and not opt["review"]["valid"]
     finally:
         daemon.pool.close()
+
+
+def test_high_aspect_rectangular_outline_and_corner_crossing():
+    rect = geometry.aperture({"type": "RectangularAperture", "XHalfWidth": 10.0, "YHalfWidth": 0.5}, 10.1)
+    rim = geometry.outline(rect, 32)
+    assert len(rim) == 33
+    assert rim[0] == pytest.approx((10.0, 0.0))
+    assert rim[4] == pytest.approx((10.0, 0.5))
+    assert rim[8] == pytest.approx((0.0, 0.5))
+    assert rim[12] == pytest.approx((-10.0, 0.5))
+    assert rim[20] == pytest.approx((-10.0, -0.5))
+    assert rim[28] == pytest.approx((10.0, -0.5))
+
+    def cylinder_surface(index, z, ry, material=""):
+        sd = geometry.extent(rect)
+
+        def sag(x, y):
+            if abs(y) > ry:
+                return None
+            return y * y / (ry * (1 + math.sqrt(1 - y * y / (ry * ry))))
+
+        grid = geometry.polar_points(sd)
+        ap_grid = geometry.aperture_points(rect)
+        return {"index": index, "type": "Toroidal", "comment": f"s{index}", "material": material, "sd": sd,
+                "ap": rect, "rot": IDENTITY, "off": [0.0, 0.0, z],
+                "sags": geometry.fill_outside(grid, [sag(x, y) for x, y in grid], rect),
+                "ap_sags": [sag(x, y) for x, y in ap_grid]}
+
+    # 在 x=10 端点相交、但在中心 x=0 不相交的细长柱面管壁（ry=1 < 管半长 10）：极坐标采样在 |y|>ry 无定义且漏掉四角，ap_sags 矩形采样必须抓到
+    c, s = math.cos(math.radians(5)), math.sin(math.radians(5))
+    tilted_y = [c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c]
+    a = cylinder_surface(1, 0.0, 1.0, "N-BK7")
+    b = {**cylinder_surface(2, 0.5, 1.0, ""), "rot": tilted_y}
+    out = geometry.interference([a, b])
+    assert [x["surfaces"] for x in out["crossings"]] == [[1, 2]] and out["crossings"][0]["depth"] > 0.2
+
+
+def test_implicit_non_circular_warning_and_merge():
+    tor = {**surface(1, 0.0, sd=3.0, material="N-BK7"), "type": "Toroidal",
+           "ap": geometry.aperture({"type": "None"}, 3.0)}
+    user_ap = {**surface(2, 2.0, sd=3.0, material=""), "type": "Standard",
+               "ap": geometry.aperture({"type": "SurfaceApertureTypes.UserAperture"}, 3.0)}
+    out = geometry.interference([tor, user_ap])
+    assert [(x["surface"], x["reason"]) for x in out["implicit_non_circular"]] == [(1, "non_rotational"), (2, "user_aperture")]
+    assert geometry.summary(out)["implicit_non_circular"] == out["implicit_non_circular"]
+    merged = geometry.merge_configurations([out, out])
+    assert [x["surface"] for x in merged["implicit_non_circular"]] == [1, 2]
+
+    explicit = {**tor, "ap": geometry.aperture({"type": "RectangularAperture", "XHalfWidth": 3.0, "YHalfWidth": 1.0}, 3.0)}
+    explicit_back = {**surface(2, 2.0, sd=3.0, material=""), "ap": geometry.aperture({"type": "None"}, 3.0)}
+    assert geometry.interference([explicit, explicit_back])["implicit_non_circular"] == []
+
+    from saos import model_report
+
+    desc = {
+        "mode": "sequential", "lens_units": "Millimeters",
+        "aperture": {"type": "EntrancePupilDiameter", "value": 4.0},
+        "fields": {"items": [{"x": 0.0, "y": 0.0}]},
+        "surfaces": [{"index": 0, "type": "Standard", "radius": math.inf, "thickness": math.inf, "material": ""},
+                     {"index": 1, "type": "Toroidal", "radius": 2.0, "thickness": 1.0, "material": "N-BK7"},
+                     {"index": 2, "type": "Standard", "radius": math.inf, "thickness": 0.0, "material": ""}],
+        "interference": out,
+    }
+    codes = [code for code, _ in model_report.checks(desc, notes=None)]
+    assert "implicit_non_circular" in codes
+
+
+def test_rtc_cylindrical_tube_wall_viz_guides_and_implicit_warning():
+    from saos import prescription
+    from saos.backend.rtc import RtcBackend
+
+    backend = RtcBackend(None, standalone=True)
+    backend.start()
+    try:
+        spec = {
+            "title": "cylindrical tube wall",
+            "aperture": {"type": "entrance_pupil_diameter", "value": 0.5},
+            "fields": {"type": "angle", "y": [0.0]},
+            "wavelengths": {"um": [0.5876], "weights": [1], "primary": 1},
+            "object": {"thickness": "inf"},
+            "surfaces": [
+                {"type": "Toroidal", "radius": 1.0, "thickness": 0.2, "material": {"model": {"nd": 1.5, "vd": 60.0}},
+                 "semi_diameter": 0.6, "stop": True, "params": {"par1": 0.0}},
+                {"type": "Toroidal", "radius": 1.2, "thickness": 5.0, "semi_diameter": 0.6, "params": {"par1": 0.0}},
+            ],
+        }
+        backend.build(prescription.normalize(spec))
+        clash_before = backend.interference()
+        assert [x["surface"] for x in clash_before["implicit_non_circular"]] == [1, 2]
+        viz_before = backend.viz_data(None, full=False, rays=False)
+        s1_before = next(s for s in viz_before["surfaces"] if s["index"] == 1)
+        assert len(s1_before["guides"]) == 6
+
+        spec["surfaces"][0]["aperture"] = {"type": "rectangular", "x_half": 4.0, "y_half": 0.4}
+        spec["surfaces"][1]["aperture"] = {"type": "rectangular", "x_half": 4.0, "y_half": 0.4}
+        backend.build(prescription.normalize(spec))
+        clash_after = backend.interference()
+        assert clash_after["implicit_non_circular"] == []
+        assert clash_after["crossings"] == []
+        viz_after = backend.viz_data(None, full=False, rays=False)
+        s1_after = next(s for s in viz_after["surfaces"] if s["index"] == 1)
+        assert len(s1_after["guides"]) == 6
+        xs = [p[0] for p in s1_after["rim"]]
+        assert min(xs) == pytest.approx(-4.0) and max(xs) == pytest.approx(4.0)
+        assert s1_after["rim"][4][0] == pytest.approx(4.0) and s1_after["rim"][4][1] == pytest.approx(0.4)
+    finally:
+        backend.close()
+
+
+def test_cylinder_guides_and_annular_nsc_outline():
+    rect = geometry.aperture({"type": "RectangularAperture", "XHalfWidth": 5.0, "YHalfWidth": 0.4}, 5.1)
+    line_x = [(-5.0 + 10.0 * k / 20, 0.0) for k in range(21)]
+    line_y = [(0.0, -0.4 + 0.8 * k / 20) for k in range(21)]
+    sag_flat = [0.0] * 21
+    sag_cyl = [y * y / (1.0 * (1 + math.sqrt(1 - y * y))) for _, y in line_y]
+    guides = geometry.cylinder_guides(rect, line_x, sag_flat, line_y, sag_cyl)
+    assert len(guides) == 6
+    # 前四条是沿管轴 x 的全长母线，覆盖 [-5, +5]
+    for ruling in guides[:4]:
+        assert ruling[0][0] == pytest.approx(-5.0) and ruling[-1][0] == pytest.approx(5.0)
+    # 球面与平面不生成柱面母线
+    assert geometry.cylinder_guides(rect, line_x, sag_flat, line_y, sag_flat) == []
+    assert geometry.cylinder_guides(rect, line_x, [x * x / 100.0 for x, _ in line_x], line_y, sag_cyl) == []
+
+    ann = geometry.object_outline({
+        "type": "AnnularVolume",
+        "params": [
+            {"name": "Z Length", "value": 10.0},
+            {"name": "Front X Min", "value": 1.0}, {"name": "Front Y Min", "value": 1.0},
+            {"name": "Front X Max", "value": 2.0}, {"name": "Front Y Max", "value": 2.0},
+        ],
+    })
+    assert ann is not None and ann["closed"] and len(ann["edges"]) == 12 and len(ann["section"]) == 2

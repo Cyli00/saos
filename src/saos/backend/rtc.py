@@ -2173,6 +2173,9 @@ class RtcBackend(Backend):
             grid = geometry.polar_points(geometry.extent(ap))
             sags = geometry.fill_beyond(grid, [self.sag(item["index"], x, y) for x, y in grid], clear)
             item.update(sd=geometry.extent(ap), ap=ap, sags=geometry.fill_outside(grid, sags, ap))
+            if ap["shape"] != "circle" or ap["dx"] != 0.0 or ap["dy"] != 0.0:
+                ap_grid = geometry.aperture_points(ap)
+                item["ap_sags"] = [self.sag(item["index"], x, y) for x, y in ap_grid]
         return items
 
     def interference(self) -> dict[str, Any]:
@@ -2222,11 +2225,16 @@ class RtcBackend(Backend):
                 lines = {"profile_y": [(x_at, y_lo + (y_hi - y_lo) * k / 20) for k in range(21)],
                          "profile_x": [(x_lo + (x_hi - x_lo) * k / 20, y_at) for k in range(21)],
                          "rim": geometry.outline(ap, 32)}
+                sags_map = {}
                 for key, points in lines.items():
                     sags = [self.sag(i, x, y) for x, y in points]
+                    sags_map[key] = sags
                     if any(v is None for v in sags):
                         errors.setdefault("sag", f"no sag on surface {i}; drawn flat")
                     item[key] = [(rotation @ [x, y, v or 0.0] + off).tolist() for (x, y), v in zip(points, sags)]
+                guides = geometry.cylinder_guides(ap, lines["profile_x"], sags_map["profile_x"], lines["profile_y"], sags_map["profile_y"])
+                if guides:
+                    item["guides"] = [[(rotation @ [x, y, self.sag(i, x, y) or 0.0] + off).tolist() for x, y in line] for line in guides]
                 masks = geometry.obscuration_paths(self._aperture_spec(surface), sd)
                 if any(masks.values()):
                     item["obscuration"] = {key: [[(rotation @ [x, y, self.sag(i, x, y) or 0.0] + off).tolist() for x, y in line]

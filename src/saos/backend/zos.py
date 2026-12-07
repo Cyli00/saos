@@ -2197,6 +2197,9 @@ class ZosBackend(Backend):
             grid = geometry.polar_points(geometry.extent(ap))
             sags = geometry.fill_beyond(grid, [self._sag(i, x, y) for x, y in grid], clear)
             item.update(sd=geometry.extent(ap), ap=ap, sags=geometry.fill_outside(grid, sags, ap))
+            if ap["shape"] != "circle" or ap["dx"] != 0.0 or ap["dy"] != 0.0:
+                ap_grid = geometry.aperture_points(ap)
+                item["ap_sags"] = [self._sag(i, x, y) for x, y in ap_grid]
         return items
 
     @staticmethod
@@ -2273,6 +2276,9 @@ class ZosBackend(Backend):
                 item["profile_y"] = [apply(tf, (x, y, s or 0.0)) for (x, y), s in zip(line_y, sag_y)]
                 item["profile_x"] = [apply(tf, (x, y, s or 0.0)) for (x, y), s in zip(line_x, sag_x)]
                 item["rim"] = [apply(tf, (x, y, s or 0.0)) for (x, y), s in zip(rim, sag_rim)]
+                guides = geometry.cylinder_guides(ap, line_x, sag_x, line_y, sag_y)
+                if guides:
+                    item["guides"] = [[apply(tf, (x, y, self._sag(i, x, y) or 0.0)) for x, y in line] for line in guides]
                 masks = geometry.obscuration_paths(self._aperture_dict(row), sd)
                 if any(masks.values()):
                     item["obscuration"] = {key: [[apply(tf, (x, y, self._sag(i, x, y) or 0.0)) for x, y in line]

@@ -109,6 +109,11 @@ TEXT: dict[str, tuple[str, str]] = {
         "without a mounting allowance. Set the lens faces' mechanical semi-diameters (lens set --param mech_semi_diameter) per table 17-1 "
         "of 李晓彤's textbook so the check sees the real parts; an allowance added after optimising can leave a positive lens without edge.",
     ),
+    "w.implicit_non_circular": (
+        "非旋转对称面或用户孔径面没有显式矩形/椭圆/圆形孔径（面 {list}）：交叠检查和布局按半口径的圆处理，可能漏报或误报，也看不出柱面管壁等非圆零件的实际外形；请给这些面设显式孔径。",
+        "Non-rotational or user-aperture surfaces have no explicit rectangular/elliptical/circular aperture (surfaces {list}): "
+        "the interference check and layout fall back to a semi-diameter circle, which can miss or over-report clashes and hide non-circular outlines; set explicit apertures on these surfaces.",
+    ),
     "w.thin_edge": (
         "第 {a}–{b} 面之间的玻璃在外缘附近最薄 {min}（离轴 {r} 处，外径 {d}），低于表 17-2（李晓彤）正透镜最小边厚 {need}。",
         "The glass between surfaces {a} and {b} is thinnest near its edge, {min} ({r} from the axis, outer diameter {d}), below the "
@@ -406,6 +411,10 @@ def checks(desc: dict[str, Any], notes: dict[str, Any] | None = None, recorded: 
                                 "c1": o["comments"][0] or "-", "c2": o["comments"][1] or "-", "n": o["points"], "cfg": cfg(o)}))
     if clash.get("edges_from_clear"):
         out.append(("edges_from_clear", {}))
+    if clash.get("implicit_non_circular"):
+        labels = [f"{item['surface']} ({item['type']})" if item.get("type") else str(item["surface"])
+                  for item in clash["implicit_non_circular"]]
+        out.append(("implicit_non_circular", {"list": ", ".join(labels)}))
     if str(desc.get("lens_units", "")).lower().startswith("millimet"):
         for c in clash.get("clearances") or []:
             need = _min_glass(c)

@@ -838,12 +838,15 @@ const CAMERA0 = { yaw: -0.62, pitch: 0.32, zoom: 1, panX: 0, panY: 0 };
 const camera = { ...CAMERA0 };
 
 function elements(surfaces) {
-
   const out = [];
   for (let i = 0; i < surfaces.length - 1; i++) {
-    const s = surfaces[i], n = surfaces[i + 1];
+    const s = surfaces[i];
     const m = (s.material || "").toUpperCase();
-    if (m && m !== "MIRROR" && s.rim && n.rim) out.push({ front: s, back: n, material: s.material });
+    if (!m || m === "MIRROR" || !s.rim) continue;
+    let j = i + 1;
+    while (j < surfaces.length && !surfaces[j].rim && /coordinate|coordbrk/i.test(surfaces[j].type || "")) j++;
+    const n = surfaces[j];
+    if (n?.rim) out.push({ front: s, back: n, material: s.material });
   }
   return out;
 }
@@ -945,7 +948,8 @@ function toSection(v, sec) {
     const masks = s.obscuration;
     const obscuration = masks && { profile_y: (masks[key] || []).map((p) => p.map(P)),
       profile_x: (masks[other] || []).map((p) => p.map(P)), rim: (masks.rim || []).map((p) => p.map(P)) };
-    return { ...s, vertex: P(s.vertex), profile_y: upward(s[key]?.map(P)), profile_x: s[other]?.map(P), rim: s.rim?.map(P), obscuration };
+    return { ...s, vertex: P(s.vertex), profile_y: upward(s[key]?.map(P)), profile_x: s[other]?.map(P), rim: s.rim?.map(P),
+      guides: s.guides?.map((line) => line.map(P)), obscuration };
   });
   const swap = sec.fan !== "px";
   const rays = v.layout.rays.map((r) => ({ ...r, px: swap ? r.py : r.px, py: swap ? r.px : r.py, points: r.points.map(P), start_dir: r.start_dir && D(r.start_dir) }));
@@ -1110,9 +1114,15 @@ function renderLayout(view) {
       } else {
         line(e.front.rim, true); g.fill(); g.stroke();
         line(e.back.rim, true); g.fill(); g.stroke();
-        [0, 8, 16, 24].forEach((j) => { line([e.front.rim[j], e.back.rim[j]]); g.stroke(); });
+        const rect = e.front.aperture?.shape === "rect" || e.back.aperture?.shape === "rect";
+        (rect ? [4, 12, 20, 28] : [0, 8, 16, 24]).forEach((j) => {
+          if (e.front.rim[j] && e.back.rim[j]) { line([e.front.rim[j], e.back.rim[j]]); g.stroke(); }
+        });
         g.globalAlpha = 0.55; g.lineWidth = 0.9;
-        [e.front, e.back].forEach((s) => { line(s.profile_y); g.stroke(); line(s.profile_x); g.stroke(); });
+        [e.front, e.back].forEach((s) => {
+          line(s.profile_y); g.stroke(); line(s.profile_x); g.stroke();
+          (s.guides || []).forEach((pts) => { line(pts); g.stroke(); });
+        });
         g.globalAlpha = 1;
       }
 
@@ -1153,7 +1163,12 @@ function renderLayout(view) {
     surfs.forEach((s) => {
       if ((s.material || "").toUpperCase() !== "MIRROR" || !s.profile_y) return;
       g.strokeStyle = "#c8ccd4"; g.lineWidth = 2.4; line(s.profile_y); g.stroke();
-      if (dim === "3d" && s.rim) { g.lineWidth = 1; line(s.rim, true); g.stroke(); }
+      if (dim === "3d" && s.rim) {
+        g.lineWidth = 1; line(s.rim, true); g.stroke();
+        g.globalAlpha = 0.65;
+        (s.guides || []).forEach((pts) => { line(pts); g.stroke(); });
+        g.globalAlpha = 1;
+      }
     });
 
     g.save();

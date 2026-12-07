@@ -5,6 +5,7 @@ from typing import Any
 
 RINGS = 4
 SPOKES = 16
+RECT_GRID = 7
 TOL = 1e-4
 
 
@@ -19,7 +20,10 @@ def aperture(spec: dict[str, Any] | None, sd: float) -> dict[str, Any]:
     if "CircularAperture" in kind and spec.get("MaximumRadius"):
         r = float(spec["MaximumRadius"])
         return {"shape": "circle", "hx": r, "hy": r, "dx": dx, "dy": dy, "rmin": 0.0, "explicit": True}
-    return {"shape": "circle", "hx": sd, "hy": sd, "dx": 0.0, "dy": 0.0, "rmin": 0.0, "explicit": False}
+    out: dict[str, Any] = {"shape": "circle", "hx": sd, "hy": sd, "dx": 0.0, "dy": 0.0, "rmin": 0.0, "explicit": False}
+    if "UserAperture" in kind:
+        out["unsupported"] = kind
+    return out
 
 
 def obscuration_paths(spec: dict[str, Any] | None, sd: float) -> dict[str, list]:
@@ -111,6 +115,17 @@ def inside(ap: dict[str, Any], x: float, y: float) -> bool:
 
 
 def outline(ap: dict[str, Any], n: int = 32) -> list[tuple[float, float]]:
+    if ap["shape"] == "rect" and n >= 8 and n % 8 == 0:
+        dx, dy, hx, hy = ap["dx"], ap["dy"], ap["hx"], ap["hy"]
+        m = n // 8
+        corners = [(dx + hx, dy), (dx + hx, dy + hy), (dx - hx, dy + hy), (dx - hx, dy - hy), (dx + hx, dy - hy), (dx + hx, dy)]
+        steps = (m, 2 * m, 2 * m, 2 * m, m)
+        out = [corners[0]]
+        for a, b, count in zip(corners, corners[1:], steps):
+            for k in range(1, count + 1):
+                t = k / count
+                out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+        return out
     out = []
     for k in range(n + 1):
         a = 2 * math.pi * k / n
@@ -121,6 +136,62 @@ def outline(ap: dict[str, Any], n: int = 32) -> list[tuple[float, float]]:
         else:
             out.append((ap["dx"] + ap["hx"] * c, ap["dy"] + ap["hy"] * sn))
     return out
+
+
+def cylinder_guides(ap: dict[str, Any], line_x: list[tuple[float, float]], sag_x: list[float | None],
+                    line_y: list[tuple[float, float]], sag_y: list[float | None]) -> list[list[tuple[float, float]]]:
+    """柱面（一轴平直、另一轴弯曲）的轴向母线与横向弧线（局部 xy），用于 3D 布局显示管壁长度。
+    Axial rulings and cross-section arcs in local (x, y) for cylindrical surfaces, so 3D layouts show tube length."""
+    if any(v is None for v in sag_x) or any(v is None for v in sag_y) or len(line_x) < 3 or len(line_y) < 3:
+        return []
+    span_x = abs(line_x[-1][0] - line_x[0][0])
+    span_y = abs(line_y[-1][1] - line_y[0][1])
+    if span_x <= 0 or span_y <= 0:
+        return []
+    dev_x = max(abs(v - sag_x[0]) for v in sag_x)
+    dev_y = max(abs(v - sag_y[0]) for v in sag_y)
+    if dev_x <= 1e-6 * span_x and dev_y > 1e-3 * span_y:
+        axis = "x"
+    elif dev_y <= 1e-6 * span_y and dev_x > 1e-3 * span_x:
+        axis = "y"
+    else:
+        return []
+    dx, dy, hx, hy = ap["dx"], ap["dy"], ap["hx"], ap["hy"]
+    rect = ap["shape"] == "rect"
+
+    def span_along(coord: float, along: str) -> tuple[float, float] | None:
+        center_a, half_a = (dx, hx) if along == "x" else (dy, hy)
+        center_c, half_c = (dy, hy) if along == "x" else (dx, hx)
+        if half_a <= 0 or half_c <= 0:
+            return None
+        u = (coord - center_c) / half_c
+        if abs(u) >= 1.0 - 1e-9 and not rect:
+            return None
+        half = half_a if rect else half_a * math.sqrt(max(0.0, 1.0 - u * u))
+        return (center_a - half, center_a + half) if half > 0 else None
+
+    guides: list[list[tuple[float, float]]] = []
+    cross = "y" if axis == "x" else "x"
+    c_center, c_half = (dy, hy) if cross == "y" else (dx, hx)
+    a_center, a_half = (dx, hx) if axis == "x" else (dy, hy)
+    ruling_fracs = (-0.67, -0.33, 0.33, 0.67) if rect else (-0.8, -0.45, 0.45, 0.8)
+    for frac in ruling_fracs:
+        coord = c_center + frac * c_half
+        rng = span_along(coord, axis)
+        if rng is None:
+            continue
+        lo, hi = rng
+        pts = [(lo + (hi - lo) * k / 4, coord) if axis == "x" else (coord, lo + (hi - lo) * k / 4) for k in range(5)]
+        guides.append(pts)
+    for frac in (-0.5, 0.5):
+        coord = a_center + frac * a_half
+        rng = span_along(coord, cross)
+        if rng is None:
+            continue
+        lo, hi = rng
+        pts = [(coord, lo + (hi - lo) * k / 12) if axis == "x" else (lo + (hi - lo) * k / 12, coord) for k in range(13)]
+        guides.append(pts)
+    return guides
 
 
 def chord(ap: dict[str, Any], axis: str) -> tuple[float, float, float]:
@@ -168,9 +239,39 @@ def _to_local(s: dict[str, Any], p: tuple[float, float, float]) -> tuple[float, 
 
 
 def _sag_at(s: dict[str, Any], x: float, y: float) -> float | None:
+    ap = s.get("ap")
+    if ap is not None and not inside(ap, x, y):
+        return None
+    ap_sags = s.get("ap_sags")
+    if ap is not None and ap_sags and None not in ap_sags:
+        dx, dy, hx, hy = ap["dx"], ap["dy"], ap["hx"], ap["hy"]
+        if ap["shape"] == "rect" and len(ap_sags) == RECT_GRID * RECT_GRID and hx > 0 and hy > 0:
+            u = min(max((x - (dx - hx)) / (2.0 * hx), 0.0), 1.0) * (RECT_GRID - 1)
+            v = min(max((y - (dy - hy)) / (2.0 * hy), 0.0), 1.0) * (RECT_GRID - 1)
+            iu, iv = min(int(u), RECT_GRID - 2), min(int(v), RECT_GRID - 2)
+            fu, fv = u - iu, v - iv
+            g00, g01 = ap_sags[iu * RECT_GRID + iv], ap_sags[iu * RECT_GRID + iv + 1]
+            g10, g11 = ap_sags[(iu + 1) * RECT_GRID + iv], ap_sags[(iu + 1) * RECT_GRID + iv + 1]
+            return (g00 * (1 - fv) + g01 * fv) * (1 - fu) + (g10 * (1 - fv) + g11 * fv) * fu
+        if ap["shape"] in ("ellipse", "circle") and len(ap_sags) == 1 + RINGS * SPOKES and hx > 0 and hy > 0:
+            nx, ny = (x - dx) / hx, (y - dy) / hy
+            r = math.hypot(nx, ny)
+            u = min(r, 1.0) * RINGS
+            k = min(int(u), RINGS - 1)
+            fr = u - k
+            ang = (math.atan2(ny, nx) % (2 * math.pi)) / (2 * math.pi) * SPOKES
+            m = int(ang) % SPOKES
+            ft = ang - int(ang)
+
+            def ap_ring(kk: int, mm: int) -> float:
+                return ap_sags[0] if kk == 0 else ap_sags[1 + (kk - 1) * SPOKES + mm % SPOKES]
+
+            inner = ap_ring(k, m) * (1 - ft) + ap_ring(k, m + 1) * ft
+            outer = ap_ring(k + 1, m) * (1 - ft) + ap_ring(k + 1, m + 1) * ft
+            return inner * (1 - fr) + outer * fr
     sd, sags = s["sd"], s["sags"]
     r = math.hypot(x, y)
-    if r > sd * (1 + 1e-9) or ("ap" in s and not inside(s["ap"], x, y)):
+    if r > sd * (1 + 1e-9):
         return None
     u = min(r / sd, 1.0) * RINGS
     k = min(int(u), RINGS - 1)
@@ -187,10 +288,35 @@ def _sag_at(s: dict[str, Any], x: float, y: float) -> float | None:
     return inner * (1 - fr) + outer * fr
 
 
+def aperture_points(ap: dict[str, Any]) -> list[tuple[float, float]]:
+    dx, dy, hx, hy = ap["dx"], ap["dy"], ap["hx"], ap["hy"]
+    if ap["shape"] == "rect":
+        steps = [-1.0 + 2.0 * k / (RECT_GRID - 1) for k in range(RECT_GRID)]
+        return [(dx + u * hx, dy + v * hy) for u in steps for v in steps]
+    out = [(dx, dy)]
+    for k in range(1, RINGS + 1):
+        f = k / RINGS
+        out += [(dx + f * hx * math.cos(2 * math.pi * m / SPOKES), dy + f * hy * math.sin(2 * math.pi * m / SPOKES)) for m in range(SPOKES)]
+    return out
+
+
 def _points(s: dict[str, Any]) -> list[tuple[float, float, float]]:
     if "global" not in s:
         ap = s.get("ap")
-        s["global"] = [_to_global(s, x, y, z) for (x, y), z in zip(polar_points(s["sd"]), s["sags"]) if ap is None or inside(ap, x, y)]
+        ap_sags = s.get("ap_sags")
+        if ap is not None and ap_sags and None not in ap_sags:
+            s["global"] = [_to_global(s, x, y, z) for (x, y), z in zip(aperture_points(ap), ap_sags)]
+        elif ap is None or (ap["shape"] == "circle" and ap["dx"] == 0.0 and ap["dy"] == 0.0 and ap["rmin"] == 0.0 and abs(ap["hx"] - s["sd"]) <= 1e-9):
+            s["global"] = [_to_global(s, x, y, z) for (x, y), z in zip(polar_points(s["sd"]), s["sags"]) if ap is None or inside(ap, x, y)]
+        else:
+            pts = []
+            for x, y in aperture_points(ap):
+                if not inside(ap, x, y):
+                    continue
+                z = _sag_at(s, x, y)
+                if z is not None:
+                    pts.append(_to_global(s, x, y, z))
+            s["global"] = pts
     return s["global"]
 
 
@@ -201,7 +327,9 @@ def _signed(s: dict[str, Any], p: tuple[float, float, float]) -> float | None:
 
 
 def _near(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    reach = a["sd"] + b["sd"] + max(map(abs, a["sags"])) + max(map(abs, b["sags"])) + TOL
+    sa = a.get("ap_sags") if a.get("ap_sags") and None not in a["ap_sags"] else a["sags"]
+    sb = b.get("ap_sags") if b.get("ap_sags") and None not in b["ap_sags"] else b["sags"]
+    reach = a["sd"] + b["sd"] + max(map(abs, sa)) + max(map(abs, sb)) + TOL
     return math.dist(a["off"], b["off"]) <= reach
 
 
@@ -312,6 +440,8 @@ def clearances(surfaces: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def summary(clash: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"crossings": clash.get("crossings") or [], "overlaps": clash.get("overlaps") or [],
                            "edges_from_clear": clash.get("edges_from_clear")}
+    if clash.get("implicit_non_circular"):
+        out["implicit_non_circular"] = clash["implicit_non_circular"]
     for glass, name in ((True, "thinnest_glass"), (False, "smallest_air_gap")):
         rows = [c for c in clash.get("clearances") or [] if bool(c.get("glass")) == glass]
         if rows:
@@ -325,6 +455,7 @@ def merge_configurations(results: list[dict[str, Any]]) -> dict[str, Any]:
     gaps: dict[tuple[int, ...], dict[str, Any]] = {}
     lenses: dict[tuple[int, ...], dict[str, Any]] = {}
     radii: dict[int, float] = {}
+    implicit: dict[int, dict[str, Any]] = {}
     for c, r in enumerate(results, start=1):
         out["crossings"] += [{**x, "configuration": c} for x in r.get("crossings") or []]
         out["overlaps"] += [{**x, "configuration": c} for x in r.get("overlaps") or []]
@@ -339,10 +470,13 @@ def merge_configurations(results: list[dict[str, Any]]) -> dict[str, Any]:
         for idx, rad in (r.get("part_radii") or {}).items():
             k = int(idx)
             radii[k] = max(radii.get(k, 0.0), float(rad))
+        for item in r.get("implicit_non_circular") or []:
+            implicit.setdefault(int(item["surface"]), item)
     out["clearances"] = list(gaps.values())
     out["lenses"] = list(lenses.values())
     out["part_radii"] = radii
     out["edges_from_clear"] = bool(out["lenses"]) and all(e["outer"] <= e["clear"] + TOL for e in out["lenses"])
+    out["implicit_non_circular"] = [implicit[k] for k in sorted(implicit)]
     return out
 
 
@@ -362,6 +496,20 @@ def object_outline(item: dict[str, Any]) -> dict[str, Any] | None:
         rf, length, rb = p.get("front r", 0.0), p.get("z length", 0.0), p.get("back r", p.get("front r", 0.0))
         edges = [_nsc_circle(rf, 0.0), _nsc_circle(rb, length)] + [[[rf * c, rf * s, 0.0], [rb * c, rb * s, length]] for c, s in ((1, 0), (0, 1), (-1, 0), (0, -1))]
         section = [[[0.0, -rf, 0.0], [0.0, rf, 0.0], [0.0, rb, length], [0.0, -rb, length], [0.0, -rf, 0.0]]]
+        return {"edges": edges, "section": section, "closed": True}
+    if t == "AnnularVolume":
+        length = p.get("z length", 0.0)
+        fx_max, fy_max = p.get("front x max", 0.0), p.get("front y max", 0.0)
+        rx_max, ry_max = p.get("rear x max", fx_max), p.get("rear y max", fy_max)
+        fx_min, fy_min = p.get("front x min", 0.0), p.get("front y min", 0.0)
+        rx_min, ry_min = p.get("rear x min", fx_min), p.get("rear y min", fy_min)
+        edges = ([_nsc_circle(fx_max, 0.0, ry=fy_max), _nsc_circle(rx_max, length, ry=ry_max)]
+                 + [[[fx_max * c, fy_max * s, 0.0], [rx_max * c, ry_max * s, length]] for c, s in ((1, 0), (0, 1), (-1, 0), (0, -1))])
+        section = [[[0.0, -fy_max, 0.0], [0.0, fy_max, 0.0], [0.0, ry_max, length], [0.0, -ry_max, length], [0.0, -fy_max, 0.0]]]
+        if fx_min > 0 or fy_min > 0 or rx_min > 0 or ry_min > 0:
+            edges += ([_nsc_circle(fx_min, 0.0, ry=fy_min), _nsc_circle(rx_min, length, ry=ry_min)]
+                      + [[[fx_min * c, fy_min * s, 0.0], [rx_min * c, ry_min * s, length]] for c, s in ((1, 0), (0, 1), (-1, 0), (0, -1))])
+            section.append([[0.0, -fy_min, 0.0], [0.0, fy_min, 0.0], [0.0, ry_min, length], [0.0, -ry_min, length], [0.0, -fy_min, 0.0]])
         return {"edges": edges, "section": section, "closed": True}
     if t in ("RectangularVolume", "DetectorVolume"):
         if t == "DetectorVolume":
@@ -572,14 +720,33 @@ def undefined_surfaces(rows: list[dict[str, Any]], param: Any, radii: dict[int, 
     return out
 
 
+def _implicit_non_circular(surfaces: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for s in surfaces:
+        if not s.get("boundary"):
+            continue
+        ap = s.get("ap") or {}
+        if ap.get("unsupported"):
+            out.append({"surface": int(s["index"]), "type": str(s.get("type", "")), "comment": str(s.get("comment", "")),
+                        "reason": "user_aperture"})
+            continue
+        kind = _kind(s.get("type"))
+        if not ap.get("explicit") and not rotational(kind) and "PARAXIAL" not in kind and "IDEAL" not in kind:
+            out.append({"surface": int(s["index"]), "type": str(s.get("type", "")), "comment": str(s.get("comment", "")),
+                        "reason": "non_rotational"})
+    return out
+
+
 def interference(surfaces: list[dict[str, Any]]) -> dict[str, Any]:
     mark_boundaries(surfaces)
-    usable = [s for s in surfaces if s.get("sd") and s.get("rot") and s.get("sags") and None not in s["sags"]]
+    usable = [s for s in surfaces if s.get("sd") and s.get("rot")
+              and ((s.get("ap_sags") and None not in s["ap_sags"]) or (s.get("sags") and None not in s["sags"]))]
     lenses = [{"surfaces": [f["index"], b["index"]], "clear": max(f.get("clear", f["sd"]), b.get("clear", b["sd"])), "outer": max(f["sd"], b["sd"])}
               for f, b in elements(usable)]
     return {"crossings": crossings(usable), "overlaps": overlaps(usable), "clearances": clearances(usable), "lenses": lenses,
             "part_radii": {int(s["index"]): float(s["sd"]) for s in usable},
-            "edges_from_clear": bool(lenses) and all(e["outer"] <= e["clear"] + TOL for e in lenses), "tolerance": TOL}
+            "edges_from_clear": bool(lenses) and all(e["outer"] <= e["clear"] + TOL for e in lenses),
+            "implicit_non_circular": _implicit_non_circular(usable), "tolerance": TOL}
 
 
 def parts_clash(backend: Any, clash: dict[str, Any] | None = None) -> dict[str, Any] | None:
