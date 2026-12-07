@@ -96,10 +96,16 @@ def test_patent_source_files_stay_out_of_the_repository():
     assert tracked == [], f"专利 .seq 原文件的出处与再分发条款未核实，只留在本地；版本库只放 index.jsonl：{tracked[:5]}"
 
 
-def test_todo_items_are_structured():
+TODO_PRIORITIES = ("P0", "P1", "P2", "P3")
+
+
+def test_todo_items_are_structured_and_sorted_by_priority():
     items = json.loads((ROOT / "todo.json").read_text(encoding="utf-8"))["items"]
     ids = [item["id"] for item in items]
     assert len(ids) == len(set(ids)) and all(isinstance(i, int) for i in ids)
-    bad = [item["id"] for item in items if set(item) - {"id", "area", "topic", "detail", "subitems"}
-           or item.get("area") not in ("saos", "rtc") or not str(item.get("detail") or "").strip()]
-    assert bad == [], f"todo.json 每条要有 id、area（saos/rtc）和 detail：{bad}"
+    bad = [item["id"] for item in items if set(item) - {"id", "priority", "area", "topic", "detail", "subitems"}
+           or item.get("priority") not in TODO_PRIORITIES or item.get("area") not in ("saos", "rtc")
+           or not str(item.get("detail") or "").strip()]
+    assert bad == [], f"todo.json 每条要有 id、priority（P0–P3）、area（saos/rtc）和 detail：{bad}"
+    ranks = [TODO_PRIORITIES.index(item["priority"]) for item in items]
+    assert ranks == sorted(ranks), "todo.json 按 priority 从 P0 到 P3 排列"
