@@ -1,13 +1,130 @@
-"""一次同时施加全部公差的蒙特卡洛分析，重放 TDE 中按顺序生效的 SEED 和 STAT。"""
-
 from dataclasses import dataclass
 import math
 
 import numpy as np
 from scipy.special import ndtr, ndtri
 
+from .. import kernel
+from ..analysis.sampling import field_xy
+from ..material.types import Model
 from . import engine
-from .criteria import Criterion, RayFailure
+from .criteria import Criterion, RayFailure, _pupil as _crit_pupil
+
+_MC_OP = {"TRAD": 0, "TCUR": 1, "TCON": 2, "TTHI": 3, "TIND": 4, "TABB": 5, "TPAR": 6, "TSDI": 7}
+_MC_CRIT = {"wavefront": 0, "spot": 1, "spot_x": 2, "spot_y": 3}
+_MC_AP = {"EPD": 0, "FNO": 1, "FLOA": 2}
+
+
+def _try_native_mc(lens, entries, criterion, compensation, deviations, nominal_focus_err):
+    native = kernel._NATIVE
+    if native is None or compensation not in ("none", "paraxial"):
+        return None
+    if criterion.kind not in _MC_CRIT or lens.units.upper() != "MM":
+        return None
+    if lens.num_configs != 1 or lens.field_type != "ANGLE" or lens.aperture_type not in _MC_AP:
+        return None
+    if lens.ray_aiming != 0 or lens.afocal_unit or np.any(lens.vignetting) or lens.apodization != "Uniform":
+        return None
+    if any(s.solves or s.has_pose for s in lens.surfaces):
+        return None
+    if any(s.type.upper() not in ("STANDARD", "EVENASPH") for s in lens.surfaces):
+        return None
+    source = criterion._source(lens)
+    view = source.lens_view()
+    primary = source.system(view.primary_wave)
+    if primary.has_pose or any(it.reflect for it in primary.items) or primary.stop is None:
+        return None
+    items = primary.items
+    surf_to_item = {it.index: k for k, it in enumerate(items)}
+    tol_spec = []
+    for _, row, _, _ in entries:
+        if row.op not in _MC_OP:
+            return None
+        op_id = _MC_OP[row.op]
+        if row.int1 not in surf_to_item:
+            return None
+        s1 = surf_to_item[row.int1]
+        if row.op == "TRAD":
+            if row.int2 not in (0, 1):
+                return None
+            tol_spec.append((op_id, s1, -1, row.int2))
+        elif row.op == "TTHI":
+            s2 = surf_to_item.get(row.int2, -1) if row.int2 != 0 else -1
+            if row.int2 != 0 and s2 < 0:
+                return None
+            tol_spec.append((op_id, s1, s2, 0))
+        elif row.op in ("TIND", "TABB"):
+            if not isinstance(items[s1].surface.material, Model):
+                return None
+            tol_spec.append((op_id, s1, -1, 0))
+        elif row.op == "TPAR":
+            if not 1 <= row.int2 <= 8 or items[s1].type != "EVENASPH":
+                return None
+            tol_spec.append((op_id, s1, -1, row.int2))
+        else:
+            tol_spec.append((op_id, s1, -1, 0))
+
+    W = len(view.active_wavelengths)
+    systems = [source.system(w) for w in range(1, W + 1)]
+    packed = primary.packed()
+    if isinstance(packed.P, tuple):
+        return None
+    weights = np.array([w for _, _, w in view.fields], dtype=np.float64)
+    if min(weights) < 0 or sum(weights) <= 0:
+        return None
+    field_fw = weights / sum(weights)
+    sx, sy = primary._field_scale()
+    field_dir = []
+    for i in range(1, len(view.fields) + 1):
+        hx, hy = field_xy(primary, i)
+        fx = math.tan(math.radians(hx * sx))
+        fy = math.tan(math.radians(hy * sy))
+        inv = 1.0 / math.sqrt(fx * fx + fy * fy + 1.0)
+        field_dir.extend((fx * inv, fy * inv, inv))
+    pup_x, pup_y, pup_w = _crit_pupil(criterion.sampling)
+    wave_um = np.array([w for w, _ in view.active_wavelengths], dtype=np.float64)
+    wave_weight = np.array([wt for _, wt in view.active_wavelengths], dtype=np.float64)
+    spec = {
+        "runs": int(deviations.shape[0]),
+        "n_tols": len(tol_spec),
+        "S": len(items),
+        "W": W,
+        "F": len(view.fields),
+        "primary_wave": view.primary_wave - 1,
+        "stop_idx": int(primary.stop),
+        "ap_type": _MC_AP[view.aperture_type],
+        "ap_value": float(view.aperture_value),
+        "crit_kind": _MC_CRIT[criterion.kind],
+        "comp_paraxial": 1 if compensation == "paraxial" else 0,
+        "nominal_focus_err": float(nominal_focus_err or 0.0),
+        "field_max": float(max((math.hypot(x, y) for x, y, _ in view.fields), default=0.0)),
+        "wave_um": np.ascontiguousarray(wave_um, dtype=np.float64),
+        "wave_mm": np.ascontiguousarray(wave_um * 1e-3, dtype=np.float64),
+        "wave_weight": np.ascontiguousarray(wave_weight, dtype=np.float64),
+        "n0": np.ascontiguousarray([s.n_before(0) for s in systems], dtype=np.float64),
+        "mode": np.ascontiguousarray(packed.mode, dtype=np.int64),
+        "base_P": np.ascontiguousarray(packed.P, dtype=np.float64),
+        "base_AP": np.ascontiguousarray(packed.AP, dtype=np.float64),
+        "base_thick": np.ascontiguousarray([it.thickness for it in items], dtype=np.float64),
+        "base_semi": np.ascontiguousarray([it.semi for it in items], dtype=np.float64),
+        "mirror": np.ascontiguousarray(packed.mirror, dtype=np.uint8),
+        "sign": np.ascontiguousarray(packed.sign, dtype=np.float64),
+        "index": np.ascontiguousarray(packed.index, dtype=np.int64),
+        "base_nafter": np.ascontiguousarray([[it.n_after for it in s.items] for s in systems], dtype=np.float64),
+        "is_model": np.ascontiguousarray([1 if isinstance(it.surface.material, Model) else 0 for it in items], dtype=np.uint8),
+        "base_nd": np.ascontiguousarray([it.surface.material.nd if isinstance(it.surface.material, Model) else 1.0 for it in items], dtype=np.float64),
+        "base_vd": np.ascontiguousarray([it.surface.material.vd if isinstance(it.surface.material, Model) else 0.0 for it in items], dtype=np.float64),
+        "base_dpgf": np.ascontiguousarray([it.surface.material.dpgf if isinstance(it.surface.material, Model) else 0.0 for it in items], dtype=np.float64),
+        "tol_spec": np.ascontiguousarray(tol_spec, dtype=np.int64) if tol_spec else np.empty((0, 4), dtype=np.int64),
+        "deviations": np.ascontiguousarray(deviations, dtype=np.float64),
+        "field_fw": np.ascontiguousarray(field_fw, dtype=np.float64),
+        "field_dir": np.ascontiguousarray(field_dir, dtype=np.float64),
+        "n_pupil": len(pup_x),
+        "pup_x": np.ascontiguousarray(pup_x, dtype=np.float64),
+        "pup_y": np.ascontiguousarray(pup_y, dtype=np.float64),
+        "pup_w": np.ascontiguousarray(pup_w, dtype=np.float64),
+    }
+    return native.mc_batch(spec)
 
 
 @dataclass(frozen=True)
@@ -22,7 +139,6 @@ class Statistics:
 
 
 def statistics(values, *, higher_is_better=False):
-    """原生报告舍弃无法追迹的试样；试样序号从 1 起，标准差分母为有效试样数。"""
     values = np.asarray(values, dtype=float)
     if values.ndim != 1:
         raise ValueError("expected a vector of trial values")
@@ -59,7 +175,6 @@ def _draw(rng, minimum, maximum, distribution, sigma, size=None):
 
 @dataclass(frozen=True)
 class MonteCarlo:
-    """偏差列按 TDE 原始行号排列。values、compensators 和 deviations 各行为同一试样。"""
 
     nominal: float
     row_indices: tuple
@@ -72,13 +187,6 @@ class MonteCarlo:
 
 def monte_carlo(lens, runs, *, rows=None, criterion=None, compensation="paraxial", distribution="normal",
                 sigma=2., seed=None, cycles=5):
-    """逐个试样扰动、补偿、追迹。非零 SEED 从所在行起重置随机序列，并随试样编号递增。
-
-    正态分布截断于给定上下限，抛物线分布在两端的概率较大。用户给定的 seed
-    控制第一个 SEED 前的区段。无法追迹的试样保留为 NaN，可以按行检查其输入偏差。
-    coefficients 按原始行号保存每个试样的实际 Zernike 面形系数；TEXI、TEZI 的偏差
-    列分别报告单项系数的幅度上限和总 RMS，与原生数据查看器一致。
-    """
     if not isinstance(runs, int) or isinstance(runs, bool) or runs < 1:
         raise ValueError("runs must be a positive integer")
     if seed is not None and (not isinstance(seed, int) or isinstance(seed, bool) or seed < 0):
@@ -91,7 +199,6 @@ def monte_carlo(lens, runs, *, rows=None, criterion=None, compensation="paraxial
     settings = dict(criterion=criterion, compensation=compensation, controls=controls, cycles=cycles, absolute_compensators=True)
     if compensation == "paraxial":
         settings["reference"] = engine.focus_error(lens)
-    nominal, shifts, settings["optimized_nominal"] = engine.evaluate(lens, **settings)
     reset = [(i, r.int1) for i, r in enumerate(table) if r.op == "SEED" and not r.ignored]
     if any(s < 0 for _, s in reset):
         raise ValueError("SEED must be non-negative")
@@ -101,10 +208,48 @@ def monte_carlo(lens, runs, *, rows=None, criterion=None, compensation="paraxial
             if not 2 <= row.int3 <= row.int2 <= (37 if row.op == "TEXI" else 231):
                 raise ValueError("invalid Zernike term range")
             coefficients[index] = np.empty((runs, row.int2 - row.int3 + 1))
+
+    can_vec = (not reset and not coefficients
+               and not any(r.op in ("TIRR", "TRLR", "TSDR", "TEDR", "TARR", "TRLX", "TRLY") for _, r, _, _ in entries))
+    if can_vec:
+        for _, _, _, row_distribution in entries:
+            kind, width = row_distribution or (distribution, sigma)
+            if kind == "normal" and width <= 0:
+                raise ValueError("STAT normal truncation must be positive")
+        base_rng = np.random.default_rng(seed)
+        u_mat = base_rng.random((runs, len(entries)))
+        deviations = np.empty((runs, len(entries)))
+        for col, (_, row, _, row_distribution) in enumerate(entries):
+            kind, width = row_distribution or (distribution, sigma)
+            u = u_mat[:, col]
+            if kind == "normal":
+                x = ndtri(ndtr(-width) + u * (ndtr(width) - ndtr(-width))) / width
+            elif kind == "uniform":
+                x = 2.0 * u - 1.0
+            elif kind == "parabolic":
+                x = np.cbrt(2.0 * u - 1.0)
+            else:
+                raise NotImplementedError(f"unsupported Monte Carlo distribution {kind!r}")
+            deviations[:, col] = (row.minimum + row.maximum) / 2.0 + x * (row.maximum - row.minimum) / 2.0
+        dev_with_nom = np.vstack((np.zeros((1, len(entries))), deviations))
+        native_res = _try_native_mc(lens, entries, criterion, compensation, dev_with_nom, settings.get("reference"))
+        if native_res is not None and math.isfinite(float(native_res[0][0])):
+            vals_all, comp_all = native_res
+            nominal = float(vals_all[0])
+            values = np.array(vals_all[1:], dtype=float)
+            n_comp = 1 if compensation == "paraxial" else 0
+            compensators = np.full((runs, n_comp), np.nan)
+            if comp_all is not None and n_comp == 1:
+                compensators[:, 0] = comp_all[1:]
+            return MonteCarlo(nominal, tuple(i for i, *_ in entries), deviations, values, compensators, coefficients,
+                              statistics(values, higher_is_better=criterion.higher_is_better))
+
+    nominal, shifts, settings["optimized_nominal"] = engine.evaluate(lens, **settings)
     deviations = np.empty((runs, len(entries)))
     values = np.full(runs, np.nan)
     compensators = np.full((runs, len(shifts)), np.nan)
     base_rng = np.random.default_rng(seed)
+    all_changes = []
     for trial in range(runs):
         rng = base_rng
         next_reset = 0
@@ -136,10 +281,19 @@ def monte_carlo(lens, runs, *, rows=None, criterion=None, compensation="paraxial
                 else:
                     changes.append((row, value, wave))
             deviations[trial, col] = value
-        try:
-            value, shifts, _ = engine.evaluate(lens, changes, monte_carlo=True, **settings)
-        except RayFailure:
-            continue
-        values[trial], compensators[trial] = value, shifts
+        all_changes.append(changes)
+    native_res = None if coefficients else _try_native_mc(lens, entries, criterion, compensation, deviations, settings.get("reference"))
+    if native_res is not None:
+        vals, comp = native_res
+        values[:] = vals
+        if comp is not None and compensators.shape[1] == 1:
+            compensators[:, 0] = comp
+    else:
+        for trial, changes in enumerate(all_changes):
+            try:
+                value, shifts, _ = engine.evaluate(lens, changes, monte_carlo=True, **settings)
+            except RayFailure:
+                continue
+            values[trial], compensators[trial] = value, shifts
     return MonteCarlo(nominal, tuple(i for i, *_ in entries), deviations, values, compensators, coefficients,
                       statistics(values, higher_is_better=criterion.higher_is_better))
