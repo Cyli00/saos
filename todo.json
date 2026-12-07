@@ -1,13 +1,6 @@
 {
   "items": [
     {
-      "id": 73,
-      "priority": "P0",
-      "area": "rtc",
-      "topic": "原生内核",
-      "detail": "src/rtc/native.py：编译超时（subprocess.TimeoutExpired）和加载失败（ImportError）没有回退到 numba，会让 import rtc.kernel 失败；编译失败不留原因；.so 缓存在包目录，按源码哈希命名而不含 -mcpu=native 的机器信息，只读安装时每个进程都会重编。"
-    },
-    {
       "id": 76,
       "priority": "P0",
       "area": "saos",
