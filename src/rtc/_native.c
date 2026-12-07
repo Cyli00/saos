@@ -693,7 +693,7 @@ static inline void walk_general(
     const SysView *sys, const TanView *tan, int last, int arrive, int stop_on_tir,
     double X, double Y, double Z, double L, double M, double N,
     double *T, double *scratch,
-    int write_out, double *out_ray, double *out_t_ray,
+    int out_mode, double *out_ray, double *out_t_ray,
     double *out_x, double *out_y, int64_t *out_err, int64_t *out_vig
 ) {
     const int S = sys->S;
@@ -747,7 +747,7 @@ static inline void walk_general(
         double t = intersect_eval(kind, row, X, Y, zl, L, M, N);
         if (!isfinite(t)) {
             error = sys->index[k];
-            if (write_out) {
+            if (out_mode == 1) {
                 for (int q = k; q < S; q++) {
                     double *dst = out_ray + (size_t)q * 7;
                     for (int c = 0; c < 7; c++) dst[c] = NAN;
@@ -756,9 +756,14 @@ static inline void walk_general(
                         for (int c = 0; c < P * TANGENT_WIDTH; c++) tdst[c] = NAN;
                     }
                 }
+            } else if (out_mode == 2) {
+                for (int c = 0; c < 7; c++) out_ray[c] = NAN;
+            } else if (out_mode == 3) {
+                int start_q = (k == 0) ? 0 : 7;
+                for (int c = start_q; c < 14; c++) out_ray[c] = NAN;
             }
-            *out_x = write_out ? X : NAN;
-            *out_y = write_out ? Y : NAN;
+            *out_x = out_mode ? X : NAN;
+            *out_y = out_mode ? Y : NAN;
             *out_err = error;
             *out_vig = vig;
             return;
@@ -948,7 +953,7 @@ static inline void walk_general(
             }
         }
         n_cur = n2;
-        if (write_out) {
+        if (out_mode == 1) {
             double sg = sys->sign[k];
             double *dst = out_ray + (size_t)k * 7;
             dst[0] = X; dst[1] = Y; dst[2] = zl;
@@ -969,9 +974,27 @@ static inline void walk_general(
                     oj[6] = tj[6];
                 }
             }
+        } else if (out_mode == 2 && k == last) {
+            double sg = sys->sign[k];
+            out_ray[0] = X; out_ray[1] = Y; out_ray[2] = zl;
+            out_ray[3] = L * sg; out_ray[4] = M * sg; out_ray[5] = N * sg;
+            out_ray[6] = opl;
+        } else if (out_mode == 3) {
+            if (k == 0) {
+                double sg = sys->sign[0];
+                out_ray[0] = X; out_ray[1] = Y; out_ray[2] = zl;
+                out_ray[3] = L * sg; out_ray[4] = M * sg; out_ray[5] = N * sg;
+                out_ray[6] = opl;
+            }
+            if (k == last) {
+                double sg = sys->sign[k];
+                out_ray[7] = X; out_ray[8] = Y; out_ray[9] = zl;
+                out_ray[10] = L * sg; out_ray[11] = M * sg; out_ray[12] = N * sg;
+                out_ray[13] = opl;
+            }
         }
         if (error != 0) {
-            if (write_out) {
+            if (out_mode == 1) {
                 for (int q = k + 1; q < S; q++) {
                     double *dst = out_ray + (size_t)q * 7;
                     for (int c = 0; c < 7; c++) dst[c] = NAN;
@@ -980,6 +1003,10 @@ static inline void walk_general(
                         for (int c = 0; c < P * TANGENT_WIDTH; c++) tdst[c] = NAN;
                     }
                 }
+            } else if (out_mode == 2 && k < last) {
+                for (int c = 0; c < 7; c++) out_ray[c] = NAN;
+            } else if (out_mode == 3 && k < last) {
+                for (int c = 7; c < 14; c++) out_ray[c] = NAN;
             }
             *out_x = X; *out_y = Y; *out_err = error; *out_vig = vig;
             return;
@@ -1954,7 +1981,7 @@ static void trace_chunk(void *vctx, size_t start, size_t end) {
     double stack_scratch[64 * 6];
     double *T = (P <= 64) ? stack_T : (double *)malloc((size_t)P * TANGENT_WIDTH * sizeof(double));
     double *scratch = (P <= 64) ? stack_scratch : (double *)malloc((size_t)P * 6 * sizeof(double));
-    size_t out_stride = (size_t)S * 7;
+    size_t out_stride = (c->out_mode == 1) ? (size_t)S * 7 : (c->out_mode == 2 ? 7 : 14);
     size_t t_stride = (size_t)c->tan.n_slots * P * TANGENT_WIDTH;
     for (size_t i = start; i < end; i++) {
         if (P > 0) {
@@ -1966,7 +1993,7 @@ static void trace_chunk(void *vctx, size_t start, size_t end) {
             c->x0[i], c->y0[i], c->z0[i],
             c->d[i * 3], c->d[i * 3 + 1], c->d[i * 3 + 2],
             T, scratch,
-            1, c->out + i * out_stride, P > 0 ? (c->out_t + i * t_stride) : NULL,
+            c->out_mode, c->out + i * out_stride, P > 0 ? (c->out_t + i * t_stride) : NULL,
             &ox, &oy, &c->err[i], &c->vig[i]
         );
     }

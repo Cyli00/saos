@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from rtc import native
 
 
@@ -180,6 +182,38 @@ def test_native_kernel_parallel_trace_matches_numba_fallback():
         out_py, err_py, vig_py, _ = kernel.trace(packed, x0, y0, z0, d)
     finally:
         kernel._NATIVE = saved
+    assert np.array_equal(err_nat, err_py)
+    assert np.array_equal(vig_nat, vig_py)
+    assert np.allclose(out_nat, out_py, rtol=1e-12, atol=1e-12, equal_nan=True)
+
+
+@pytest.mark.parametrize("out_mode", [1, 2, 3])
+def test_native_kernel_posed_out_modes_match_numba_without_overflow(out_mode):
+    import numpy as np
+    from rtc import kernel
+    from saos.backend.rtc import RtcBackend
+
+    if kernel._NATIVE is None:
+        return
+    backend = RtcBackend(Path("tests/fixtures/cases/folded.zmx"), standalone=True)
+    packed = backend._system(1).packed()
+    assert packed.poses is not None
+    rng = np.random.default_rng(13)
+    n = 1024
+    r = np.sqrt(rng.random(n)) * 4.0
+    th = rng.random(n) * 2 * np.pi
+    x0 = r * np.cos(th)
+    y0 = r * np.sin(th)
+    z0 = np.zeros(n)
+    d = np.tile(np.array([0.0, 0.02, np.sqrt(1 - 0.02**2)]), (n, 1))
+    out_nat, err_nat, vig_nat, _ = kernel.trace(packed, x0, y0, z0, d, out_mode=out_mode)
+    saved = kernel._NATIVE
+    try:
+        kernel._NATIVE = None
+        out_py, err_py, vig_py, _ = kernel.trace(packed, x0, y0, z0, d, out_mode=out_mode)
+    finally:
+        kernel._NATIVE = saved
+    assert out_nat.shape == out_py.shape
     assert np.array_equal(err_nat, err_py)
     assert np.array_equal(vig_nat, vig_py)
     assert np.allclose(out_nat, out_py, rtol=1e-12, atol=1e-12, equal_nan=True)
