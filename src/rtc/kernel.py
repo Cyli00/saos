@@ -1,17 +1,3 @@
-"""numba 编译的序列追迹内核：所有几何光线算法只有这一份单步。
-
-一步做两件事：
-1. 沿直线走到面上，解 F(t) = z(x0+t·l, y0+t·m) − (z0+t·n) = 0；
-2. 切向动量守恒更新方向：n'·d' = n·d + (λ/2π)·∇φ_t + s·N，透射取负根，反射取正根。
-
-基础行描述双锥面、偶次径向和分轴多项式。有扩展面时从同一连续系数区按面取行，求值器同时提供面形、法线及其导数。
-
-每条光线可以带 P 个切向 T[j, :] = ∂(x, y, z, l, m, n, opl)/∂θ_j。种子是设计变量时得到优化雅可比，
-种子是发射位置或斜率时得到瞄准 Newton 的 2×2 雅可比；P = 0 就是普通追迹。
-
-光线丢失（错误码 > 0）或全反射（< 0）之后的各面输出为 NaN；瞄准迭代里全反射按掠射继续，由残差判断。
-"""
-
 from __future__ import annotations
 
 import math
@@ -23,28 +9,26 @@ import numpy as np
 from numba import config as _numba_config
 from numba import njit, prange, set_num_threads
 
-from . import alternate, freeform, grid_surface, grin, grin_integrator, polynomial_normal, ray_matrix, ruled_grating, sampled, surface_series
+from . import alternate, freeform, grid_surface, grin, grin_integrator, native as _native_loader, polynomial_normal, ray_matrix, ruled_grating, sampled, surface_series
 from .surface_layout import ROW
 
-# 求交方式：平面（PARAXIAL、Fresnel）、闭式（STANDARD）、闭式初值加 Newton（EVENASPH）、括号保护 Newton（其余）
+_NATIVE = _native_loader.load()
+_NATIVE_MODES = (PLANE := 0, CONIC := 1, ASPHERE := 2, BRACKET := 3, ANAMORPHIC := 6)
+
 PLANE, CONIC, ASPHERE, BRACKET, EXTRAPOLATED_INTERSECTION, DIFFRACT, ANAMORPHIC, CHEBYSHEV, ALTERNATE, REVERSE_SPHERE, RULED, ZONE_PLATE, ABCD, RETRO, POLYNOMIAL = range(15)
-# 面参数行布局
 CX, KX, CY, KY = 0, 1, 2, 3
-EVEN, XP, YP = 4, 12, 28       # α1..α8、x^1..x^16、y^1..y^16
+EVEN, XP, YP = 4, 12, 28
 FOCAL, ORDER, NTERM, POWER_X, POWER_Y = range(44, 49)
-HAS_EVEN, HAS_XY = 49, 50      # 是否有多项式，没有时跳过循环
-# 切向的 7 列
+HAS_EVEN, HAS_XY = 49, 50
 INDEX_BEFORE, INDEX_AFTER = -grin.WIDTH, -grin.WIDTH-1
 TANGENT = 7
-# 少于这么多条光线时走单线程版本，省去线程池唤醒
 PARALLEL_MIN_RAYS = 256
 
-PARALLEL_LOCK = threading.Lock()  # numba 的 workqueue 线程层不允许多个 Python 线程同时进入并行内核；rtc 里所有 parallel=True 的函数都在它里面调用
+PARALLEL_LOCK = threading.Lock()
 _threads = os.environ.get("RTC_THREADS")
 if _threads:
     set_num_threads(max(1, min(int(_threads), _numba_config.NUMBA_NUM_THREADS)))
 else:
-    # 给用户留两个逻辑核（与 saos 计算约定一致）
     set_num_threads(max(1, _numba_config.NUMBA_NUM_THREADS - 2))
 
 _JIT = dict(cache=True, error_model="numpy", nogil=True)
@@ -52,18 +36,13 @@ _JIT = dict(cache=True, error_model="numpy", nogil=True)
 
 @njit(**_JIT)
 def _max(a, b):
-    # 与 np.maximum 一致：任一为 NaN 时结果为 NaN
     if a != a or b != b:
         return math.nan
     return a if a >= b else b
 
 
-# ---------------------------------------------------------------- 矢高
-
-
 @njit(**_JIT)
 def _sag(row, x, y, series=True):
-    """矢高和梯度。旋转对称时 (2c + z(1+k)c²/S)/(1+S) 化简后就是 c/S，这里保留各向异性的通式。"""
     cx, cy = row[CX], row[CY]
     a = (1.0 + row[KX]) * cx * cx
     b = (1.0 + row[KY]) * cy * cy
@@ -87,7 +66,6 @@ def _sag(row, x, y, series=True):
         for i in range(1, 9):
             alpha = row[EVEN + i - 1]
             if alpha != 0.0:
-                # power = r2^(i−1)
                 z += alpha * power * r2
                 zx += 2.0 * i * alpha * power * x
                 zy += 2.0 * i * alpha * power * y
@@ -117,13 +95,11 @@ def _sag(row, x, y, series=True):
 
 @njit(**_JIT)
 def _hessian(row, x, y, z, zx, zy, series=True):
-    """矢高的二阶导 (zxx, zxy, zyy)：对 z = U/(1+S) 的隐式求导，再加上多项式项。"""
     cx, cy = row[CX], row[CY]
     a = (1.0 + row[KX]) * cx * cx
     b = (1.0 + row[KY]) * cy * cy
     S = math.sqrt(_max(1.0 - a * x * x - b * y * y, 0.0))
     Q = 1.0 + S
-    # 多项式的值和梯度要从 z、zx、zy 里扣掉，二次曲面部分的公式才成立
     pz, px1, py1, pxx, pxy, pyy = _polynomial(row, x, y, series)
     bz, bzx, bzy = z - pz, zx - px1, zy - py1
     if S > 0.0:
@@ -142,13 +118,12 @@ def _hessian(row, x, y, z, zx, zy, series=True):
 
 @njit(**_JIT)
 def _polynomial(row, x, y, series=True):
-    """多项式项的 (z, zx, zy, zxx, zxy, zyy)。"""
     z = zx = zy = zxx = zxy = zyy = 0.0
     if row[HAS_EVEN] != 0.0:
         r2 = x * x + y * y
         f = f1 = f2 = 0.0
-        power = 1.0   # r2^(i−1)
-        lower = 0.0   # r2^(i−2)
+        power = 1.0
+        lower = 0.0
         for i in range(1, 9):
             alpha = row[EVEN + i - 1]
             if alpha != 0.0:
@@ -170,8 +145,8 @@ def _polynomial(row, x, y, series=True):
             zxx, zxy, zyy = zxx + dxx, zxy + dxy, zyy + dyy
             if row[HAS_XY] == 1:
                 return z, zx, zy, zxx, zxy, zyy
-        px = py = 1.0     # x^(i−1)、y^(i−1)
-        qx = qy = 0.0     # x^(i−2)、y^(i−2)
+        px = py = 1.0
+        qx = qy = 0.0
         for i in range(1, 17):
             ax, by = row[XP + i - 1], row[YP + i - 1]
             if ax != 0.0:
@@ -190,7 +165,6 @@ def _polynomial(row, x, y, series=True):
 
 @njit(**_JIT)
 def _sag_derivative(row, col, x, y, z, zx, zy, series=True):
-    """矢高和梯度对参数行第 col 列的偏导 (∂z, ∂zx, ∂zy)。"""
     if series is not None and col >= ROW:
         return surface_series.derivative(row, col, x, y)
     if col >= XP:
@@ -215,7 +189,6 @@ def _sag_derivative(row, col, x, y, z, zx, zy, series=True):
     Q = 1.0 + S
     pz, px1, py1, _, _, _ = _polynomial(row, x, y, series)
     bz, bzx, bzy = z - pz, zx - px1, zy - py1
-    # 对该列求偏导时，U、a、b、2cx、2cy 各自的变化率
     dU = da = db = dcx = dcy = 0.0
     if col == CX:
         dU, da, dcx = x2, 2.0 * (1.0 + row[KX]) * cx, 1.0
@@ -239,12 +212,8 @@ def _sag_derivative(row, col, x, y, z, zx, zy, series=True):
             dy + (2.0 * dcy * y - dz * Sy - bz * dSy - bzy * dS) / Q)
 
 
-# ---------------------------------------------------------------- 求交
-
-
 @njit(**_JIT)
 def _bracket_newton(row, x0, y0, z0, l, m, n, series=True):
-    """从顶点平面出发按几何增长找最近的符号变化建立括号，之后是括号保护的 Newton，最坏也按二分收敛。"""
     if n == 0.0:
         return math.nan
     t = -z0 / n
@@ -304,8 +273,6 @@ def _bracket_newton(row, x0, y0, z0, l, m, n, series=True):
 
 @njit(**_JIT)
 def _conic(c, k, x0, y0, z0, l, m, n):
-    """旋转二次曲面的闭式求交（Spencer & Murty 1962），返回 (t, ok)：错过曲面时 t = NaN、ok 为真；
-    小根落在矢高公式描述不到的另一分支时 ok 为假，由调用方回退到通用算法。"""
     t1 = -z0 / n
     x = x0 + t1 * l
     y = y0 + t1 * m
@@ -340,12 +307,8 @@ def _intersect(mode, row, x0, y0, z0, l, m, n, series=True):
     return _bracket_newton(row, x0, y0, z0, l, m, n, series)
 
 
-# ---------------------------------------------------------------- 孔径
-
-
 @njit(**_JIT)
 def _clipped(ap, x, y):
-    """孔径行：类型码、ap_min、ap_max、dx、dy、浮动孔径半径、平方半径容差。类型码见 rtc.zmx.Surface.aperture_code。"""
     code = int(ap[0])
     if code == 0:
         return False
@@ -376,11 +339,8 @@ def _clipped(ap, x, y):
     if code == 6 or code == 7:
         q = (dx * dx) / (a * a) + (dy * dy) / (b * b) if a != 0.0 and b != 0.0 else math.inf
         return not (q < 1.0) if code == 6 else q <= 1.0
-    r = ap[5]  # 浮动孔径
+    r = ap[5]
     return 0.0 < r * r and r * r < r2
-
-
-# ---------------------------------------------------------------- 单步
 
 
 @njit(inline="always")
@@ -428,11 +388,6 @@ def _grin_arrival(p, controlled, X, Y, Z, L, M, N, T, dn, row,
 
 @njit(**_JIT)
 def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar, lcol, lmult, i, out, out_t, slot):
-    """从第 0 面走到第 last 面。T 是 (P, 7) 的切向，原地更新。
-
-    arrive 为真时在第 last 面只求交，不更新方向（瞄准用）。i ≥ 0 时把每一面的结果写进 out、out_t 的第 i 行。
-    返回 (x, y, 错误码, 渐晕码)。
-    """
     mode, rows, apertures, vz, nafter, mirror, sign, index, n0, lam = system[:10]
     series = True if isinstance(rows, tuple) else None
     P = T.shape[0]
@@ -528,7 +483,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                 out[i, k, 0], out[i, k, 1], out[i, k, 2] = X, Y, zl
                 out[i, k, 3], out[i, k, 4], out[i, k, 5] = L * sign[k], M * sign[k], N * sign[k]
                 out[i, k, 6] = opl
-            # 真机对第 1 面 Chebyshev 矩形外的光线报错误码 2（CHEBYSHV_edge.json）；面在别处时报几未测
             return math.nan, math.nan, 2, vig
         if vig == 0 and apertures[k, 0] != 0.0 and _clipped(apertures[k], X, Y):
             vig = index[k]
@@ -541,7 +495,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
         zs = zx = zy = 0.0
         if not lens and not reverse:
             zs, zx, zy = _sag(row, X, Y, series)
-        # 走到面上的切向。平面求交时 F 不含矢高；Fresnel 的斜率只用于折射
         ix, iy = (0.0, 0.0) if lens or kind == PLANE else (zx, zy)
         normal_x, normal_y = X, Y
         phase_x, phase_y = X, Y
@@ -617,7 +570,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                 T[j, 2] = az + N * dt + dvz[k, j]
         plate_step = 0.
         if plate:
-            # 波带片在顶平面采样深度与法线，再沿原方向移到台阶上。
             plate_step = zs/N
             X += plate_step*L
             Y += plate_step*M
@@ -666,8 +618,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                        and row[surface_series.EXTRAPOLATE] and X == 0. and Y == 0.):
             pass
         elif lens:
-            # 近轴薄透镜（OpticStudio 24.1 实测，面后为 N-BK7、N-SF6 时差 ≤ 7e-18）：n'·tan u' = n·tan u − y/f
-            # 光程只记几何路程（与批量追迹的 OPL 列一致）；理想透镜的相位见 trace._paraxial_phase
             px = row[POWER_X] if kind == ANAMORPHIC else 1.0 / focal
             py = row[POWER_Y] if kind == ANAMORPHIC else 1.0 / focal
             ux = (n_cur * L / N - X * px) / n2
@@ -689,7 +639,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
             L, M, N = s * ux / w, s * uy / w, s / w
         else:
             w = math.sqrt(zx * zx + zy * zy + 1.0)
-            # 法线翻到入射侧
             f = -1.0 if -zx * L - zy * M + N > 0.0 else 1.0
             nx, ny, nz = -f * zx / w, -f * zy / w, f / w
             n1 = abs(n_cur)
@@ -720,12 +669,10 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     grid = grid_surface.parts(row, phase_x, phase_y, -1)
                     gyx = grid[6]*factor
                     path_x, path_y = grid[7]*factor, grid[8]*factor
-                # 相位加到光程上（手册 §2.3.1.2.10）
                 opl += c_phase * phi
                 grid_wave = wavefront and row[surface_series.BASIS] == grid_surface.GRID
                 if grid_wave:
                     wave_correction -= c_phase*phi
-                # ∇φ_t 是 (φx, φy, 0) 在切平面的投影：它和切向量 (1, 0, zx)、(0, 1, zy) 的内积正好是 φx、φy
                 gn = gx * nx + gy * ny
                 Ax += c_phase * (gx - gn * nx)
                 Ay += c_phase * (gy - gn * ny)
@@ -796,7 +743,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                         T[j, 4] -= (Ay+sk*ny)*f_index
                         T[j, 5] -= (Az+sk*nz)*f_index
             if has_grin and profiles[k, 0] != 0. and not mirror[k] and not tir:
-                # 原生入口先折射到顶点折射率，再沿同一法向折射到交点折射率；合并两次会改变差分梯度。
                 inv = 1./w
                 ux, uy, uz = -zx*inv, -zy*inv, inv
                 if kind != BRACKET and row[KY] == 0.:
@@ -814,7 +760,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                 M = (Ay + sk * ny) / n_out
                 N = (Az + sk * nz) / n_out
             if diffractive and grid_wave:
-                # 带剪切的 Grid Phase：PLEN 按入射方向取样，波前按出射方向取样。
                 px, py = X+shear*L/N, Y+shear*M/N
                 grid = grid_surface.parts(row, px, py, -1)
                 scale = c_phase*row[ORDER]
@@ -856,7 +801,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     T[j, 4] += s*(dv/w - uy*dw/(w*w))
                     T[j, 5] -= s*dw/(w*w)
                 elif not mirror[k]:
-                    # Snell 定律固定切向光学动量；单位向量约束给出法向分量。
                     dl = (dn1/n_cur)*abs(n_cur/n2)*incident_l - (dn2/n2)*L
                     dm = (dn1/n_cur)*abs(n_cur/n2)*incident_m - (dn2/n2)*M
                     dn = (dn1/n_cur)*abs(n_cur/n2)*incident_n - (dn2/n2)*N
@@ -866,7 +810,6 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
                     T[j, 5] += dn - correction
         n_cur = n2
         if i >= 0:
-            # 对外报告的方向余弦带上 σ（反射一次翻一次），与 OpticStudio 批量追迹同口径；追迹内部仍用几何方向
             sg = sign[k]
             out[i, k, 0] = X
             out[i, k, 1] = Y
@@ -896,18 +839,13 @@ def _walk(system, last, arrive, stop_on_tir, X, Y, Z, L, M, N, T, dvz, ptr, lvar
 
 @njit(**_JIT)
 def _no_links(system, P):
-    """没有设计变量、不记录输出时 _walk 的只读参数；一批光线共用一份。"""
     S = system[0].size
     return (np.zeros((S, P)), np.zeros(S + 1, np.int64), np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0),
             np.zeros((0, 0, TANGENT)), np.zeros((0, 0, 0, TANGENT)), np.zeros(0, np.int64))
 
 
-# ---------------------------------------------------------------- 瞄准：发射位置（物在无穷远的 EPD、Float By Stop Size）
-
-
 @njit(**_JIT)
 def _aim_position(system, stop, x0, y0, z0, l, m, n, tx, ty, cap, links):
-    """调发射位置，使光线落在光阑面 (tx, ty)：2×2 Newton，雅可比来自切向，步长限幅。"""
     dvz, ptr, lvar, lcol, lmult, hole2, hole3, slot = links
     T = np.zeros((2, TANGENT))
     for _ in range(60):
@@ -948,12 +886,8 @@ def _aim_positions_serial(system, stop, x0, y0, z0, l, m, n, tx, ty, cap, ox, oy
         ox[i], oy[i] = _aim_position(system, stop, x0[i], y0[i], z0[i], l[i], m[i], n[i], tx[i], ty[i], cap, links)
 
 
-# ---------------------------------------------------------------- 瞄准：发射方向（OBNA、有限物距）
-
-
 @njit(**_JIT)
 def _direction_hit(system, stop, x0, y0, z0, ux, uy, T, dvz, ptr, lvar, lcol, lmult, hole2, hole3, slot):
-    """斜率 (ux, uy) 发射，返回光阑面交点；T[j, :2] 是交点对 ux、uy 的导数。"""
     w = math.sqrt(ux * ux + uy * uy + 1.0)
     w3 = w * w * w
     T[:] = 0.0
@@ -965,7 +899,6 @@ def _direction_hit(system, stop, x0, y0, z0, ux, uy, T, dvz, ptr, lvar, lcol, lm
 
 @njit(**_JIT)
 def _aim_newton(system, stop, x0, y0, z0, ux, uy, tx, ty, trust, T, dvz, ptr, lvar, lcol, lmult, hole2, hole3, slot):
-    """单条光线的 2×2 阻尼 Newton，返回 (ux, uy, 是否收敛)。步长限幅是防止跳到反射或伪根的关键。"""
     sx, sy = _direction_hit(system, stop, x0, y0, z0, ux, uy, T, dvz, ptr, lvar, lcol, lmult, hole2, hole3, slot)
     fx, fy = sx - tx, sy - ty
     best = _max(abs(fx), abs(fy))
@@ -1002,8 +935,6 @@ def _aim_newton(system, stop, x0, y0, z0, ux, uy, tx, ty, trust, T, dvz, ptr, lv
 
 @njit(**_JIT)
 def _aim_direction(system, stop, x0, y0, z0, ux, uy, tx, ty, links):
-    """光瞳坐标从 0 按 s∈(0,1] 逐段增大，目标取 s·(tx, ty)，每段用上一段的解作初值。
-    这样不会像直接 Newton 那样跳到圆柱面的反射分支；失败时步长减半，而不是换一个根。"""
     dvz, ptr, lvar, lcol, lmult, hole2, hole3, slot = links
     T = np.zeros((2, TANGENT))
     s = 0.0
@@ -1036,12 +967,8 @@ def _aim_directions_serial(system, stop, x0, y0, z0, ux, uy, tx, ty, ox, oy, ok)
         ox[i], oy[i], ok[i] = _aim_direction(system, stop, x0[i], y0[i], z0[i], ux[i], uy[i], tx[i], ty[i], links)
 
 
-# ---------------------------------------------------------------- 批量追迹
-
-
 @njit(**_JIT)
 def _one(i, system, last, x0, y0, z0, d, seed, dvz, ptr, lvar, lcol, lmult, out, out_t, slot, error, vig):
-    # P = 0 时是空数组，不写；普通追迹每条光线省一次分配
     T = seed[i]
     if seed.shape[1] > 0:
         T = T.copy()
@@ -1088,14 +1015,10 @@ def _clipped_rows(ap, x, y, out):
         out[i] = _clipped(ap, x[i], y[i])
 
 
-# ---------------------------------------------------------------- Python 接口
-
-
 _NO_POSE_DERIVATIVES = np.empty((0, 0, 3, 4))
 
 
 class Packed(NamedTuple):
-    """一个 OpticalSystem 的面数据，按内核布局排好。"""
 
     mode: np.ndarray
     P: np.ndarray | tuple[np.ndarray, np.ndarray]
@@ -1115,7 +1038,6 @@ class Packed(NamedTuple):
     error_controlled: bool = False
 
     def local_surface(self, k, *, diffraction=True):
-        """单面局部追迹仍使用同一步，供混合实光线与近轴光线传递使用。"""
         span = slice(k, k+1)
         if isinstance(self.P, tuple):
             values, offsets = self.P
@@ -1139,28 +1061,69 @@ class Packed(NamedTuple):
 
 
 class Tangents(NamedTuple):
-    """切向的种子和设计变量如何作用到面上。"""
 
-    seed: np.ndarray    # (光线, P, 7)，发射时的切向
-    dvz: np.ndarray     # (面, P)，面顶点 z 对变量的导数
-    ptr: np.ndarray     # (面 + 1)，第 k 面的连接是 links[ptr[k]:ptr[k+1]]
-    lvar: np.ndarray    # 连接：变量下标
-    lcol: np.ndarray    # 连接：参数行的列
-    lmult: np.ndarray   # 连接：∂列值/∂变量
-    slot: np.ndarray    # (面)，这一面的切向写到输出的第几格，−1 为不记录
+    seed: np.ndarray
+    dvz: np.ndarray
+    ptr: np.ndarray
+    lvar: np.ndarray
+    lcol: np.ndarray
+    lmult: np.ndarray
+    slot: np.ndarray
+
+
+def _can_native(packed: Packed, wavefront: bool = False) -> bool:
+    if _NATIVE is None or wavefront or packed.profiles is not None or isinstance(packed.P, tuple):
+        return False
+    if packed.P.ndim != 2 or packed.P.shape[1] != ROW:
+        return False
+    return bool(np.all((packed.mode <= BRACKET) | (packed.mode == ANAMORPHIC)))
+
+
+def _c_f64(a):
+    return a if (isinstance(a, np.ndarray) and a.dtype == np.float64 and a.flags.c_contiguous) else np.ascontiguousarray(a, dtype=np.float64)
+
+
+def _c_i64(a):
+    return a if (isinstance(a, np.ndarray) and a.dtype == np.int64 and a.flags.c_contiguous) else np.ascontiguousarray(a, dtype=np.int64)
+
+
+def _c_u8(a):
+    return a if (isinstance(a, np.ndarray) and a.dtype == np.bool_ and a.flags.c_contiguous) else np.ascontiguousarray(a, dtype=np.bool_)
 
 
 def _rays(*arrays):
-    return [np.ascontiguousarray(np.asarray(a, dtype=np.float64)).ravel() for a in arrays]
+    out = []
+    for a in arrays:
+        if isinstance(a, np.ndarray) and a.dtype == np.float64 and a.flags.c_contiguous:
+            out.append(a.ravel())
+        else:
+            out.append(np.ascontiguousarray(np.asarray(a, dtype=np.float64)).ravel())
+    return out
 
 
-def trace(packed: Packed, x0, y0, z0, d, tangents: Tangents | None = None, *, wavefront=False):
-    """追迹一批光线。返回 (out, error, vig, out_t)：out 形状 (光线, 面, 7)，列为 x, y, z, l, m, n, opl；
-    给了 tangents 时 out_t 形状 (光线, 记录的面, P, 列数)，否则为 None。
-    wavefront=True 时追加第八列，记录有剪切 Grid Phase 的波前光程修正（镜头长度单位）。"""
+def trace(packed: Packed, x0, y0, z0, d, tangents: Tangents | None = None, *, wavefront=False, out_mode: int = 1):
     x0, y0, z0 = _rays(x0, y0, z0)
-    d = np.ascontiguousarray(np.asarray(d, dtype=np.float64).reshape(-1, 3))
+    d = _c_f64(d).reshape(-1, 3)
     n_ray, S = x0.size, packed.mode.size
+    if _can_native(packed, wavefront):
+        poses = None if packed.poses is None else _c_f64(packed.poses)
+        dposes = None if packed.pose_derivatives is None else _c_f64(packed.pose_derivatives)
+        if tangents is None:
+            return _NATIVE.trace(
+                _c_i64(packed.mode), _c_f64(packed.P), _c_f64(packed.AP), _c_f64(packed.vz),
+                _c_f64(packed.nafter), _c_u8(packed.mirror), _c_f64(packed.sign), _c_i64(packed.index),
+                float(packed.n0), float(packed.wavelength_mm), poses, dposes, S - 1, out_mode,
+                x0, y0, z0, d, None, None, None, None, None, None, None, 0,
+            )
+        seed, dvz, ptr, lvar, lcol, lmult, slot = tangents
+        seed = _c_f64(seed)
+        n_slots = int(slot.max(initial=-1)) + 1
+        return _NATIVE.trace(
+            _c_i64(packed.mode), _c_f64(packed.P), _c_f64(packed.AP), _c_f64(packed.vz),
+            _c_f64(packed.nafter), _c_u8(packed.mirror), _c_f64(packed.sign), _c_i64(packed.index),
+            float(packed.n0), float(packed.wavelength_mm), poses, dposes, S - 1, 1,
+            x0, y0, z0, d, seed, _c_f64(dvz), _c_i64(ptr), _c_i64(lvar), _c_i64(lcol), _c_f64(lmult), _c_i64(slot), n_slots,
+        )
     width = TANGENT + int(wavefront)
     out = np.full((n_ray, S, width), np.nan)
     error = np.zeros(n_ray, np.int64)
@@ -1182,16 +1145,28 @@ def trace(packed: Packed, x0, y0, z0, d, tangents: Tangents | None = None, *, wa
             _trace_parallel(*args)
     else:
         _trace_serial(*args)
+    if out_mode == 2:
+        out = out[:, -1, :]
+    elif out_mode == 3:
+        out = out[:, [0, -1], :]
     return out, error, vig, (None if tangents is None else out_t)
 
 
 def aim_positions(packed: Packed, x0, y0, z0, d, tx, ty, scale: float):
-    """物在无穷远：调发射位置瞄准光阑面 (tx, ty)。``scale`` 定信赖域（入瞳直径）。"""
     x0, y0, z0, tx, ty = _rays(x0, y0, z0, tx, ty)
-    d = np.ascontiguousarray(np.asarray(d, dtype=np.float64).reshape(-1, 3))
+    d = _c_f64(d).reshape(-1, 3)
+    cap = 0.25 * max(float(scale), 1.0)
+    if _can_native(packed):
+        poses = None if packed.poses is None else _c_f64(packed.poses)
+        return _NATIVE.aim_positions(
+            _c_i64(packed.mode), _c_f64(packed.P), _c_f64(packed.AP), _c_f64(packed.vz),
+            _c_f64(packed.nafter), _c_u8(packed.mirror), _c_f64(packed.sign), _c_i64(packed.index),
+            float(packed.n0), float(packed.wavelength_mm), poses, int(packed.stop),
+            x0, y0, z0, d, tx, ty, cap,
+        )
     ox, oy = np.empty(x0.size), np.empty(x0.size)
     args = (packed.system, packed.stop, x0, y0, z0, np.ascontiguousarray(d[:, 0]), np.ascontiguousarray(d[:, 1]),
-            np.ascontiguousarray(d[:, 2]), tx, ty, 0.25 * max(float(scale), 1.0), ox, oy)
+            np.ascontiguousarray(d[:, 2]), tx, ty, cap, ox, oy)
     if x0.size >= PARALLEL_MIN_RAYS:
         with PARALLEL_LOCK:
             _aim_positions_parallel(*args)
@@ -1201,8 +1176,15 @@ def aim_positions(packed: Packed, x0, y0, z0, d, tx, ty, scale: float):
 
 
 def aim_directions(packed: Packed, x0, y0, z0, ux, uy, tx, ty):
-    """有限物距或 OBNA：沿光瞳坐标延拓，调发射斜率。返回 (ux, uy, 是否收敛)，不收敛的光线停在最后一段的解上。"""
     x0, y0, z0, ux, uy, tx, ty = _rays(x0, y0, z0, ux, uy, tx, ty)
+    if _can_native(packed):
+        poses = None if packed.poses is None else _c_f64(packed.poses)
+        return _NATIVE.aim_directions(
+            _c_i64(packed.mode), _c_f64(packed.P), _c_f64(packed.AP), _c_f64(packed.vz),
+            _c_f64(packed.nafter), _c_u8(packed.mirror), _c_f64(packed.sign), _c_i64(packed.index),
+            float(packed.n0), float(packed.wavelength_mm), poses, int(packed.stop),
+            x0, y0, z0, ux, uy, tx, ty,
+        )
     ox, oy, ok = np.empty(x0.size), np.empty(x0.size), np.zeros(x0.size, np.bool_)
     args = (packed.system, packed.stop, x0, y0, z0, ux, uy, tx, ty, ox, oy, ok)
     if x0.size >= PARALLEL_MIN_RAYS:
@@ -1214,26 +1196,34 @@ def aim_directions(packed: Packed, x0, y0, z0, ux, uy, tx, ty):
 
 
 def stop_hits(packed: Packed, x0, y0, z0, d):
-    """给定起点和方向，追到光阑面的交点 (x, y)。不裁剪、不算光程。"""
     x0, y0, z0 = _rays(x0, y0, z0)
-    d = np.ascontiguousarray(np.asarray(d, dtype=np.float64).reshape(-1, 3))
+    d = _c_f64(d).reshape(-1, 3)
+    if _can_native(packed):
+        poses = None if packed.poses is None else _c_f64(packed.poses)
+        return _NATIVE.stop_hits(
+            _c_i64(packed.mode), _c_f64(packed.P), _c_f64(packed.AP), _c_f64(packed.vz),
+            _c_f64(packed.nafter), _c_u8(packed.mirror), _c_f64(packed.sign), _c_i64(packed.index),
+            float(packed.n0), float(packed.wavelength_mm), poses, int(packed.stop),
+            x0, y0, z0, d,
+        )
     ox, oy = np.empty(x0.size), np.empty(x0.size)
     _hits(packed.system, packed.stop, x0, y0, z0, d, ox, oy)
     return ox, oy
 
 
 def sag(row, x, y):
-    """矢高和梯度，x、y 可广播；形状与广播结果相同。"""
     x, y = np.broadcast_arrays(np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64))
     shape = x.shape
     fx, fy = _rays(x, y)
+    if _NATIVE is not None and len(row) == ROW:
+        z, zx, zy = _NATIVE.sag(_c_f64(row), fx, fy)
+        return z.reshape(shape), zx.reshape(shape), zy.reshape(shape)
     z, zx, zy = np.empty(fx.size), np.empty(fx.size), np.empty(fx.size)
     _sag_rows(row, fx, fy, z, zx, zy)
     return z.reshape(shape), zx.reshape(shape), zy.reshape(shape)
 
 
 def intersect(mode: int, row, x0, y0, z0, l, m, n):
-    """一批光线到一个面的 t（局部坐标），错过的光线为 NaN。"""
     x0, y0, z0, l, m, n = _rays(x0, y0, z0, l, m, n)
     out = np.empty(x0.size)
     if len(row) > ROW and row[surface_series.BASIS] == freeform.QFREE:
@@ -1249,10 +1239,11 @@ def intersect(mode: int, row, x0, y0, z0, l, m, n):
 
 
 def clipped(ap, x, y):
-    """一批点是否被这个孔径挡住，x、y 可广播。"""
     x, y = np.broadcast_arrays(np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64))
     shape = x.shape
     fx, fy = _rays(x, y)
+    if _NATIVE is not None:
+        return _NATIVE.clipped(_c_f64(ap), fx, fy).reshape(shape)
     out = np.zeros(fx.size, np.bool_)
     _clipped_rows(ap, fx, fy, out)
     return out.reshape(shape)
