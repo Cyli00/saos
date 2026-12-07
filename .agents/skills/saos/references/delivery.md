@@ -24,7 +24,7 @@ Without such a need, skip it and offer it when you hand over the report.
 
 ## The report
 
-`uv run saos report --job J` writes `report/index.html` in the user's language (which round it delivers: `uv run saos report --help`). Page 1 is a one-sheet summary, page 2 the full record; when pointing the user at a detail, say which page holds it.
+`uv run saos report --job J` writes `report/index.html` in the user's language (which round it delivers: `uv run saos report --help`). Pass `--rounds N` to deliver a specific round, or `--rounds N,M` to deliver round N while comparing the selected rounds side by side (every selected rtc round must be confirmed first with `saos round --confirm --of N`). Page 1 is a one-sheet summary, page 2 the full record; when pointing the user at a detail, say which page holds it.
 
 - The JSON result names a lens in `deliver` only when it is deliverable (`deliverable`, `headline`). Otherwise `deliver` is null and the round shown for diagnosis is under `diagnostic`: never pass it on as the delivery.
 - A later round, stop, rule-out or tolerance scan makes the report stale, and the workflow shows delivery as unfinished until you run it again. Regenerate an outdated report before asking for acceptance; the displayed report must match its sealed HTML and metadata.

@@ -143,6 +143,19 @@ TEXT: dict[str, tuple[str, str]] = {
     "not_recorded": ("（未记录）", "(not recorded)"),
     "h.items": ("逐项结果（第 {n} 轮）", "Results by item (round {n})"),
     "th.items": ("项|类别|达标线|实测值|结论|差多少|实测依据", "Item|Kind|Pass line|Measured|Verdict|Gap|Evidence"),
+    "h.compare": ("轮次并排比较（{rounds}）", "Round comparison ({rounds})"),
+    "compare.round": ("第 {n} 轮", "Round {n}"),
+    "compare.lens": ("镜头", "Lens"),
+    "compare.tier": ("手段", "Tier"),
+    "compare.shortfall": ("目标差距 G", "Shortfall G"),
+    "compare.verdict": ("可交付 / 达标", "Deliverable / Achieved"),
+    "compare.yes": ("是", "Yes"),
+    "compare.no": ("否", "No"),
+    "compare.item": ("项", "Item"),
+    "compare.bound": ("达标线", "Pass line"),
+    "compare.note": ("按所选轮次顺序并排展示各项实测值；后续列括号内为相对第 {n} 轮的差值。",
+                     "Measured values are shown side by side in the selected round order; later columns show the difference from round {n} in parentheses."),
+    "compared_line": ("<b>并排比较轮次</b>：{rounds}", "<b>Compared rounds</b>: {rounds}"),
     "note.g": (
         "目标差距 G 是所有带达标线的项的单项差距、加上越小/越大越好的目标离理想值的距离，按权重的加权和，每项先按其尺度归一化；用户的目标权重高，agent 补充的低。是否达成只看达标线；越小/越大越好的目标在达标后继续改进，交付达成轮次中 G 最小的一轮。期望值只报告。常量或变量范围不满足的轮次不能交付。",
         "The shortfall G is the weighted sum of the normalised gaps of every item with a pass line plus the distance to the ideal of every objective to minimise or maximise; the user's objectives weigh more than those the agent added. Only the pass lines decide whether the demand is met; objectives to minimise or maximise keep improving afterwards, and the achieved round with the smallest G is delivered. Wishes are reported only. A round that breaks a constant or variable range is not deliverable.",
@@ -383,7 +396,40 @@ def judgement(decision: dict[str, Any], stop: dict[str, Any], t: Tr) -> str:
     return t("judge.continue", tier=t.tier(decision["next_tier"]))
 
 
-def build(job: jobs.Job) -> dict[str, Any]:
+def _load_round_eval(job: jobs.Job, record: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    if not ledger.confirmed(record):
+        raise SaosError(ErrorCode.BAD_ARGS, f"round {record['round']} was measured on rtc; re-measure it on an OpticStudio instance with "
+                        f"saos round --confirm --of {record['round']} before reporting", {"round": record["round"], "backend": "rtc"})
+    eval_file = job.root / record["evaluation"]
+    if not eval_file.is_file():
+        raise SaosError(ErrorCode.FILE_NOT_FOUND, f"missing evaluation for round {record['round']}")
+    evaluation = json.loads(eval_file.read_text(encoding="utf-8"))
+    env = evaluation.get("environment") or {}
+    backend = {"name": env.get("backend") or "zos", "version": env.get("backend_version") or env.get("opticstudio")}
+    if backend["name"] not in ("zos", "fake"):
+        raise SaosError(ErrorCode.BAD_ARGS, "a report requires OpticStudio measurements; rebuild legacy lenses in a new job and measure again")
+    return evaluation, backend
+
+
+def _resolve_selected_rounds(rounds: list[dict[str, Any]], selected: list[int]) -> list[dict[str, Any]]:
+    if not selected:
+        raise SaosError(ErrorCode.BAD_ARGS, "--rounds must name at least one round number")
+    by_num = {int(r["round"]): r for r in rounds}
+    seen: set[int] = set()
+    picked: list[dict[str, Any]] = []
+    for n in selected:
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise SaosError(ErrorCode.BAD_ARGS, f"round numbers must be integers, got {n!r}")
+        if n in seen:
+            raise SaosError(ErrorCode.BAD_ARGS, f"duplicate round {n} in --rounds")
+        if n not in by_num:
+            raise SaosError(ErrorCode.BAD_ARGS, f"round {n} is not in the current window (available: {sorted(by_num)})")
+        seen.add(n)
+        picked.append(by_num[n])
+    return picked
+
+
+def build(job: jobs.Job, *, selected_rounds: list[int] | None = None) -> dict[str, Any]:
     d = demand.load_job(job.root)
     jobs.require_zos_history(job.root)
     problems = job.verify_seals()
@@ -402,18 +448,18 @@ def build(job: jobs.Job) -> dict[str, Any]:
     if failed is not None and decision["status"] != "stopped":
         raise SaosError(ErrorCode.BAD_ARGS, f"OpticStudio disagreed with rtc on round {failed['round']}; "
                         "return to design and record a new round before reporting")
-    deliver = ledger.deliver_round(rounds)
-    if not ledger.confirmed(deliver):
-        raise SaosError(ErrorCode.BAD_ARGS, f"round {deliver['round']} was measured on rtc; re-measure it on an OpticStudio instance with "
-                        f"saos round --confirm --of {deliver['round']} before reporting", {"round": deliver["round"], "backend": "rtc"})
-    eval_file = job.root / deliver["evaluation"]
-    if not eval_file.is_file():
-        raise SaosError(ErrorCode.FILE_NOT_FOUND, f"missing evaluation for round {deliver['round']}")
-    evaluation = json.loads(eval_file.read_text(encoding="utf-8"))
-    env = evaluation.get("environment") or {}
-    backend = {"name": env.get("backend") or "zos", "version": env.get("backend_version") or env.get("opticstudio")}
-    if backend["name"] not in ("zos", "fake"):
-        raise SaosError(ErrorCode.BAD_ARGS, "a report requires OpticStudio measurements; rebuild legacy lenses in a new job and measure again")
+    if selected_rounds is not None:
+        picked = _resolve_selected_rounds(rounds, selected_rounds)
+        loaded = [(rec, *_load_round_eval(job, rec)) for rec in picked]
+        deliver, evaluation, backend = loaded[0]
+        compared = [
+            {"round": rec["round"], "record": rec, "items": ev["items"], "deliverable": ledger.deliverable(rec)}
+            for rec, ev, _ in loaded
+        ] if len(loaded) >= 2 else []
+    else:
+        deliver = ledger.deliver_round(rounds)
+        evaluation, backend = _load_round_eval(job, deliver)
+        compared = []
     shown = {**evaluation["demand"], "summary": d["summary"], "open_questions": d.get("open_questions") or [], "lang": d.get("lang"), "stop": d["stop"]}
     from saos import milestones
 
@@ -424,7 +470,7 @@ def build(job: jobs.Job) -> dict[str, Any]:
     approval = next((a for a in reversed(approvals) if deliver.get("model") and a.get("model") == deliver.get("model")), approvals[-1] if approvals else None)
     return {"milestones": milestones.elapsed(job), "demand": shown, "confirmed": confirmed, "rounds": rounds, "decision": decision,
             "mode": job.mode, "autonomy": autonomy_items(job, confirmed, decision),
-            "deliver": deliver, "items": evaluation["items"], "blocked": not ledger.deliverable(deliver),
+            "deliver": deliver, "items": evaluation["items"], "compared": compared, "blocked": not ledger.deliverable(deliver),
             "tolerance": latest_tolerance(job, deliver), "backend": backend,
             "viz": report_sheet.load_viz(job, deliver), "approval": approval}
 
@@ -524,6 +570,68 @@ def demand_section(h: dict[str, Any], t: Tr) -> str:
         items = "".join(f"<li>{e(q['question'])}{t('blocking') if q.get('blocking') else ''}</li>" for q in questions)
         parts.append(f"<h3>{t('h.questions')}</h3><ul>{items}</ul>")
     return "".join(parts)
+
+
+def comparison_section(data: dict[str, Any], t: Tr) -> str:
+    compared = data.get("compared") or []
+    if len(compared) < 2:
+        return ""
+    round_labels = t("list_sep").join(t("compare.round", n=c["round"]) for c in compared)
+    headers = f"<th>{e(t('compare.item'))}</th><th>{e(t('compare.bound'))}</th>" + "".join(
+        f'<th class="num">{e(t("compare.round", n=c["round"]))}</th>' for c in compared
+    )
+    summary = [
+        f'<tr><td><b>{e(t("compare.lens"))}</b></td><td>—</td>' + "".join(
+            f'<td class="num"><a href="../lenses/{e(c["record"]["file"])}">{e(c["record"]["file"])}</a></td>' for c in compared
+        ) + "</tr>",
+        f'<tr><td><b>{e(t("compare.tier"))}</b></td><td>—</td>' + "".join(
+            f'<td>{e(t.tiers(c["record"]))}</td>' for c in compared
+        ) + "</tr>",
+        f'<tr><td><b>{e(t("compare.shortfall"))}</b></td><td>—</td>' + "".join(
+            f'<td class="num">{fmt(c["record"]["shortfall"])}</td>' for c in compared
+        ) + "</tr>",
+        f'<tr><td><b>{e(t("compare.verdict"))}</b></td><td>—</td>' + "".join(
+            f'<td class="nowrap">{e(t("compare.yes" if c["deliverable"] else "compare.no"))} / '
+            f'{e(t("compare.yes" if c["record"].get("achieved") else "compare.no"))}</td>' for c in compared
+        ) + "</tr>",
+    ]
+    by_round = [{it["id"]: it for it in c["items"]} for c in compared]
+    order: list[str] = []
+    for c in compared:
+        for it in c["items"]:
+            if it["id"] not in order:
+                order.append(it["id"])
+    item_rows = []
+    for item_id in order:
+        first = next((m[item_id] for m in by_round if item_id in m), None)
+        if first is None:
+            continue
+        goal = first.get("goal")
+        bound = goal_text(goal, t) if goal else "—"
+        base_val = by_round[0].get(item_id, {}).get("value")
+        cells = []
+        for idx, mapping in enumerate(by_round):
+            it = mapping.get(item_id)
+            if it is None:
+                cells.append('<td class="num">—</td>')
+                continue
+            val = it.get("value")
+            mark = "" if it.get("goal") is None else (f' <span class="pass">{t("met")}</span>' if it.get("passed") else f' <span class="fail">{t("unmet")}</span>')
+            delta = ""
+            if idx > 0 and isinstance(val, (int, float)) and isinstance(base_val, (int, float)) and math.isfinite(val) and math.isfinite(base_val):
+                diff = val - base_val
+                sign = "+" if diff > 0 else ""
+                delta = f' <span class="muted">({sign}{fmt(diff)})</span>'
+            cells.append(f'<td class="num">{fmt(val)}{delta}{mark}</td>')
+        item_rows.append(
+            f'<tr><td>{e(item_id)}<div class="muted">{e(first.get("description", ""))}</div></td>'
+            f'<td class="num">{bound}</td>{"".join(cells)}</tr>'
+        )
+    return (
+        f"<h2>{t('h.compare', rounds=e(round_labels))}</h2>"
+        f'<div class="wrap"><table><thead><tr>{headers}</tr></thead><tbody>{"".join(summary + item_rows)}</tbody></table></div>'
+        f'<p class="muted">{t("compare.note", n=compared[0]["round"])}</p>'
+    )
 
 
 def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
@@ -627,6 +735,10 @@ def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
             verdict, cls = gap_text(goal, item.get("value"), t), "no"
         judged.append({"id": item["id"], "bound": goal_text(goal, t) if goal else "—", "value": fmt(item.get("value")), "verdict": verdict, "cls": cls})
     sheet = report_sheet.render_sheet(job, data, lang, status_text=t("status." + status), judged=judged)
+    compared_line = ""
+    if len(data.get("compared") or []) >= 2:
+        labels = t("list_sep").join(t("compare.round", n=c["round"]) for c in data["compared"])
+        compared_line = "<br>" + t("compared_line", rounds=e(labels))
     return f"""<!doctype html><html lang="{'zh-CN' if lang == 'zh' else 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{t('title')} · {e(job.id)}</title><style>{CSS}{report_sheet.SHEET_CSS}{PAGES_CSS}</style></head><body>
 <nav class="pages"><a href="#sheet">{report_sheet.TEXT['to_sheet'][0 if lang == 'zh' else 1]}</a><a href="#full">{report_sheet.TEXT['to_full'][0 if lang == 'zh' else 1]}</a></nav>
@@ -636,7 +748,7 @@ def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
 <h1>{e(job.read_state().get('name', job.id))} <span class="status {status}">{t('status.' + status)}</span></h1>
 <p>{t('summary.' + status)}</p>
 {f'<div class="card"><b>{t("autonomous")}</b></div>' if data.get('mode') == 'autonomous' or data.get('autonomy') else ''}
-<div class="card">{t(headline(status, deliver, data.get('blocked')), lens=lens_link, n=deliver['round'], g=fmt(deliver['shortfall']))}
+<div class="card">{t(headline(status, deliver, data.get('blocked')), lens=lens_link, n=deliver['round'], g=fmt(deliver['shortfall']))}{compared_line}
 <br>{t('judgement', text=e(judgement(decision, h['stop'], t)))}{progress}
 <br>{t('backend.' + data['backend']['name'], version=e(data['backend']['version'] or ''))}</div>
 {blocked}
@@ -648,6 +760,7 @@ def render(job: jobs.Job, data: dict[str, Any], lang: str) -> str:
 <p class="muted">{confirmed_text}</p>
 <h2>{t('h.items', n=deliver['round'])}</h2><div class="wrap"><table><thead><tr>{header_row(t('th.items'))}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>
 <p class="muted">{t('note.g')}</p>
+{comparison_section(data, t)}
 <h2>{t('h.process')}</h2><div class="card">{chart(rounds, t)}</div>
 <div class="wrap"><table><thead><tr>{header_row(t('th.rounds'))}</tr></thead><tbody>{round_rows}</tbody></table></div>
 <p class="muted">{t('note.merit')}</p>
@@ -713,12 +826,14 @@ def _write_no_design(job: jobs.Job, stop: dict[str, Any], lang: str | None) -> d
     return result
 
 
-def write(job: jobs.Job, lang: str | None = None) -> dict[str, Any]:
+def write(job: jobs.Job, lang: str | None = None, *, rounds: list[int] | None = None) -> dict[str, Any]:
     stored = demand.load_job(job.root)
     stop = ledger.stopped_before_rounds(job.root, demand.compute_digest(stored), stored)
     if stop is not None:
+        if rounds is not None:
+            raise SaosError(ErrorCode.BAD_ARGS, "cannot select --rounds for a job stopped before any round")
         return _write_no_design(job, stop, lang)
-    data = build(job)
+    data = build(job, selected_rounds=rounds)
     chosen = i18n.resolve(lang, data["demand"].get("lang"))
     folder = job.root / "report"
     folder.mkdir(exist_ok=True)
@@ -756,6 +871,8 @@ def write(job: jobs.Job, lang: str | None = None) -> dict[str, Any]:
         "opticstudio_verified": data["backend"]["name"] == "zos",
         "milestones": data["milestones"],
     }
+    if data.get("compared"):
+        result["compared_rounds"] = [c["round"] for c in data["compared"]]
     history = ledger.load(job.root / ledger.LEDGER_FILE, demand.load_job(job.root), raw=True)
     metadata = {**result, "demand_sha": ledger.version(history[-1])[0], "method_sha": ledger.version(history[-1])[1],
                 "last_round": history[-1]["round"], "stage": "zos", "time": generated_at}

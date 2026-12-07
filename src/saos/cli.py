@@ -296,7 +296,16 @@ def cmd_round(args: argparse.Namespace) -> Any:
 def cmd_report(args: argparse.Namespace) -> Any:
     from saos import report
 
-    return report.write(jobs.get_job(args.job), lang=args.lang)
+    selected = None
+    if args.rounds is not None:
+        parts = [p.strip() for p in args.rounds.split(",") if p.strip()]
+        if not parts:
+            raise SaosError(ErrorCode.BAD_ARGS, "--rounds must be comma-separated round numbers, e.g. --rounds 1,2")
+        try:
+            selected = [int(p) for p in parts]
+        except ValueError as exc:
+            raise SaosError(ErrorCode.BAD_ARGS, f"--rounds must contain integer round numbers, got {args.rounds!r}") from exc
+    return report.write(jobs.get_job(args.job), lang=args.lang, rounds=selected)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -569,6 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("report")
     p.add_argument("--job", required=True)
     p.add_argument("--lang", choices=["en", "zh"], help="report language (default: demand lang, then SAOS_LANG, then the system UI language)")
+    p.add_argument("--rounds", default=None, help="comma-separated round numbers to report and compare side by side (first is primary; default: best deliverable round)")
     p.set_defaults(func=cmd_report)
 
     p = sub.add_parser("ui")

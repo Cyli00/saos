@@ -1,13 +1,6 @@
 {
   "items": [
     {
-      "id": 10,
-      "priority": "P1",
-      "area": "saos",
-      "topic": "交付报告",
-      "detail": "`saos report` 只交付目标差距最小的一轮（本例 r001），其他轮次只在历史里列一行 G。用户要“交付这两轮的报告”时没有办法指定轮次或并排比较两轮的各项数值。"
-    },
-    {
       "id": 7,
       "priority": "P1",
       "area": "saos",
