@@ -1,13 +1,6 @@
 {
   "items": [
     {
-      "id": 9,
-      "priority": "P1",
-      "area": "saos",
-      "topic": "流程图窗口",
-      "detail": "流程图窗口没有显示第 2 轮（2026-10-18，同一任务）：ledger 有第 0–2 轮，`evaluations/025/viz.json` 正常写出，用户反映第 2 轮结果没更新到界面、看不出第 1、2 轮的差别。界面服务 pid 103460 自 01:30 起运行。未查原因。"
-    },
-    {
       "id": 10,
       "priority": "P1",
       "area": "saos",

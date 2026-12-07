@@ -68,7 +68,14 @@ def live_of(job: jobs.Job) -> dict[str, Any]:
 
 
 def viz_of(job: jobs.Job, number: int) -> dict[str, Any]:
-    record = next((r for r in ledger.load(job.root / ledger.LEDGER_FILE) if r["round"] == number), None)
+    from saos import demand
+
+    try:
+        current_demand = demand.load_job(job.root)
+    except SaosError:
+        current_demand = None
+    rows = ledger.load(job.root / ledger.LEDGER_FILE, current_demand)
+    record = next((r for r in reversed(rows) if r["round"] == number), None)
     if record is None or not record.get("evaluation"):
         raise SaosError(ErrorCode.BAD_ARGS, f"no round {number}")
     path = job.root / record["evaluation"].rsplit("/", 1)[0] / "viz.json"
@@ -199,8 +206,12 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self, method: str, path: str, args: dict[str, Any]) -> Any:
         if path == "/api/ping":
             now = time.monotonic()
-            return {"pid": os.getpid(), "seen_s": {k: round(now - v, 1) for k, v in self.server.seen.items()},
+            return {"pid": os.getpid(), "code_sha256": self.server.code_sha256,
+                    "seen_s": {k: round(now - v, 1) for k, v in self.server.seen.items()},
                     "hidden": sorted(self.server.hidden)}
+        if path == "/api/shutdown" and method == "POST":
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return {"stopping": True}
         if path == "/api/jobs":
             return {"jobs": jobs.list_jobs()}
         job = jobs.get_job(str(args.get("job", "")))
@@ -279,6 +290,7 @@ class UiServer(ThreadingHTTPServer):
     def __init__(self, port: int = 0, token: str | None = None, idle_exit_s: float = IDLE_EXIT_S) -> None:
         super().__init__(("127.0.0.1", port), Handler)
         self.token = token or secrets.token_urlsafe(18)
+        self.code_sha256 = config.code_sha256()
         self.idle_exit_s = idle_exit_s
         self.last_request = time.monotonic()
         self.seen: dict[str, float] = {}
@@ -312,7 +324,7 @@ def serve() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     server = _make_server()
     port = server.server_address[1]
-    write_json(state_file(), {"pid": os.getpid(), "port": port, "token": server.token,
+    write_json(state_file(), {"pid": os.getpid(), "port": port, "token": server.token, "code_sha256": server.code_sha256,
                               "started_at": datetime.now().astimezone().isoformat(timespec="seconds")})
     log.info("saos ui on http://127.0.0.1:%d", port)
     threading.Thread(target=server.watch_idle, daemon=True).start()

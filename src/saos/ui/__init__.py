@@ -39,12 +39,33 @@ def _responding(state: dict[str, Any]) -> bool:
         return False
 
 
+def _shutdown_server(state: dict[str, Any]) -> None:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{state['port']}/api/shutdown",
+        data=b"{}",
+        method="POST",
+        headers={"X-Saos-Token": state["token"], "Content-Type": "application/json"},
+    )
+    try:
+        with _DIRECT.open(req, timeout=2):
+            pass
+    except OSError:
+        pass
+    pid = int(state.get("pid", 0))
+    deadline = time.monotonic() + 3.0
+    while pid > 0 and client.pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
 def ensure_server() -> dict[str, Any]:
     from saos.ui import server
 
+    current_sha = config.code_sha256()
     state = server.read_state()
     if state and client.pid_alive(int(state.get("pid", 0))) and _responding(state):
-        return {**state, "reused": True}
+        if state.get("code_sha256") == current_sha:
+            return {**state, "reused": True}
+        _shutdown_server(state)
     server.state_file().unlink(missing_ok=True)
     config.daemon_dir().mkdir(parents=True, exist_ok=True)
     log_fh = (config.daemon_dir() / "ui.log").open("ab")

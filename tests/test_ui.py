@@ -616,3 +616,51 @@ def test_snapshot_without_a_view_still_uses_the_approval(flow, monkeypatch):
     assert not (job.root / jobs.VIEW_FILE).exists()
     snap = stage.snapshot(job)
     assert next(s for s in snap["steps"] if s["id"] == "model_approve")["status"] == "done"
+
+
+def test_rounds_snapshot_tracks_viz_appearance_and_updates(ui):
+    (daemon, job), srv = ui
+    (job.root / "sources" / "demand.yaml").write_text(yaml.safe_dump(DEMAND, allow_unicode=True), encoding="utf-8")
+    demand.confirm(job.root, "自动化测试夹具：确认需求")
+    folder = call(daemon, "lens.describe", job=job.id, notes=NOTES)["result"]["folder"]
+    assert call(daemon, "lens.approve", job=job.id, model=folder, quote="自动化测试夹具：确认模型")["ok"]
+    assert call(daemon, "round.record", job=job.id, viz=False)["ok"]
+    snap1 = get(srv, f"/api/state?job={job.id}")[1]["result"]
+    r0 = snap1["rounds"][-1]
+    assert r0["viz"] is False and r0["viz_mtime"] is None and r0["evaluation"]
+
+    eval_dir = job.root / r0["evaluation"].rsplit("/", 1)[0]
+    (eval_dir / "viz.json").write_text(json.dumps({"ok": True, "system": {"mode": "sequential"}, "surfaces": []}), encoding="utf-8")
+    snap2 = get(srv, f"/api/state?job={job.id}")[1]["result"]
+    r0_after = snap2["rounds"][-1]
+    assert r0_after["viz"] is True and isinstance(r0_after["viz_mtime"], int)
+    viz_resp = get(srv, f"/api/viz?job={job.id}&round=0")[1]
+    assert viz_resp["ok"] and viz_resp["result"]["system"]["mode"] == "sequential"
+
+
+def test_ensure_server_restarts_when_code_sha_changes(saos_home, monkeypatch):
+    import saos.ui as ui_pkg
+
+    monkeypatch.setattr(server, "read_state", lambda: {"pid": 99999, "port": 18080, "token": "t", "code_sha256": "old-sha"})
+    monkeypatch.setattr(ui_pkg.client, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(ui_pkg, "_responding", lambda st: True)
+    monkeypatch.setattr(ui_pkg.config, "code_sha256", lambda: "new-sha")
+    shutdowns = []
+    monkeypatch.setattr(ui_pkg, "_shutdown_server", lambda st: shutdowns.append(st["pid"]))
+
+    class _FakeProc:
+        returncode = None
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(ui_pkg.subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    states = iter([
+        {"pid": 99999, "port": 18080, "token": "t", "code_sha256": "old-sha"},
+        {"pid": 100000, "port": 18080, "token": "t", "code_sha256": "new-sha"},
+    ])
+    monkeypatch.setattr(server, "read_state", lambda: next(states))
+    info = ui_pkg.ensure_server()
+    assert shutdowns == [99999]
+    assert info["reused"] is False and info["pid"] == 100000
+

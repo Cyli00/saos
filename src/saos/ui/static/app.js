@@ -211,13 +211,21 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 async function api(path, params = {}, body = null) {
   const qs = new URLSearchParams({ job: JOB, ...params }).toString();
-  const res = await fetch(`/api/${path}?${qs}`, {
-    method: body ? "POST" : "GET", headers: { "X-Saos-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) },
-    body: body ? JSON.stringify({ job: JOB, ...body }) : null,
-  });
-  const msg = await res.json();
-  if (!msg.ok) { const err = new Error(msg.error?.message || "error"); err.code = msg.error?.code; throw err; }
-  return msg.result;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(`/api/${path}?${qs}`, {
+      method: body ? "POST" : "GET",
+      headers: { "X-Saos-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify({ job: JOB, ...body }) : null,
+      signal: ctrl.signal,
+    });
+    const msg = await res.json();
+    if (!msg.ok) { const err = new Error(msg.error?.message || "error"); err.code = msg.error?.code; throw err; }
+    return msg.result;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function toast(text, err = false) {
@@ -388,6 +396,7 @@ const anaRound = () => (typeof selected() === "number" ? selected() : latestRoun
 const isNscOf = (v) => v?.system?.mode === "non_sequential";
 const isNsc = () => isNscOf(lensViz?.ok ? lensViz : anaViz);
 const roundOf = (n) => (state?.rounds || []).find((r) => r.round === n);
+const roundStamp = (r) => (r ? `${r.time ?? ""}:${r.evaluation ?? ""}:${r.viz ? 1 : 0}:${r.viz_mtime ?? ""}:${r.confirmed_by ?? ""}` : null);
 
 const vizCache = new Map();
 async function loadViz(key) {
@@ -401,7 +410,7 @@ async function loadViz(key) {
   }
   const r = roundOf(key);
   if (!r?.viz) return { ok: false, error: "no viz.json" };
-  const k = `r:${key}:${r.time}`;
+  const k = `r:${key}:${roundStamp(r)}`;
   if (!vizCache.has(k)) {
     try { vizCache.set(k, await api("viz", { round: key })); } catch (e) { return { ok: false, error: e.message }; }
   }
@@ -416,7 +425,7 @@ function vizProblem(v, key) {
 async function renderLens(force = false) {
   const key = selected(), host = $("lens");
   $("lens-title").textContent = t("lens");
-  const sig = JSON.stringify([key, key === "live" ? state.live : roundOf(key)?.time ?? null, dim, lang]);
+  const sig = JSON.stringify([key, key === "live" ? state.live : roundStamp(roundOf(key)), dim, lang]);
   if (!force && sig === lensSig) return;
   lensSig = sig;
   if (key == null) {
@@ -427,9 +436,10 @@ async function renderLens(force = false) {
     return;
   }
   const v = await loadViz(key);
-  if (JSON.stringify([selected(), key === "live" ? state.live : roundOf(key)?.time ?? null, dim, lang]) !== sig) return;
+  if (JSON.stringify([selected(), key === "live" ? state.live : roundStamp(roundOf(key)), dim, lang]) !== sig) return;
   lensViz = v;
   if (!v.ok) {
+    lensSig = null;
     host.innerHTML = `<div class="empty">${esc(vizProblem(v, key))}</div>`;
     $("ld").innerHTML = `<div class="empty">${esc(t("no_ld"))}</div>`;
     return;
@@ -467,7 +477,7 @@ function renderTabs() {
 function anaSignature(tab) {
   const r = anaRound();
   const modeling = JSON.stringify(state?.steps?.find((x) => x.id === "modeling")?.detail ?? null);
-  return JSON.stringify([tab, lang, r, roundOf(r)?.time ?? null, selected(), tab === "metrics" ? [state.metrics, state.metric_items, !!state.progress] : null,
+  return JSON.stringify([tab, lang, r, roundStamp(roundOf(r)), selected(), tab === "metrics" ? [state.metrics, state.metric_items, !!state.progress] : null,
     tab === "rounds" ? state.rounds : null, tab === "starts" ? modeling : null]);
 }
 
@@ -502,7 +512,7 @@ async function renderTabInto(pane, view) {
   const v = await loadViz(key);
   if (anaRound() !== key || pane.tab !== tab) return;
   anaViz = v;
-  if (!v.ok) { view.innerHTML = `<div class="empty">${esc(vizProblem(v, key))}</div>`; return; }
+  if (!v.ok) { pane.sig = null; view.innerHTML = `<div class="empty">${esc(vizProblem(v, key))}</div>`; return; }
   const plot = plotsFor().find((p) => p.id === tab);
   if (!plot) { view.innerHTML = ""; return; }
   if (!plot.gapless && v[plot.key] == null) { view.innerHTML = `<div class="empty">${esc(t("gap", t("tab_" + plot.id), v.system?.backend))}</div>`; return; }
@@ -1478,11 +1488,19 @@ function roundSource(r) {
 function renderRounds(view) {
   const rounds = state.rounds;
   if (!rounds.length) { view.innerHTML = `<div class="empty">${esc(t("no_rounds"))}</div>`; return; }
+  const deltaG = (idx) => {
+    if (idx <= 0) return "";
+    const cur = rounds[idx]?.shortfall, prev = rounds[idx - 1]?.shortfall;
+    if (cur == null || prev == null) return "";
+    const d = cur - prev;
+    if (d === 0) return ` <span class="tag">±0</span>`;
+    return ` <span class="tag ${d < 0 ? "ok" : ""}">${d > 0 ? "+" : ""}${fmtG(d)}</span>`;
+  };
   view.innerHTML = `<div class="table-wrap"><div class="figure"><div id="g-plot"></div></div><div class="foot">${esc(t("pick_round"))}</div>
     <table><tr><th>${esc(t("round"))}</th><th>${esc(t("tiers"))}</th><th class="num">${esc(t("shortfall"))}</th><th>${esc(t("state"))}</th><th>${esc(t("note"))}</th></tr>
-    ${rounds.slice().reverse().map((r) => `<tr class="${r.viz ? "pick" : ""} ${r.round === selected() ? "sel" : ""}" data-round="${r.round}">
+    ${rounds.map((r, idx) => ({ r, idx })).reverse().map(({ r, idx }) => `<tr class="${r.viz ? "pick" : ""} ${r.round === selected() ? "sel" : ""}" data-round="${r.round}">
       <td class="num" style="text-align:left">${t("select_round", r.round)}</td><td>${r.tiers.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}${roundSource(r)}</td>
-      <td class="num">${fmtG(r.shortfall)}</td><td>${r.achieved ? `<span class="tag ok">${esc(t("achieved"))}</span>` : ""}${r.deliverable ? `<span class="tag">${esc(t("deliverable"))}</span>` : ""}</td>
+      <td class="num">${fmtG(r.shortfall)}${deltaG(idx)}</td><td>${r.achieved ? `<span class="tag ok">${esc(t("achieved"))}</span>` : ""}${r.deliverable ? `<span class="tag">${esc(t("deliverable"))}</span>` : ""}</td>
       <td>${esc(r.note)}</td></tr>`).join("")}</table></div>`;
   view.querySelectorAll("tr.pick").forEach((tr) => tr.addEventListener("click", () => {
     pinnedRound = Number(tr.dataset.round);
@@ -2038,15 +2056,22 @@ $("gauges").addEventListener("click", (e) => {
   renderJudge(); renderNeed();
 });
 
+let lastMaxRound = null;
 async function poll() {
   try {
 
     const next = await api("state", document.hidden ? { hidden: "1" } : {});
     const text = JSON.stringify(next);
     if (text !== stateText) {
+      const prevMax = lastMaxRound;
       state = next; stateText = text;
       lang = next.lang === "en" ? "en" : "zh";
       document.documentElement.lang = lang;
+      const curMax = (next.rounds || []).at(-1)?.round ?? null;
+      if (prevMax != null && curMax != null && curMax > prevMax && pinnedRound === prevMax) {
+        pinnedRound = curMax;
+      }
+      lastMaxRound = curMax;
 
       if (typeof pinnedRound === "number" && !roundOf(pinnedRound)) pinnedRound = null;
       if (pinnedRound === "live" && next.live == null) pinnedRound = null;

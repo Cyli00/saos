@@ -106,9 +106,12 @@ def rounds_of(job: jobs.Job) -> list[dict[str, Any]]:
     for r in ledger.load(job.root / ledger.LEDGER_FILE, current_demand):
         evaluation = r.get("evaluation") or ""
         folder = evaluation.rsplit("/", 1)[0] if evaluation else ""
+        viz_path = (job.root / folder / "viz.json") if folder else None
+        has_viz = bool(viz_path is not None and viz_path.is_file())
+        viz_mtime = viz_path.stat().st_mtime_ns if has_viz and viz_path is not None else None
         out.append({"round": r["round"], "tiers": ledger.tiers_of(r), "note": r.get("note", ""), "shortfall": finite(r["shortfall"]),
                     "achieved": bool(r.get("achieved")), "deliverable": ledger.deliverable(r), "time": r.get("time"),
-                    "demand_sha": ledger.version(r)[0], "viz": bool(folder) and (job.root / folder / "viz.json").is_file(),
+                    "evaluation": evaluation, "demand_sha": ledger.version(r)[0], "viz": has_viz, "viz_mtime": viz_mtime,
                     "backend": r.get("backend", "zos"),
                     **({"confirmed_by": r["confirmed_by"], "agrees": bool(r.get("agrees"))} if r.get("confirmed_by") is not None else {}),
                     "values": {k: finite(v) for k, v in (r.get("values") or {}).items()},
