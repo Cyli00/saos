@@ -428,6 +428,48 @@
       "area": "rtc",
       "topic": "公差分析",
       "detail": "补齐需要复合附加面的面形扰动，以及滚动公差与其它元件组的组合。扩展稀疏 MTF 到无焦和非均匀光瞳，核对高像差下更多 FFT 网格的升档条件。复测向导焦距恰处台阶时的舍入。在能执行原生 TESTPLATEFIT 的环境中比较选板顺序和最终评价值。"
+    },
+    {
+      "id": 72,
+      "area": "rtc",
+      "topic": "macOS 真值回放",
+      "detail": "macOS 上没有 SCHOTT/MISC/MISC2 玻璃目录，约 1820 个依赖玻璃的用例（含 test_case_truth、test_modes、test_thermal_truth、test_surface_truth 等 OpticStudio 真值回放）未覆盖原生内核、FastOpt 和原生 Monte Carlo 路径；本机装好玻璃目录（Documents/Zemax/Glasscat 或 RTC_GLASSCAT）后整套重跑，与 RTC_DISABLE_NATIVE=1 的结果逐项对比。"
+    },
+    {
+      "id": 73,
+      "area": "rtc",
+      "topic": "原生内核",
+      "detail": "src/rtc/native.py：编译超时（subprocess.TimeoutExpired）和加载失败（ImportError）没有回退到 numba，会让 import rtc.kernel 失败；编译失败不留原因；.so 缓存在包目录，按源码哈希命名而不含 -mcpu=native 的机器信息，只读安装时每个进程都会重编。"
+    },
+    {
+      "id": 74,
+      "area": "rtc",
+      "topic": "原生内核",
+      "detail": "_native.c 的 parallel_for 在非 Apple 平台单线程，Linux（有 gcc 时会编译成功）可能慢于原来 numba 的 parallel=True；Windows 能否编译、是否退回 numba 未实测。按“回退单项不超过 5%”在两个平台各测一次基线。"
+    },
+    {
+      "id": 75,
+      "area": "rtc",
+      "topic": "原生内核",
+      "detail": "C 入口（parse_sys_view、fast_opt_create 的 GET_ARR、mc_batch）不校验 dtype、形状和字典键，约 40 处 malloc 不判空；传错时是段错误而不是异常。"
+    },
+    {
+      "id": 76,
+      "area": "saos",
+      "topic": "FastOpt",
+      "detail": "rtc_fast_opt / _fast_opt.inc 与 _fast_mc.inc 重写了一部分评价函数操作数和公差扰动，与 rtc_merit、tolerance 引擎是两份实现；加差分测试：凡 FastOpt.try_compile 成功的镜头，measure/jacobian 与原评价器逐项一致，原生 Monte Carlo 与 Python 路径逐项一致。原生 Monte Carlo 只接 TRAD/TCUR/TCON/TTHI/TIND/TABB/TPAR/TSDI，默认公差表（含 TEDX/TETX/TIRR/TWAV）不走它。"
+    },
+    {
+      "id": 77,
+      "area": "saos",
+      "topic": "daemon",
+      "detail": "POSIX 下 daemon 启动是“查 socket → 删除 → 绑定”，没有锁；两个并发启动时后者可能删掉前者的 socket，前者成为连不上的孤儿进程。Windows 的命名管道天然排他。用锁文件（fcntl.flock）包住绑定。"
+    },
+    {
+      "id": 78,
+      "area": "saos",
+      "topic": "约定",
+      "detail": "命令报错应为英文，但 31 处 SaosError 字面量和 starts/patents、starts/seq 里拼进报错与结果字段（blockers、excluded）的说明仍是中文，rtc 的 MaterialInvalid 等也会原样进入 BACKEND_UNSUPPORTED 报错。译完后在 tests/test_conventions.py 加检查，再从 AGENTS.md 删掉这条文字规则。"
     }
   ]
 }
