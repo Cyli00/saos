@@ -38,7 +38,8 @@
         {"file": "ARTON.AGF", "sha256": "a11994ea074b8e9472cddfc651812a9d88bac838fbc4b834ff2a3045769dc417"},
         {"file": "SABIC_Thermo_Optical_Polymers.agf", "sha256": "0e48acb0b83fb05d88fab98fd37855b88872c9a31947be2767e401e1b40c9b26"},
         {"file": "MISC.AGF", "sha256": "391b9ef601b92c6e314f293f6ace2f70c7df77dbe5a1cf6f10bb94677f7ecd88", "names": ["ACRYLIC", "COC", "POLYCARB", "POLYSTYR", "SAN"]}
-      ]
+      ],
+      "not_covered": ["water absorption", "birefringence", "moulding shrinkage"]
     }
   ],
   "excluded": [

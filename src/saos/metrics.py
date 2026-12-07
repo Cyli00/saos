@@ -291,7 +291,8 @@ def validate(spec: Any, *, judging: bool = False) -> tuple[Metric, dict[str, Any
 
 
 def measure(ctx, metric_id: str, **params) -> dict[str, Any]:
-    """One catalog metric on the current lens (workers too): the catalog entry's id, name, unit, shape, description,
+    """在当前镜头上测一项目录指标（worker 里也可用），只给数值，不作证据。
+    One catalog metric on the current lens (workers too): the catalog entry's id, name, unit, shape, description,
     axes, params and scalar_units, with value and scalars. Numbers only, never evidence. Metrics in mm or 1/mm and mtf
     need Millimeters lens units (BACKEND_UNSUPPORTED otherwise); a design failure gives value None with design_failure
     and reason."""
@@ -328,7 +329,8 @@ def picked(spec: dict[str, Any]) -> dict[str, str]:
 
 
 def catalog(ctx) -> list[dict[str, Any]]:
-    """The metric catalog: each metric's id, name, unit, shape, description, scalars, axes, scalar_units, params and
+    """指标目录：每项的字段与在当前后端上是否有计算路径。
+    The metric catalog: each metric's id, name, unit, shape, description, scalars, axes, scalar_units, params and
     availability on the current backend (the computation path exists, not that the lens is valid or the metric
     reconciled with OpticStudio)."""
     support = getattr(ctx.backend, "metric_support", None)

@@ -908,7 +908,7 @@ Results and files
   faces; explicit noncircular apertures are not extended. clearances gives the
   minimum glass/air spacing (negative means crossing); lenses lists clear and
   outer radii. edges_from_clear warns if no element has a mechanical margin;
-  in mm, thin glass warns against table 17-2 of 李晓彤 (diameter >=3 mm).
+  in mm, thin glass warns against table 17-2 of Li Xiaotong (diameter >=3 mm).
   NSC outlines: cylinders, rectangular volumes, sources and rectangular
   detectors from parameters; other types (Standard Lens, CAD, polygon objects)
   from a per-object ExportCAD STL mesh, cached by type, file, parameters and

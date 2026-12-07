@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -82,3 +83,23 @@ def test_relative_markdown_links_resolve():
             if not re.match(r"[a-z]+:", target) and not (path.parent / target).exists():
                 bad.append(f"{p}: {target}")
     assert bad == [], f"broken relative links (fix them after moving files): {bad}"
+
+
+def test_the_window_frontend_ships_without_a_node_build_chain():
+    node = [str(p) for p in repo_files() if p.name in ("package.json", "package-lock.json", "tsconfig.json") or "node_modules" in p.parts
+            or p.suffix in (".ts", ".tsx")]
+    assert node == [], f"流程图窗口的前端随包分发，不引入 Node 构建链：{node}"
+
+
+def test_patent_source_files_stay_out_of_the_repository():
+    tracked = subprocess.run(["git", "ls-files", "library/patents/seq"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    assert tracked == [], f"专利 .seq 原文件的出处与再分发条款未核实，只留在本地；版本库只放 index.jsonl：{tracked[:5]}"
+
+
+def test_todo_items_are_structured():
+    items = json.loads((ROOT / "todo.json").read_text(encoding="utf-8"))["items"]
+    ids = [item["id"] for item in items]
+    assert len(ids) == len(set(ids)) and all(isinstance(i, int) for i in ids)
+    bad = [item["id"] for item in items if set(item) - {"id", "area", "topic", "detail", "subitems"}
+           or item.get("area") not in ("saos", "rtc") or not str(item.get("detail") or "").strip()]
+    assert bad == [], f"todo.json 每条要有 id、area（saos/rtc）和 detail：{bad}"

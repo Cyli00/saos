@@ -90,6 +90,22 @@ def test_every_saos_command_in_the_docs_exists():
     sources = [(name, span, text) for name in DOCS for text in [(ROOT / name).read_text(encoding="utf-8")] for span in _code_spans(text)]
     sources += _help_sources(parser)
     assert len(sources) > 200
+    unknown = _unknown_commands(parser, sources)
+    assert not unknown, sorted(unknown)
+
+
+def test_the_workflow_window_names_only_existing_commands():
+    parser = cli.build_parser()
+    sources = []
+    for path in (ROOT / "src" / "saos" / "ui" / "static" / "app.js", ROOT / "src" / "saos" / "ui" / "stage.py"):
+        text = path.read_text(encoding="utf-8")
+        sources += [(path.name, line, text) for line in text.splitlines() if "saos " in line]
+    assert sources
+    unknown = _unknown_commands(parser, sources)
+    assert not unknown, f"命令改名或删除后同步流程图窗口：{sorted(unknown)}"
+
+
+def _unknown_commands(parser, sources) -> set[str]:
     unknown = set()
     for name, span, text in sources:
         for m in COMMAND_RE.finditer(span):
@@ -109,7 +125,7 @@ def test_every_saos_command_in_the_docs_exists():
                     unknown.add(f"{name}: {m.group(0)!r}")
                     break
                 current = choices[token]
-    assert not unknown, sorted(unknown)
+    return unknown
 
 
 def _has_docstring(key: str) -> bool:

@@ -20,3 +20,4 @@ archived/
 src/rtc/_native*.so
 src/rtc/_native*.pyd
 library/patents/seq/
+.DS_Store

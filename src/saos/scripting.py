@@ -197,24 +197,26 @@ class ScriptContext(KitMethods, MetricMethods, ExpertMethods):
 
     @property
     def lens(self) -> Path | None:
-        """The file of this job's loaded lens (a Path), or None when this job's lens is not loaded."""
+        """本任务已加载镜头的文件；没加载时为 None。
+        The file of this job's loaded lens (a Path), or None when this job's lens is not loaded."""
         loaded = self._daemon.loaded
         return loaded.path if loaded is not None and loaded.job.id == self.job.id else None
 
     @property
     def dirty(self) -> bool:
-        """Whether this job's loaded lens has unsaved changes."""
+        """本任务已加载的镜头是否有未保存修改。/ Whether this job's loaded lens has unsaved changes."""
         loaded = self._daemon.loaded
         return bool(loaded is not None and loaded.job.id == self.job.id and loaded.dirty)
 
     def describe(self) -> dict[str, Any]:
-        """The loaded lens's state: job, file (relative to lenses/) and dirty; file None when this job's lens is not
+        """已加载镜头的状态：任务、文件和未保存标记。
+        The loaded lens's state: job, file (relative to lenses/) and dirty; file None when this job's lens is not
         loaded."""
         loaded = self._daemon.loaded
         return loaded.describe() if loaded is not None and loaded.job.id == self.job.id else {"job": self.job.id, "file": None, "dirty": False}
 
     def mark_dirty(self) -> None:
-        """Record that this job's loaded lens has unsaved changes."""
+        """记下本任务已加载的镜头有未保存修改。/ Record that this job's loaded lens has unsaved changes."""
         loaded = self._daemon.loaded
         if loaded is not None and loaded.job.id == self.job.id:
             loaded.dirty = True

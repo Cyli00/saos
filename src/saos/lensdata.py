@@ -1,3 +1,20 @@
+"""镜头数据的基础约定：参数键语法、面引用的解析、批量追迹结果与光瞳采样。后端和测量库都用它，它只依赖 protocol。
+Lens-data conventions shared by the backends and the measurement library: the parameter-key grammar, resolving surface
+references, batch trace results and pupil sampling. It depends on protocol only.
+
+参数键 / parameter keys:
+    "<面>.<参数>"   面是序号（"3"、"-1" 为像面）或 Lens Data 的注释（"lens1 back"）；
+                    参数：radius、curvature（1/R，0 为平面）、thickness、conic、semi_diameter、mech_semi_diameter（零件外缘）、
+                    material、comment、nd、vd、dpgf、par<N>；rtc 的 grid<N> 按行索引格点，首点为 grid0
+    "aperture"      系统孔径值 / the system aperture value
+    "field.<n>.x"、"field.<n>.y"、"wave.<n>"   第 n 个视场坐标、第 n 个波长（µm）/ field n coordinates, wavelength n (µm)
+    "config.<c>.<r>" 多重结构第 r 行在结构 c 的值（变焦间隔、温度等）/ multi-configuration row r in configuration c
+    "object.<物体>.<参数>" 非序列物体：物体是序号或注释；参数为 x、y、z、tilt_x、tilt_y、tilt_z、material、comment、
+                    par<N> 或参数列标题（"Z Length"）、mean_path（体散射平均自由程）、vp.<DLL 参数名>（"vp.g"）
+                    / a non-sequential object by number or comment: position, tilt, material, comment, a parameter by
+                    par<N> or column header, mean_path, or vp.<DLL parameter name>
+"""
+
 from __future__ import annotations
 
 import re
