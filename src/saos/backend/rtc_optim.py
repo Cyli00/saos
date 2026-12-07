@@ -463,6 +463,8 @@ def local(problem: Problem, *, iterations: int | None = None, deadline: float | 
             point = accepted
             calm = calm + 1 if gain < 1e-10 and point.feasible else 0
             if on_progress is not None:
+                if problem._fast is not None:
+                    problem.apply(point.x)
                 on_progress({"merit": point.merit, "iteration": it, "violation": point.violation,
                              "elapsed_s": round(time.monotonic() - started, 1)})
             if calm >= 2:

@@ -1,13 +1,6 @@
 {
   "items": [
     {
-      "id": 76,
-      "priority": "P0",
-      "area": "saos",
-      "topic": "FastOpt",
-      "detail": "rtc_fast_opt / _fast_opt.inc 与 _fast_mc.inc 重写了一部分评价函数操作数和公差扰动，与 rtc_merit、tolerance 引擎是两份实现；加差分测试：凡 FastOpt.try_compile 成功的镜头，measure/jacobian 与原评价器逐项一致，原生 Monte Carlo 与 Python 路径逐项一致。原生 Monte Carlo 只接 TRAD/TCUR/TCON/TTHI/TIND/TABB/TPAR/TSDI，默认公差表（含 TEDX/TETX/TIRR/TWAV）不走它。"
-    },
-    {
       "id": 13,
       "priority": "P1",
       "area": "saos",

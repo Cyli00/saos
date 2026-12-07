@@ -75,6 +75,8 @@ class FastOpt:
             return None
         if lens.field_type != "ANGLE" or lens.aperture_type not in _AP_ID or lens.ray_aiming != 0:
             return None
+        if lens.units.upper() != "MM":
+            return None
         if lens.afocal_unit or np.any(lens.vignetting):
             return None
         if lens.apodization not in ("", "Uniform") and lens.apodization_factor != 0:
@@ -93,6 +95,8 @@ class FastOpt:
         items = primary.items
         S = len(items)
         if S < 2 or S > 250:
+            return None
+        if lens.aperture_type == "FLOA" and not items[primary.stop].surface.semi_fixed:
             return None
         packed = primary.packed()
         if isinstance(packed.P, tuple) or packed.profiles is not None:
@@ -200,6 +204,10 @@ class FastOpt:
                 if op in ("RWCE", "RWCH"):
                     n_rings, wave_arg = r.int1, r.int2
                     if not 1 <= n_rings <= 20:
+                        return None
+                    if wave_arg and wave_arg != lens.primary_wave:
+                        return None
+                    if any(it.surface.aperture_code != 0 for it in items):
                         return None
                     hx, hy = float(r.data[0]), float(r.data[1])
                     px_r, py_r, pw_r = rms_pupil(n_rings, True)
@@ -322,7 +330,7 @@ class FastOpt:
                     lray = wanted[key][(px, py)]
                     mems_i.append((pfi, lray, wn - 1))
                     mems_f.append(wt)
-                grps_i.append((3, 0, 0, m_start, len(mems_i) - m_start))
+                grps_i.append((3 if is_ce else 4, 0, 0, m_start, len(mems_i) - m_start))
 
         rows_i = []
         rows_f = []

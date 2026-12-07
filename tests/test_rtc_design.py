@@ -388,21 +388,20 @@ def test_optimisation_restores_the_accepted_point_when_an_evaluation_is_interrup
     problem = backend._problem()
     problem.jacobian_method = jacobian
     initial = problem.values()
-    evaluate = problem.evaluator.evaluate
+    measure = problem.measure
     measurements = []
     clock = [0.0]
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
 
-    def interrupted():
-        measurements.append(problem.values())
-        result = evaluate()
+    def interrupted(x):
+        measurements.append(np.asarray(x, dtype=float).copy())
         if len(measurements) == 2:
             clock[0] = 2.0
             if stop == "error":
                 raise RuntimeError("求值中断")
-        return result
+        return measure(x)
 
-    monkeypatch.setattr(problem.evaluator, "evaluate", interrupted)
+    monkeypatch.setattr(problem, "measure", interrupted)
     if stop == "error":
         with pytest.raises(RuntimeError, match="求值中断"):
             rtc_optim.local(problem, iterations=5)

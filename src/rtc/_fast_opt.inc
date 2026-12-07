@@ -383,6 +383,45 @@ static inline void compute_pupils_val(const FastOpt *fo, int w,
     }
 }
 
+static inline double compute_effl_real(const FastOpt *fo, int w, double r_ep) {
+    const int S = fo->S;
+    const double *na = fo->w_nafter + (size_t)w * S;
+    double epd = 2.0 * r_ep;
+    double h = 1e-4 * ((isfinite(epd) && epd > 0.0) ? epd : 1.0);
+    SysView sv = {S, S - 1, 0, 0, fo->mode, fo->w_P, fo->w_AP, fo->w_vz,
+                  na, fo->mirror, fo->sign, fo->index,
+                  NULL, NULL, fo->n0[w], fo->wave_mm[w]};
+    double out[256 * 7];
+    double ox, oy;
+    int64_t err = 0, vig = 0;
+    walk_plain_coaxial(&sv, S - 1, 0, 1, 0.0, h, 0.0, 0.0, 0.0, 1.0, 1, out, &ox, &oy, &err, &vig);
+    if (err != 0 || S < 2) return NAN;
+    const double *s_prev = out + (size_t)(S - 2) * 7;
+    double m = s_prev[4], n = s_prev[5];
+    if (m == 0.0) return INFINITY;
+    double n_img = fabs(na[S - 2]);
+    return -h * fabs(n) * fo->sign[S - 2] / (m * n_img);
+}
+
+static inline double edge_effective_height(const FastOpt *fo, int s, int mode, double scale, int *out_src) {
+    double semi = fo->w_semi[s];
+    int fixed_ap = 0;
+    if (!mode) {
+        const double *ap = fo->w_AP + (size_t)s * 7;
+        if ((int)ap[0] == 1 && ap[1] == 0.0 && ap[3] == 0.0 && ap[4] == 0.0 && ap[2] > 0.0 && ap[2] < semi) {
+            semi = ap[2];
+            fixed_ap = 1;
+        }
+    }
+    double r = mode ? semi : fo->w_mech[s];
+    if (r < semi) {
+        if (out_src) *out_src = 1;
+        return r * scale;
+    }
+    if (out_src) *out_src = fixed_ap ? 2 : 0;
+    return semi * scale;
+}
+
 static inline double compute_real_exit_pos(const FastOpt *fo, double z_ep_p, double *out_height) {
     int pw = fo->primary_wave;
     int S = fo->S;
@@ -829,6 +868,34 @@ static int fast_opt_eval_core(FastOpt *fo, const double *x, double *out_r, doubl
             }
             ref[0] = sopd / sum_w;
             ref[1] = 0.0; ref[2] = 0.0;
+        } else if (ge->kind == 4) {
+            double wp_sum[32], wp_w[32];
+            int wp_cnt[32];
+            for (int w = 0; w < W; w++) { wp_sum[w] = 0.0; wp_w[w] = 0.0; wp_cnt[w] = 0; }
+            for (int m = 0; m < ge->mem_count; m++) {
+                const GrpMember *gm = &fo->mems[ge->mem_start + m];
+                int gi = fo->pfs[gm->pf_idx].ray_start + gm->local_ray;
+                if (!fo->ray_opd_ok[gi]) continue;
+                double wt = use_ones ? 1.0 : gm->weight;
+                int w = gm->wave;
+                wp_sum[w] += wt * fo->ray_opd[gi];
+                wp_w[w] += wt;
+                wp_cnt[w]++;
+            }
+            ref[0] = 0.0; ref[1] = 0.0; ref[2] = 0.0;
+            for (int w = 0; w < W; w++) {
+                if (wp_w[w] > 0.0) ref[3 + w] = wp_sum[w] / wp_w[w];
+                else if (wp_cnt[w] > 0) {
+                    double s0 = 0.0;
+                    for (int m = 0; m < ge->mem_count; m++) {
+                        const GrpMember *gm = &fo->mems[ge->mem_start + m];
+                        if (gm->wave != w) continue;
+                        int gi = fo->pfs[gm->pf_idx].ray_start + gm->local_ray;
+                        if (fo->ray_opd_ok[gi]) s0 += fo->ray_opd[gi];
+                    }
+                    ref[3 + w] = s0 / (double)wp_cnt[w];
+                } else ref[3 + w] = 0.0;
+            }
         } else {
             double wp_sum[32], wp_w[32];
             int wp_cnt[32];
@@ -969,21 +1036,28 @@ static int fast_opt_eval_core(FastOpt *fo, const double *x, double *out_r, doubl
             }
             case ROP_EFFL: {
                 int w = rs->i2 > 0 ? (rs->i2 - 1) : fo->primary_wave;
-                if (w == fo->primary_wave) {
-                    val = effl_p;
-                } else {
-                    double d1, d2, ef;
-                    compute_pupils_val(fo, w, &d1, &d2, &ef, NULL);
-                    val = ef;
+                double r_w = r_ep_p;
+                if (w != fo->primary_wave) {
+                    double d1, d2;
+                    compute_pupils_val(fo, w, &d1, &d2, NULL, NULL);
+                    r_w = d2;
                 }
+                val = compute_effl_real(fo, w, r_w);
                 break;
             }
             case ROP_WFNO: val = wfno_p; break;
-            case ROP_ISFN: val = effl_p / (2.0 * r_ep_p); break;
+            case ROP_ISFN: {
+                double ef_real = compute_effl_real(fo, fo->primary_wave, r_ep_p);
+                val = ef_real / (2.0 * r_ep_p);
+                break;
+            }
             case ROP_TOTR: {
-                double tot = 0.0;
-                for (int m = 0; m < S - 1; m++) tot += fo->w_thick[m];
-                val = tot;
+                double zmin = fo->w_vz[0], zmax = fo->w_vz[0];
+                for (int m = 1; m < S; m++) {
+                    if (fo->w_vz[m] < zmin) zmin = fo->w_vz[m];
+                    if (fo->w_vz[m] > zmax) zmax = fo->w_vz[m];
+                }
+                val = zmax - zmin;
                 break;
             }
             case ROP_TTHI: {
@@ -1034,10 +1108,8 @@ static int fast_opt_eval_core(FastOpt *fo, const double *x, double *out_r, doubl
                         actual = fo->w_thick[bs->surf_a];
                     } else if (bs->kind == 1) {
                         double scale = (bs->zone != 0.0) ? (fabs(bs->zone) < 1.0 ? fabs(bs->zone) : 1.0) : 1.0;
-                        double ra = bs->mode ? fo->w_semi[bs->surf_a] : fo->w_mech[bs->surf_a];
-                        double rb = bs->mode ? fo->w_semi[bs->surf_b] : fo->w_mech[bs->surf_b];
-                        double ha = (ra < fo->w_semi[bs->surf_a] ? ra : fo->w_semi[bs->surf_a]) * scale;
-                        double hb = (rb < fo->w_semi[bs->surf_b] ? rb : fo->w_semi[bs->surf_b]) * scale;
+                        double ha = edge_effective_height(fo, bs->surf_a, bs->mode, scale, NULL);
+                        double hb = edge_effective_height(fo, bs->surf_b, bs->mode, scale, NULL);
                         double za, zb, tmp1, tmp2;
                         sag_eval(fo->w_P + (size_t)bs->surf_a * ROW_WIDTH, 0.0, ha, &za, &tmp1, &tmp2);
                         sag_eval(fo->w_P + (size_t)bs->surf_b * ROW_WIDTH, 0.0, hb, &zb, &tmp1, &tmp2);
@@ -1425,6 +1497,54 @@ static int fast_opt_jac_core(FastOpt *fo, const double *x, double *out_J, double
         TanView tep = {V, nlinks > 0, d_vz, lw_ptr, lw_var, lw_col, lw_mult, slot_ep, 2};
         jctx.tan_w[w] = tep;
 
+        {
+            double r_w = r_ep_p;
+            double dr_w[256];
+            if (w == fo->primary_wave) {
+                memcpy(dr_w, dr_ep_p, (size_t)V * sizeof(double));
+            } else {
+                double d1, d2;
+                compute_pupils_val(fo, w, &d1, &d2, NULL, NULL);
+                r_w = d2;
+                memset(dr_w, 0, (size_t)V * sizeof(double));
+            }
+            double epd_w = 2.0 * r_w;
+            int has_epd = isfinite(epd_w) && epd_w > 0.0;
+            double h_pb = 1e-4 * (has_epd ? epd_w : 1.0);
+            double zarr_s[64], sy_s[64], pb_t_s[64 * TANGENT_WIDTH];
+            double *zarr = (V <= 64) ? zarr_s : (double *)calloc((size_t)V, sizeof(double));
+            double *sy_pb = (V <= 64) ? sy_s : (double *)malloc((size_t)V * sizeof(double));
+            double *pb_t = (V <= 64) ? pb_t_s : (double *)malloc((size_t)V * TANGENT_WIDTH * sizeof(double));
+            if (V <= 64) memset(zarr_s, 0, (size_t)V * sizeof(double));
+            for (int j = 0; j < V; j++) sy_pb[j] = has_epd ? (2e-4 * dr_w[j]) : 0.0;
+            int64_t slot_pb[256];
+            for (int k = 0; k < S; k++) slot_pb[k] = (k == S - 2) ? 0 : -1;
+            TanView tpb = {V, nlinks > 0, d_vz, lw_ptr, lw_var, lw_col, lw_mult, slot_pb, 1};
+            int64_t err_pb = 0, vig_pb = 0;
+            walk_coaxial_ad(&sv, &tpb, S - 2, 0.0, h_pb, 0.0, 0.0, 0.0, 1.0,
+                            zarr, sy_pb, zarr, zarr, zarr, zarr, zarr, jctx.hi_k,
+                            1, tmp_ray_out, pb_t, &err_pb, &vig_pb);
+            if (err_pb == 0 && S >= 2) {
+                const double *sp = tmp_ray_out + (size_t)(S - 2) * 7;
+                double m = sp[4], n = sp[5];
+                double na_prev = fo->w_nafter[(size_t)w * S + S - 2];
+                double n_img = fabs(na_prev);
+                double sg_ni = na_prev >= 0.0 ? 1.0 : -1.0;
+                double sg_n = n >= 0.0 ? 1.0 : -1.0;
+                if (fabs(m) > 1e-30 && fabs(n) > 1e-30 && n_img > 1e-30) {
+                    double ef = -h_pb * fabs(n) * fo->sign[S - 2] / (m * n_img);
+                    const double *dn_img = d_na + ((size_t)w * S + S - 2) * V;
+                    for (int j = 0; j < V; j++) {
+                        const double *tj = pb_t + (size_t)j * TANGENT_WIDTH;
+                        double d_nabs = sg_n * tj[5];
+                        double d_ni = sg_ni * dn_img[j];
+                        deffl_w[w * 256 + j] = ef * (sy_pb[j] / h_pb + d_nabs / fabs(n) - tj[4] / m - d_ni / n_img);
+                    }
+                }
+            }
+            if (V > 64) { free(pb_t); free(sy_pb); free(zarr); }
+        }
+
         if (w == fo->primary_wave && fo->any_opd && isfinite(fo->cached_z_xp_p)) {
             double sl = tan(fo->cached_xp_height * (M_PI / 180.0));
             double inv = 1.0 / sqrt(sl * sl + 1.0);
@@ -1610,6 +1730,31 @@ static int fast_opt_jac_core(FastOpt *fo, const double *x, double *out_J, double
                 const double *dop = d_opd + (size_t)gi * V;
                 for (int j = 0; j < V; j++) dref[0 * V + j] += wt * dop[j];
             }
+        } else if (ge->kind == 4) {
+            double wp_w[32];
+            int wp_cnt[32];
+            for (int w = 0; w < W; w++) { wp_w[w] = 0.0; wp_cnt[w] = 0; }
+            for (int m = 0; m < ge->mem_count; m++) {
+                const GrpMember *gm = &fo->mems[ge->mem_start + m];
+                int gi = fo->pfs[gm->pf_idx].ray_start + gm->local_ray;
+                if (!fo->ray_opd_ok[gi]) continue;
+                double wt = use_ones ? 1.0 : gm->weight;
+                wp_w[gm->wave] += wt; wp_cnt[gm->wave]++;
+            }
+            for (int j = 0; j < V; j++) {
+                double d_pis[32];
+                for (int w = 0; w < W; w++) d_pis[w] = 0.0;
+                for (int m = 0; m < ge->mem_count; m++) {
+                    const GrpMember *gm = &fo->mems[ge->mem_start + m];
+                    int gi = fo->pfs[gm->pf_idx].ray_start + gm->local_ray;
+                    if (!fo->ray_opd_ok[gi]) continue;
+                    double wt = use_ones ? 1.0 : gm->weight;
+                    int w = gm->wave;
+                    if (wp_w[w] > 0.0) d_pis[w] += (wt / wp_w[w]) * d_opd[(size_t)gi * V + j];
+                    else if (wp_cnt[w] > 0) d_pis[w] += d_opd[(size_t)gi * V + j] / (double)wp_cnt[w];
+                }
+                for (int w = 0; w < W; w++) dref[(3 + w) * V + j] = d_pis[w];
+            }
         } else {
             double wp_w[32], piston[32];
             int wp_cnt[32];
@@ -1784,7 +1929,7 @@ static int fast_opt_jac_core(FastOpt *fo, const double *x, double *out_J, double
                 break;
             }
             case ROP_ISFN: {
-                double ef = fo->cached_effl_p;
+                double ef = compute_effl_real(fo, fo->primary_wave, r_ep_p);
                 double epd = 2.0 * r_ep_p;
                 const double *def = deffl_w + fo->primary_wave * 256;
                 for (int j = 0; j < V; j++) {
@@ -1792,10 +1937,15 @@ static int fast_opt_jac_core(FastOpt *fo, const double *x, double *out_J, double
                 }
                 break;
             }
-            case ROP_TOTR:
-                for (int m = 0; m < S - 1; m++)
-                    for (int j = 0; j < V; j++) dr[j] += d_th[(size_t)m * V + j];
+            case ROP_TOTR: {
+                int imin = 0, imax = 0;
+                for (int m = 1; m < S; m++) {
+                    if (fo->w_vz[m] < fo->w_vz[imin]) imin = m;
+                    if (fo->w_vz[m] > fo->w_vz[imax]) imax = m;
+                }
+                for (int j = 0; j < V; j++) dr[j] = d_vz[(size_t)imax * V + j] - d_vz[(size_t)imin * V + j];
                 break;
+            }
             case ROP_TTHI:
                 for (int m = rs->i1; m <= rs->i2; m++)
                     for (int j = 0; j < V; j++) dr[j] += d_th[(size_t)m * V + j];
@@ -1878,22 +2028,19 @@ static int fast_opt_jac_core(FastOpt *fo, const double *x, double *out_J, double
         } else if (bs->kind == 1) {
             int sa = bs->surf_a, sb = bs->surf_b;
             double scale = (bs->zone != 0.0) ? (fabs(bs->zone) < 1.0 ? fabs(bs->zone) : 1.0) : 1.0;
-            double ra = bs->mode ? fo->w_semi[sa] : fo->w_mech[sa];
-            double rb = bs->mode ? fo->w_semi[sb] : fo->w_mech[sb];
-            int use_mech_a = !bs->mode && (ra < fo->w_semi[sa]);
-            int use_mech_b = !bs->mode && (rb < fo->w_semi[sb]);
-            double ha = (ra < fo->w_semi[sa] ? ra : fo->w_semi[sa]) * scale;
-            double hb = (rb < fo->w_semi[sb] ? rb : fo->w_semi[sb]) * scale;
+            int src_a = 0, src_b = 0;
+            double ha = edge_effective_height(fo, sa, bs->mode, scale, &src_a);
+            double hb = edge_effective_height(fo, sb, bs->mode, scale, &src_b);
             const double *row_a = fo->w_P + (size_t)sa * ROW_WIDTH;
             const double *row_b = fo->w_P + (size_t)sb * ROW_WIDTH;
             double za, zax, zay, zb, zbx, zby;
             sag_eval(row_a, 0.0, ha, &za, &zax, &zay);
             sag_eval(row_b, 0.0, hb, &zb, &zbx, &zby);
-            const double *dha = (use_mech_a ? d_mech : d_semi) + (size_t)sa * V;
-            const double *dhb = (use_mech_b ? d_mech : d_semi) + (size_t)sb * V;
+            const double *dha = (src_a == 1 ? d_mech : d_semi) + (size_t)sa * V;
+            const double *dhb = (src_b == 1 ? d_mech : d_semi) + (size_t)sb * V;
             for (int j = 0; j < V; j++) {
-                double d_za = zay * dha[j] * scale;
-                double d_zb = zby * dhb[j] * scale;
+                double d_za = (src_a == 2 ? 0.0 : zay * dha[j] * scale);
+                double d_zb = (src_b == 2 ? 0.0 : zby * dhb[j] * scale);
                 double dc_a = d_curv_cell[(size_t)sa * V + j];
                 if (dc_a != 0.0) {
                     double dz, dzx, dzy;
