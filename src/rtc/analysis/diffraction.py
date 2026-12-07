@@ -1,5 +1,3 @@
-"""FFT 像面强度和复 OTF，光瞳间距由方向孔径、波长及像元间距决定。"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -11,7 +9,7 @@ from .wavefront import marginal_na, wavefront_rays
 
 
 class Undersampled(ValueError):
-    """光瞳采样不足以区分完整的相位周期。"""
+    pass
 
 
 def _pupil(system, hx, hy, n, radii, primary, aberrated, experimental, check_sampling=False):
@@ -30,7 +28,6 @@ def _pupil(system, hx, hy, n, radii, primary, aberrated, experimental, check_sam
     amplitude = np.where(valid, np.sqrt(system.pupil_weight(x, y)), np.nan)
     yy, xx = np.ogrid[1:n-1, 1:n-1]
     checker = (xx+yy) % 2 == 0
-    # 四邻点有值时交错点直接插值，即使实追该点会被挡；中心相位仍用实追。
     for values in (amplitude, phase):
         mean = (values[:-2, 1:-1] + values[2:, 1:-1] + values[1:-1, :-2] + values[1:-1, 2:]) / 4
         use = checker & np.isfinite(mean)
@@ -47,7 +44,6 @@ def _pupil(system, hx, hy, n, radii, primary, aberrated, experimental, check_sam
 
 def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=False, kind="Linear",
               polychromatic=False, experimental=False):
-    """FFT PSF。delta 为 µm，零取自动采样，负数用全光瞳。返回强度或复振幅分量与像元间距。"""
     systems = [(s, w) for s, w in systems if w > 0]
     if not systems or not np.isfinite(delta):
         raise ValueError("positive wavelength weights and a finite image delta are required")
@@ -101,30 +97,35 @@ def fft_image(systems, hx=0., hy=0., *, n=64, delta=0., output=None, normalize=F
 def _frequency_cutoff(system, hx, hy):
     if system.lens.afocal_unit:
         return np.full(2, system.angular_frequency_cutoff())
-    chief = trace(system, [0.], [0.], hx, hy)
-    cosines = np.array([chief.l[0, -1], chief.m[0, -1]])
-    return 2*marginal_na(system, hx, hy)*(abs(chief.n[0, -1]) / np.hypot(cosines, chief.n[0, -1]))/(.001*system.wavelength)
+    block = trace(system, [0., 1., -1., 0., 0.], [0., 0., 0., 1., -1.], hx, hy, endpoints_only=True)
+    if block.error.any():
+        raise NotImplementedError("cannot determine image sampling with a lost marginal ray")
+    directions = np.column_stack((block.l[:, -1], block.m[:, -1], block.n[:, -1]))
+    apertures = np.linalg.norm(np.cross(directions[1:], directions[0]), axis=1)
+    na = abs(system.n_before(len(system.items) - 1)) * apertures.reshape(2, 2).mean(axis=1)
+    cosines = np.array([block.l[0, -1], block.m[0, -1]])
+    return 2*na*(abs(block.n[0, -1]) / np.hypot(cosines, block.n[0, -1]))/(.001*system.wavelength)
 
 
 def otf_axes(system, hx, hy, n, aberrated, *, primary=False, check_sampling=False):
-    """每个像面轴的复 OTF 与频率间距（有焦 cycles/mm，无焦为每角度单位的周期数）。"""
     if not 8 <= n <= 1024 or n % 2:
         raise ValueError("FFT pupil sampling requires an even size between 8 and 1024")
     pupil = _pupil(system, hx, hy, n, (n//2-1, n//2-1), primary, aberrated, True, check_sampling)
     spectrum = np.fft.fft2(pupil, s=(2*n, 2*n), axes=(0, 1))
-    auto = np.fft.ifft2(np.abs(spectrum)**2) / np.sum(np.abs(pupil)**2)
+    power = spectrum.real * spectrum.real + spectrum.imag * spectrum.imag
+    norm = float(np.sum(pupil.real * pupil.real + pupil.imag * pupil.imag)) * (2 * n)
+    auto_x = np.fft.ifft(power.sum(axis=0))[:n] / norm
+    auto_y = np.fft.ifft(power.sum(axis=1))[:n] / norm
     cutoff = _frequency_cutoff(system, hx, hy)
-    return ((auto[0, :n], cutoff[0]/(n-1)), (auto[:n, 0], cutoff[1]/(n-1)))
+    return ((auto_x, cutoff[0]/(n-1)), (auto_y, cutoff[1]/(n-1)))
 
 
 def interpolate(values, step, frequencies):
-    """在频率覆盖范围内三次样条插值，截止频率以外返回零。"""
     spline = CubicSpline(step*np.arange(len(values)), values, bc_type="natural", extrapolate=False)
     return np.nan_to_num(spline(frequencies))
 
 
 def _display_curve(x, y, frequencies):
-    # 24.1 的 300 点显示样条右端满足 L² S″(L) = 3(L S′(L) − S(L))，末端测得的三次段直接给出此关系。
     length = x[-1]
     natural = CubicSpline(x, y, bc_type="natural")
     response = CubicSpline(x, np.zeros_like(y), bc_type=((2, 0.), (2, 1.)))
@@ -133,7 +134,6 @@ def _display_curve(x, y, frequencies):
 
 
 def mtf(systems, hx, hy, frequencies, n, aberrated, *, kind="Modulation", display_top=None, polychromatic=None, check_sampling=False):
-    """多波长先按谱权重叠加复 OTF，再取调制、实部、虚部或相位。display_top 指定分析的中间显示网格。"""
     systems = [(s, w) for s, w in systems if w > 0]
     if not systems:
         raise ValueError("no wavelengths with positive weight")
@@ -227,7 +227,6 @@ def _overlap_integral(system, hx, hy, dim, half_shift, nodes, weights, primary, 
 
 
 def autocorrelation(systems, hx, hy, frequencies, n=64, aberrated=True):
-    """在指定频率直接积分平移后两个光瞳的交集，频率无插值；n 为交集两侧各自的高斯积分阶数。"""
     from scipy.special import roots_legendre
 
     if not isinstance(n, int) or not 4 <= n <= 256:

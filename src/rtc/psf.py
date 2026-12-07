@@ -1,15 +1,3 @@
-"""出瞳、OPD、PSF（FFT / Huygens）、Strehl。
-
-OPD 的定义（与 OpticStudio 一致）：
-1. 以主光线在像面的交点为球心 C；
-2. 参考球半径 R = |出瞳处主光线点 − C|；
-3. 每条光线追到像面后沿其出射方向反向延伸到参考球面；
-   OPD = (光程 + n_image·s) − 主光线的同一量。
-
-Huygens PSF：出瞳每个采样点向像面每个网格点直接叠加子波，
-复杂度 O(N光瞳 × N像面)，按像面行分块以限制内存。
-"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -19,7 +7,6 @@ from .trace import trace
 
 
 def exit_pupil(system: OpticalSystem) -> tuple[float, float]:
-    """(相对像面的位置, 半口径)。位置为负表示在像面之前。"""
     z, mag = system.exit_pupil()
     if system.stop is None:
         return z, float("nan")
@@ -27,7 +14,6 @@ def exit_pupil(system: OpticalSystem) -> tuple[float, float]:
 
 
 def pupil_grid(n: int = 32, kind: str = "square"):
-    """归一化光瞳采样：(px, py, mask)。"""
     if kind == "square":
         v = np.linspace(-1.0, 1.0, n)
         px, py = np.meshgrid(v, v)
@@ -45,7 +31,6 @@ def pupil_grid(n: int = 32, kind: str = "square"):
 
 
 def _pupil_frame(system: OpticalSystem, px, py, mask):
-    """出瞳采样点的物理坐标（全局 z，单位 mm）与参考球半径。"""
     z_pos, r_pupil = exit_pupil(system)
     k_img = len(system.items) - 1
     chief = trace(system, [0.0], [0.0])
@@ -71,11 +56,6 @@ def _check_opd(system: OpticalSystem, experimental: bool = False) -> None:
 
 
 def opd_rays(system: OpticalSystem, px, py, hx: float = 0.0, hy: float = 0.0, *, experimental: bool = False):
-    """视场 (hx, hy) 下一批光线相对该视场主光线的 OPD（mm），参考球心在主光线与像面的交点。
-    返回 (opd, ok)：ok 为假的光线（追迹出错、被渐晕或拦截）opd 为 nan。不去倾斜；主光线自身的 OPD 恒为 0。
-
-    定义见 :func:`opd_from_trace`。``experimental`` 只放开反射面。
-    """
     _check_opd(system, experimental)
     px = np.atleast_1d(np.asarray(px, float))
     py = np.atleast_1d(np.asarray(py, float))
@@ -86,9 +66,6 @@ def opd_rays(system: OpticalSystem, px, py, hx: float = 0.0, hy: float = 0.0, *,
 
 
 def incoming_path(system: OpticalSystem, block, hx: float, hy: float) -> np.ndarray:
-    """发射处到第 1 面交点的光程（mm）。RayBlock.opl 与 PLEN 一样从第 1 面计起，这一段要另补：
-    无穷远物取交点在入射方向上的投影（同一入射等相位面），有限物距按每条光线首面交点相对物点的 z 取有符号距离。
-    漏掉它时，第 1 面弯曲的镜头 OPD 差几百个波（sequential 案例对 OpticStudio OPDC 实测差 346–1092 个波）。"""
     first = np.c_[block.x[:, 0], block.y[:, 0], block.z[:, 0]]
     pose = system.items[0].launch_pose()
     first = first @ pose[:3, :3].T + pose[:3, 3]
@@ -105,15 +82,13 @@ def incoming_path(system: OpticalSystem, block, hx: float, hy: float) -> np.ndar
 
 
 def reference_sphere(system: OpticalSystem, block, chief_index: int = 0) -> tuple[np.ndarray, float, float]:
-    """参考球 (球心, 半径, 取根的符号)：球心在主光线像点，半径是出瞳平面沿主光线到像点的距离。"""
     z_pos, _ = exit_pupil(system)
     if not np.isfinite(z_pos):
         raise ValueError("出瞳在无穷远：请用平面参考（reference='planar'）而不是球面参考")
-    k_img = len(system.items) - 1
+    k_img = -1
     if int(block.error[chief_index]) != 0 or int(block.vig[chief_index]) != 0:
         raise ValueError("主光线追不到像面或被拦截，没有参考球面")
     C = np.array([block.x[chief_index, k_img], block.y[chief_index, k_img], block.z[chief_index, k_img]])
-    # 奇数次反射后光线沿 −z 传播：方向还原成几何方向
     chief_n = system.items[-1].sign * block.n[chief_index, k_img]
     if abs(chief_n) < 1e-14:
         raise ValueError("主光线与像面相切，参考球半径没有定义")
@@ -123,16 +98,8 @@ def reference_sphere(system: OpticalSystem, block, chief_index: int = 0) -> tupl
 def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
                    experimental: bool = False, hx: float = 0.0, hy: float = 0.0, reference=None,
                    include_vignetted: bool = False, obscured_reference: bool = False, plane_normal=None):
-    """从同一视场、包含主光线的追迹结果计算 OPD（mm），复用光程和像面交点。``hx``、``hy`` 必须是 block 的视场。
-    include_vignetted=True 时也返回穿过遮挡后到达像面的几何光程差（对应逐条 OPDC）。
-
-    参考球见 :func:`reference_sphere`；光程含发射处到第 1 面的一段（:func:`incoming_path`）。
-    ``reference`` 给出别的系统的参考球时用它，OPD 仍相对本批的主光线：OpticStudio 的 OPDC/OPDM/OPDX 在非主波长上
-    用的是主波长的参考球，球心和半径都取主波长（2026-11-10 真机：用本波长的参考球差 1.2e-2 个波，换成主波长后差 1e-10）。
-    无穷远物、角度视场下与 OpticStudio OPDC 逐条对过（tests/rtc/test_case_truth.py，1e-5 个波以内）；
-    有限物距与折叠平面镜对账见 tests/rtc/test_geometry_truth.py。``experimental`` 只放开反射面。"""
     _check_opd(system, experimental)
-    k_img = len(system.items) - 1
+    k_img = -1
     if int(block.error[chief_index]) != 0 or (block.vig[chief_index] and not obscured_reference):
         raise ValueError("主光线追不到像面或被拦截，没有参考球面")
     C, R, root_sign = reference_sphere(system, block, chief_index) if reference is None else reference
@@ -157,12 +124,9 @@ def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
             return -(opl + n_img * distance)
         bq = -(diff * d).sum(axis=1)
         cq = (diff * diff).sum(axis=1) - R * R
-        # 延长到参考球面：s² − 2·bq·s + cq = 0，取出瞳所在一侧的根
         discriminant = bq * bq - cq
         s = bq + root_sign * np.sqrt(np.maximum(discriminant, 0.0))
         s = np.where(discriminant >= 0.0, s, np.nan)
-        # 符号同 OpticStudio OPDC：光程比参考球面短为正（2026-10-28 对照，见 tests/test_paraxial_glass.py）；
-        # Huygens 叠加里 ph = k·(phase0 − dist) 也要这个符号
         return -(opl + n_img * s)
 
     paths = path(block)
@@ -176,11 +140,6 @@ def opd_from_trace(system: OpticalSystem, block, *, chief_index: int = 0,
 def opd_map(system: OpticalSystem, px=None, py=None, n: int = 32, kind: str = "square",
             wavefront: bool = True, remove_tilt: bool = True, hx: float = 0.0, hy: float = 0.0,
             *, experimental: bool = False):
-    """OPD 图。返回 (opd, mask, px, py)，单位：``wavefront`` 真时是 waves，否则 mm。
-    ``hx``、``hy`` 是归一化视场；mask 不含追迹出错、被渐晕或拦截的光线（它们的 opd 置 0）。
-
-    若光路含相位光程尚未对账的面型，抛出 NotImplementedError。
-    """
     if px is None or py is None:
         px, py, mask = pupil_grid(n, kind)
     else:
@@ -190,7 +149,6 @@ def opd_map(system: OpticalSystem, px=None, py=None, n: int = 32, kind: str = "s
     opd, ok = opd_rays(system, px, py, hx, hy, experimental=experimental)
     mask = mask & ok
     opd = np.where(ok, opd, 0.0)
-    # 去掉 piston；再按需去掉倾斜（倾斜只让像点平移，不改变 Strehl——Zemax 的 STRH 与倾斜无关）
     opd = opd - opd[np.argmin(np.hypot(px, py))]
     if remove_tilt and mask.sum() >= 3:
         A = np.stack([np.ones(mask.sum()), px[mask], py[mask]], axis=1)
@@ -202,7 +160,6 @@ def opd_map(system: OpticalSystem, px=None, py=None, n: int = 32, kind: str = "s
 
 
 def psf_fft(system: OpticalSystem, n: int = 64, pad: int = 2, kind: str = "square", *, experimental: bool = False):
-    """FFT PSF：光瞳函数 A·exp(i2πW) 补零后做 FFT，取模方并归一化。"""
     if kind == "square" and pad == 2 and not system.lens.afocal_unit:
         from .analysis.diffraction import fft_image
 
@@ -220,7 +177,6 @@ def psf_fft(system: OpticalSystem, n: int = 64, pad: int = 2, kind: str = "squar
 
 
 def _huygens_setup(system: OpticalSystem, n: int, kind: str):
-    """出瞳采样：返回 (opd_mm, mask, P, C, R)。"""
     if system.lens.afocal_unit:
         raise NotImplementedError("afocal Huygens image sampling")
     if system.has_pose:
@@ -231,10 +187,8 @@ def _huygens_setup(system: OpticalSystem, n: int, kind: str):
 
 
 def _huygens_intensity(phase0, P, C, R, xs, ys, lam, reference: str = "planar", chunk: int = 16):
-    """Huygens 叠加：出瞳每个采样点向像面每个点叠加子波。phase0 单位 mm，未归一化强度。"""
     k = 2.0 * np.pi / lam
     if reference == "spherical" and np.isfinite(R):
-        # 球面参考：出瞳平面上的点到参考球面还有 r²/(2R) 的二次附加光程
         r2 = (P[:, 0] - C[0]) ** 2 + (P[:, 1] - C[1]) ** 2
         phase0 = phase0 - 0.5 * r2 / R
     z_img = C[2]
@@ -266,14 +220,6 @@ def _planar_square(system, n, image_pixels, half_width):
 def psf_huygens(system: OpticalSystem, n: int = 24, image_pixels: int = 48,
                 half_width: float | None = None, reference: str = "planar",
                 kind: str = "square", chunk: int = 16):
-    """Huygens PSF：出瞳每个采样点向像面每个点叠加子波。
-
-    ``reference``：
-    - ``planar``：方格光瞳按像面上的实际传播方向叠加平面波；
-    - ``spherical``：再减去相对于参考球面的二次相位差 r²/(2R)。
-
-    返回 ``(psf, xs, ys)``，xs/ys 是像面网格坐标（mm），psf 已归一化到峰值 1。
-    """
     if kind == "square" and reference == "planar":
         intensity, xs, ys = _planar_square(system, n, image_pixels, half_width)
         return intensity/intensity.max(), xs, ys
@@ -286,7 +232,6 @@ def psf_huygens(system: OpticalSystem, n: int = 24, image_pixels: int = 48,
 
 def _image_grid(system: OpticalSystem, C, half_width, image_pixels: int):
     if half_width is None:
-        # 以像方数值孔径定标：艾里半径 ≈ 0.61λ/NA，取 6 倍
         m = system.marginal_image_ray()
         na = abs(system.items[-1].n_after) * float(np.hypot(m[0], m[1]))
         half_width = 6.0 * 0.61 * (system.wavelength * 1e-3) / max(na, 1e-6)
@@ -298,12 +243,6 @@ def _image_grid(system: OpticalSystem, C, half_width, image_pixels: int):
 def strehl_huygens(system: OpticalSystem, n: int = 24, image_pixels: int = 48,
                    half_width: float | None = None, reference: str = "planar",
                    kind: str = "square", chunk: int = 16) -> float:
-    """单色 Huygens PSF 峰值与无像差峰值之比。评价函数 STRH 另用质心和半像元间距。
-
-    分母用**同一组出瞳采样点、同一个像面网格、同一个参考相位设置**，只是把相位全置 0
-    （即手册里"STRH 的结果受 Huygens 参考相位设置影响"的那一层要两边一致，否则比值无意义）。
-    手册 §2.1.1.6.4 把 STRH 归为依赖 Huygens 积分的操作数。
-    """
     if kind == "square" and reference == "planar":
         intensity, _, _ = _planar_square(system, n, image_pixels, half_width)
         return float(intensity.max())
@@ -318,7 +257,6 @@ def strehl_huygens(system: OpticalSystem, n: int = 24, image_pixels: int = 48,
 
 
 def strehl(system: OpticalSystem, n: int = 32, kind: str = "square", *, experimental: bool = False) -> float:
-    """Strehl = |Σ A·exp(i2πW)|² / (Σ A)²（= OPD 全零时的峰值归一化）。"""
     opd, mask, px, py = opd_map(system, n=n, kind=kind, wavefront=True, experimental=experimental)
     if not mask.any():
         raise ValueError("没有可用光瞳采样点，无法计算 Strehl")
@@ -328,7 +266,6 @@ def strehl(system: OpticalSystem, n: int = 32, kind: str = "square", *, experime
 
 
 def rms_wavefront(system: OpticalSystem, n: int = 32, kind: str = "square", *, experimental: bool = False) -> float:
-    """波前 RMS（waves，已去 piston 与倾斜）。"""
     opd, mask, _, _ = opd_map(system, n=n, kind=kind, wavefront=True, experimental=experimental)
     if not mask.any():
         raise ValueError("没有可用光瞳采样点，无法计算波前 RMS")
@@ -337,7 +274,6 @@ def rms_wavefront(system: OpticalSystem, n: int = 32, kind: str = "square", *, e
 
 
 def otf_fft(system: OpticalSystem, hx: float = 0.0, hy: float = 0.0, n: int = 64, aberrated: bool = True):
-    """单色复 OTF 的切向、弧矢曲线和公用频率步长（有焦 cycles/mm，无焦为每角度单位的周期数），不同轴的物理步长由 otf_axes 单独给出。"""
     from .analysis.diffraction import interpolate, otf_axes
 
     (sagittal, sx), (tangential, sy) = otf_axes(system, hx, hy, n, aberrated)
@@ -348,8 +284,6 @@ def otf_fft(system: OpticalSystem, hx: float = 0.0, hy: float = 0.0, n: int = 64
 
 def mtf_fft(systems, hx: float = 0.0, hy: float = 0.0, frequencies=None, n: int = 64, aberrated: bool = True,
             *, method: str = "fft") -> dict:
-    """多色 FFT MTF，在指定频率上叠加各波长的复 OTF。单色参考本波长，复色参考主波长像点。
-    默认使用 FFT；pupil_autocorrelation 直接积分移位光瞳，能在任意频率求值，免去频率插值。"""
     from .analysis.diffraction import autocorrelation, mtf
 
     if method == "pupil_autocorrelation":

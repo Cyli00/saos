@@ -1,9 +1,8 @@
-"""像面平面波叠加与有限光瞳单元的衍射包络。"""
-
 from __future__ import annotations
 
 import numpy as np
 
+from .. import kernel
 from ..firstorder import wfno
 from ..operands import Operands
 from ..registry import register
@@ -19,14 +18,11 @@ def _disk(radius):
 
 
 def planar_image(system, hx, hy, *, pupil, pixels, delta, cell_width=None, reference_center=None):
-    """单色平面波 PSF，中心为主光线，delta 为 µm，峰值以无像差中心强度归一化。
-    cell_width 是矩形光瞳单元在像方两轴的方向余弦全宽（乘像方折射率）；零表示点采样。
-    默认由透光样点两轴方向余弦相对均值的最大半宽确定，以主波长出瞳的 Airy 宽度为上限。"""
     values, _ = _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center)
     return values
 
 
-def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
+def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center, pretraced=None):
     if system.lens.afocal_unit:
         raise NotImplementedError("afocal Huygens image sampling")
     if system.has_pose and not system.posed_exit_probe:
@@ -38,7 +34,7 @@ def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
         raise ValueError("positive finite image delta and two finite nonnegative cell widths required")
     if system.items[-1].surface.curvature != 0:
         raise NotImplementedError("planar image sampling requires a flat image surface")
-    chief = trace(system, [0.], [0.], hx, hy)
+    chief = trace(system, [0.], [0.], hx, hy, endpoints_only=True)
     if chief.error[0]:
         raise ValueError("chief ray cannot reach image surface")
     center = np.array([chief.x[0, -1], chief.y[0, -1], chief.z[0, -1]])
@@ -46,52 +42,63 @@ def _plane(system, hx, hy, pupil, pixels, delta, cell_width, reference_center):
     if reference_center is not None:
         center = np.asarray(reference_center, float)
     radius = pupil//2 - 1
-    px, py = _disk(radius)
+    if pretraced is not None:
+        px, py, rays = pretraced
+    else:
+        px, py = _disk(radius)
+        rays = trace(system, px, py, hx, hy, endpoints_only=True)
     lam = system.wavelength*.001
-    coordinate = (np.arange(pixels)-pixels//2)*delta*.001/lam
-    field = np.zeros((pixels, pixels), complex)
-    total = 0.
-    lower, upper = np.full(2, np.inf), np.full(2, -np.inf)
-    direction_sum = np.zeros(2)
-    samples = 0
-    for start in range(0, len(px), 1024):
-        u, v = px[start:start+1024], py[start:start+1024]
-        rays = trace(system, u, v, hx, hy)
-        ok = (rays.vig == 0) & (rays.error == 0)
-        position = np.column_stack((rays.x[ok, -1], rays.y[ok, -1], rays.z[ok, -1]))
-        cosines = np.column_stack((rays.l[ok, -1], rays.m[ok, -1], rays.n[ok, -1]))
-        direction = cosines * (system.items[-1].sign * abs(system.items[-1].n_after))
-        if not len(direction):
-            continue
-        if cell_width is None:
-            transverse = direction[:, :2]
-            lower = np.minimum(lower, transverse.min(axis=0))
-            upper = np.maximum(upper, transverse.max(axis=0))
-            direction_sum += transverse.sum(axis=0)
-            samples += len(transverse)
-        path = rays.opl[ok, -1] + rays.phase[ok, -1] + incoming_path(system, rays, hx, hy)[ok] - reference
-        path += np.sum((center-position)*direction, axis=1)
-        amplitudes = np.sqrt(system.pupil_weight(u[ok], v[ok]))
-        weights = amplitudes*np.exp(-2j*np.pi*path/lam)
-        x = np.exp(-2j*np.pi*np.outer(direction[:, 0], coordinate))
-        y = np.exp(-2j*np.pi*np.outer(coordinate, direction[:, 1]))
-        field += (y*weights) @ x
-        total += amplitudes.sum()
+    dc = delta*.001/lam
+    c0 = -(pixels//2)*dc
+    coordinate = (np.arange(pixels)-pixels//2)*dc
+    ok = (rays.vig == 0) & (rays.error == 0)
+    if not ok.any():
+        raise ValueError("no transmitted pupil samples")
+    scale_dir = system.items[-1].sign * abs(system.items[-1].n_after)
+    pos_x, pos_y, pos_z = rays.x[ok, -1], rays.y[ok, -1], rays.z[ok, -1]
+    dir_x = np.ascontiguousarray(rays.l[ok, -1] * scale_dir, dtype=np.float64)
+    dir_y = np.ascontiguousarray(rays.m[ok, -1] * scale_dir, dtype=np.float64)
+    dir_z = rays.n[ok, -1] * scale_dir
+    if cell_width is None:
+        lower = np.array([dir_x.min(), dir_y.min()])
+        upper = np.array([dir_x.max(), dir_y.max()])
+        mean = np.array([dir_x.mean(), dir_y.mean()])
+    path = (rays.opl[ok, -1] + rays.phase[ok, -1] + incoming_path(system, rays, hx, hy)[ok] - reference
+            + (center[0] - pos_x) * dir_x + (center[1] - pos_y) * dir_y + (center[2] - pos_z) * dir_z)
+    amplitudes = np.sqrt(system.pupil_weight(px[ok], py[ok]))
+    total = float(amplitudes.sum())
     if total <= 0:
         raise ValueError("no transmitted pupil samples")
+    phase_ang = (-2.0 * np.pi / lam) * path
+    native = kernel._NATIVE
+    if native is not None:
+        w_re = np.ascontiguousarray(amplitudes * np.cos(phase_ang), dtype=np.float64)
+        w_im = np.ascontiguousarray(amplitudes * np.sin(phase_ang), dtype=np.float64)
+        if len(dir_x) * pixels <= 2000000:
+            Y_mat, X_mat = native.huygens_phasors(dir_x, dir_y, w_re, w_im, int(pixels), float(c0), float(dc))
+            field = Y_mat @ X_mat
+        else:
+            f_re, f_im = native.huygens_accumulate(dir_x, dir_y, w_re, w_im, int(pixels), float(c0), float(dc))
+            field = f_re + 1j * f_im
+    else:
+        weights = amplitudes * np.exp(1j * phase_ang)
+        field = np.zeros((pixels, pixels), complex)
+        for start in range(0, len(dir_x), 1024):
+            sl = slice(start, start + 1024)
+            x = np.exp(-2j*np.pi*np.outer(dir_x[sl], coordinate))
+            y = np.exp(-2j*np.pi*np.outer(coordinate, dir_y[sl]))
+            field += (y*weights[sl]) @ x
     if cell_width is None:
-        reference = Operands(system.primary_system())
-        cap = reference.expd()/(1.22*abs(reference.expp()))
+        reference_op = Operands(system.primary_system())
+        cap = reference_op.expd()/(1.22*abs(reference_op.expp()))
         if not np.isfinite(cap) or cap <= 0:
             raise NotImplementedError("Huygens cell width is undefined for this exit pupil")
-        mean = direction_sum/samples
         extent = 2*max(np.max(upper-mean), np.max(mean-lower))
         widths = np.full(2, min(cap, extent)/radius)
     envelope = np.outer(np.sinc(coordinate*widths[1]), np.sinc(coordinate*widths[0]))
     return abs(field*envelope/total)**2, total
 
 def image(systems, hx, hy, *, pupil, pixels, delta, polychromatic=False, normalize=False, centroid=False):
-    """各波长对公共像点非相干叠加，强度按谱权重/λ²归一化，返回网格与微米像元间距。"""
     systems = [(s, w) for s, w in systems if w > 0]
     if not systems:
         raise ValueError("no positive wavelength weights")
@@ -114,28 +121,30 @@ def image(systems, hx, hy, *, pupil, pixels, delta, polychromatic=False, normali
     if primary.lens.raw.get("HYPR", "HYPR 0").split()[1] != "0" or excess > min(s.wavelength for s, _ in systems)*.001/4:
         raise NotImplementedError("the selected or required spherical Huygens phase reference is not reconciled")
     center = None
+    traced_cache = None
     if centroid:
         px, py = _disk(pupil//2-1)
         mass = 0.
         moment = np.zeros(3)
+        traced_cache = []
         for s, weight in systems:
-            for k in range(0, len(px), 8192):
-                x, y = px[k:k+8192], py[k:k+8192]
-                rays = trace(s, x, y, hx, hy)
-                ok = (rays.vig == 0) & (rays.error == 0)
-                weights = weight*s.pupil_weight(x[ok], y[ok])
-                points = np.column_stack((rays.x[ok, -1], rays.y[ok, -1], rays.z[ok, -1]))
-                mass += weights.sum()
-                moment += weights @ points
+            rays = trace(s, px, py, hx, hy, endpoints_only=True)
+            traced_cache.append((px, py, rays))
+            ok = (rays.vig == 0) & (rays.error == 0)
+            weights = weight*s.pupil_weight(px[ok], py[ok])
+            points = np.column_stack((rays.x[ok, -1], rays.y[ok, -1], rays.z[ok, -1]))
+            mass += weights.sum()
+            moment += weights @ points
         if not mass:
             raise ValueError("no transmitted rays for the Huygens centroid")
         center = moment/mass
     elif polychromatic:
-        chief = trace(primary, [0.], [0.], hx, hy)
+        chief = trace(primary, [0.], [0.], hx, hy, endpoints_only=True)
         center = [chief.x[0, -1], chief.y[0, -1], chief.z[0, -1]]
     total, weight_sum = np.zeros((pixels, pixels)), 0.
-    for s, weight in systems:
-        intensity, amplitude = _plane(s, hx, hy, pupil, pixels, delta, None, center)
+    for idx, (s, weight) in enumerate(systems):
+        pre = traced_cache[idx] if traced_cache is not None else None
+        intensity, amplitude = _plane(s, hx, hy, pupil, pixels, delta, None, center, pretraced=pre)
         spectral = weight*(amplitude/s.wavelength)**2
         total += spectral*intensity
         weight_sum += spectral
@@ -145,7 +154,6 @@ def image(systems, hx, hy, *, pupil, pixels, delta, polychromatic=False, normali
     return total, delta
 
 def field_image(source, wave, field, pupil, pixels, delta, normalize=False, centroid=False):
-    """镜头当前配置下的单色或复色 PSF。field 是视场号或有量纲的场坐标。"""
     lens = source.lens_view()
     if not isinstance(wave, int) or not 0 <= wave <= len(lens.active_wavelengths):
         raise ValueError("invalid wavelength number")

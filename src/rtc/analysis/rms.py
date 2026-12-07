@@ -1,10 +1,7 @@
-"""波前 RMS 评价函数，支持高斯环或矩形网格的单色及复色积分。"""
-
 import numpy as np
 from scipy.special import roots_legendre
 
 from ..registry import register
-from ..trace import trace
 from .wavefront import centroid_residual, wavefront_rays
 
 
@@ -34,14 +31,12 @@ def rms(request, gaussian, centroid):
         if spectral_weight <= 0:
             continue
         s = request.system(number)
-        waves = wavefront_rays(s, x, y, hx, hy, primary=not wave, experimental=True, ignore_apertures=gaussian)
+        waves, all_dirs = wavefront_rays(s, x, y, hx, hy, primary=not wave, experimental=True, ignore_apertures=gaussian, return_directions=True)
         ok = np.isfinite(waves)
         if not ok.any():
             continue
         weights = pupil_weights[ok] * spectral_weight
-        block = trace(s, x[ok], y[ok], hx, hy)
-        directions = np.column_stack((block.l[:, -1], block.m[:, -1]))
-        parts.append((waves[ok], weights, directions, np.full(ok.sum(), number)))
+        parts.append((waves[ok], weights, all_dirs[ok], np.full(ok.sum(), number)))
     if not parts:
         raise ValueError("no transmitted rays")
     values, weights, directions, numbers = map(np.concatenate, zip(*parts))
