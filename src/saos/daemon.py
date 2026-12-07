@@ -95,6 +95,28 @@ def _arg(args: dict[str, Any], name: str, kind: type | tuple[type, ...], *, defa
     return value
 
 
+def _normalize_rtc_reload_snapshot(snapshot: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    expected = []
+    warnings: list[str] = []
+    for row in snapshot:
+        solves = dict(row.get("solves") or {})
+        idx = row.get("index")
+        if solves.get("material") == "MaterialSubstitute":
+            solves["material"] = "Fixed"
+            warnings.append(
+                f"surface {idx} material substitute variable is memory-only on rtc and was cleared on reload; "
+                "re-run saos opt vary if continuing optimization"
+            )
+        if solves.get("semi_diameter") == "Variable":
+            solves["semi_diameter"] = "Fixed"
+            warnings.append(
+                f"surface {idx} floating-stop semi_diameter variable is memory-only on rtc and was cleared on reload; "
+                "re-run saos opt vary if continuing optimization"
+            )
+        expected.append({**row, "solves": solves})
+    return expected, warnings
+
+
 def compare_surfaces(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, Any]]:
     diffs = []
     if len(before) != len(after):
@@ -797,11 +819,17 @@ class Daemon:
         job.update_state(current_lens=rel, last_saved=rel)
         result: dict[str, Any] = {"job": job.id, "file": rel, "verified": False}
         if verify:
+            expected = snapshot or []
+            reload_warnings: list[str] = []
+            if self.active == "rtc":
+                expected, reload_warnings = _normalize_rtc_reload_snapshot(expected)
             self.backend.load(target)
-            diffs = compare_surfaces(snapshot or [], self.backend.surfaces())
+            diffs = compare_surfaces(expected, self.backend.surfaces())
             if diffs:
                 raise SaosError(ErrorCode.VERIFY_FAILED, f"{rel} differs after reloading from the state before saving", {"diffs": diffs[:50]})
-            result.update(verified=True, surfaces_checked=len(snapshot or []))
+            result.update(verified=True, surfaces_checked=len(expected))
+            if reload_warnings:
+                result.setdefault("warnings", []).extend(reload_warnings)
         return result
 
     def op_build(self, args: dict[str, Any]) -> dict[str, Any]:

@@ -1698,7 +1698,10 @@ class RtcBackend(Backend):
         elif param == "semi_diameter":
             if on and (lens.aperture_type != "FLOA" or not s.is_stop or s.semi_diameter <= 0):
                 raise SaosError(ErrorCode.BAD_ARGS, "semi_diameter 变量仅用于 Float By Stop Size 的光阑，数值必须大于零")
+            was_fixed = s.semi_fixed
             s.semi_variable, s.semi_fixed = bool(on), True
+            if not was_fixed:
+                self._changed()
         elif grid:
             n = int(grid[1])
             row = self._grid_node(s, n)
@@ -2486,7 +2489,9 @@ class RtcBackend(Backend):
         if f"{index}.{name}" in self.held:
             raise SaosError(ErrorCode.VALUE_NOT_APPLIED, f"surface {index} {name} is held by a {self.held[f'{index}.{name}']} solve")
         if param == "comment":
-            s.comment = "" if value is None else str(value)
+            text = "" if value is None else " ".join(part.strip() for part in str(value).splitlines() if part.strip())
+            s.comment = text
+            self._dirty = True
             return
         self._guard(key)
         cell = self._surface_cell(index, param)
