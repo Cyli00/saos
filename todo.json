@@ -29,13 +29,6 @@
       "detail": "POSIX 下 daemon 启动是“查 socket → 删除 → 绑定”，没有锁；两个并发启动时后者可能删掉前者的 socket，前者成为连不上的孤儿进程。Windows 的命名管道天然排他。用锁文件（fcntl.flock）包住绑定。"
     },
     {
-      "id": 74,
-      "priority": "P1",
-      "area": "rtc",
-      "topic": "原生内核",
-      "detail": "_native.c 的 parallel_for 在非 Apple 平台单线程，Linux（有 gcc 时会编译成功）可能慢于原来 numba 的 parallel=True；Windows 能否编译、是否退回 numba 未实测。按“回退单项不超过 5%”在两个平台各测一次基线。"
-    },
-    {
       "id": 9,
       "priority": "P1",
       "area": "saos",
@@ -69,6 +62,13 @@
       "area": "rtc",
       "topic": "带姿态系统的衍射",
       "detail": "平面 Huygens PSF/MTF 的单元宽度已在 folded 和两种 SCBD 处方对账。有限物距、非 EPD、瞄准或视场渐晕因子的位姿系统仍待测。复色 FFT 改为按各波长的方向孔径比采样；sequential_reverse 和 sequential_explicit 的轴上复色 FFT PSF 在 64/128/256 点真机均无可用网格。"
+    },
+    {
+      "id": 74,
+      "priority": "P2",
+      "area": "rtc",
+      "topic": "原生内核",
+      "detail": "Windows 已实现 OS Threadpool 并行、MSVC 编译与基线核验（1k–100k 光线 0.96×–2.48×、Huygens 5.75×、局部优化 15.1×、原生 MC 216×）；Linux 的 pthread 线程池和 -pthread 链接已实现，待在 Linux 实机编译并核验基线（回退单项不超过 5%）。"
     },
     {
       "id": 72,

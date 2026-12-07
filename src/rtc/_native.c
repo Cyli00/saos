@@ -4,7 +4,9 @@
 #include <numpy/arrayobject.h>
 
 #include <math.h>
+#ifndef _WIN32
 #include <stdatomic.h>
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +14,9 @@
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>
 #elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #else
 #include <pthread.h>
@@ -990,7 +995,11 @@ typedef struct {
     void *ctx;
     size_t total;
     size_t tile;
+#ifdef _WIN32
+    volatile LONG64 cursor;
+#else
     _Atomic size_t cursor;
+#endif
 } ParallelJob;
 
 #ifdef __APPLE__
@@ -1004,6 +1013,130 @@ static void gcd_worker(void *vjob, size_t worker_idx) {
         if (e > job->total) e = job->total;
         job->fn(job->ctx, s, e);
     }
+}
+#elif defined(_WIN32)
+static void win_run_job(ParallelJob *job) {
+    for (;;) {
+        LONG64 s64 = InterlockedExchangeAdd64(&job->cursor, (LONG64)job->tile);
+        if (s64 < 0 || (size_t)s64 >= job->total) break;
+        size_t s = (size_t)s64;
+        size_t e = s + job->tile;
+        if (e > job->total) e = job->total;
+        job->fn(job->ctx, s, e);
+    }
+}
+
+static VOID CALLBACK win_tp_worker(PTP_CALLBACK_INSTANCE inst, PVOID context, PTP_WORK work) {
+    (void)inst;
+    (void)work;
+    win_run_job((ParallelJob *)context);
+}
+
+static size_t win_cpu_count(void) {
+    static volatile LONG cached = 0;
+    LONG n = cached;
+    if (n > 0) return (size_t)n;
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    n = (si.dwNumberOfProcessors > 0) ? (LONG)si.dwNumberOfProcessors : 1;
+    cached = n;
+    return (size_t)n;
+}
+#else
+static void posix_run_job(ParallelJob *job) {
+    for (;;) {
+        size_t s = atomic_fetch_add_explicit(&job->cursor, job->tile, memory_order_relaxed);
+        if (s >= job->total) break;
+        size_t e = s + job->tile;
+        if (e > job->total) e = job->total;
+        job->fn(job->ctx, s, e);
+    }
+}
+
+#define POSIX_POOL_MAX 7
+typedef struct {
+    pthread_mutex_t busy_mu;
+    pthread_mutex_t mu;
+    pthread_cond_t start_cv;
+    pthread_cond_t done_cv;
+    pthread_t threads[POSIX_POOL_MAX];
+    int n_threads;
+    pid_t pid;
+    uint64_t gen;
+    int pending;
+    ParallelJob *job;
+} PosixPool;
+
+static PosixPool g_pool = {
+    .busy_mu = PTHREAD_MUTEX_INITIALIZER,
+    .mu = PTHREAD_MUTEX_INITIALIZER,
+    .start_cv = PTHREAD_COND_INITIALIZER,
+    .done_cv = PTHREAD_COND_INITIALIZER,
+    .n_threads = 0,
+    .pid = 0,
+    .gen = 0,
+    .pending = 0,
+    .job = NULL,
+};
+
+static void *posix_pool_worker(void *arg) {
+    (void)arg;
+    uint64_t my_gen = 0;
+    for (;;) {
+        pthread_mutex_lock(&g_pool.mu);
+        while (g_pool.gen == my_gen) {
+            pthread_cond_wait(&g_pool.start_cv, &g_pool.mu);
+        }
+        my_gen = g_pool.gen;
+        ParallelJob *job = g_pool.job;
+        pthread_mutex_unlock(&g_pool.mu);
+
+        if (job) {
+            posix_run_job(job);
+        }
+
+        pthread_mutex_lock(&g_pool.mu);
+        g_pool.pending--;
+        if (g_pool.pending == 0) {
+            pthread_cond_signal(&g_pool.done_cv);
+        }
+        pthread_mutex_unlock(&g_pool.mu);
+    }
+    return NULL;
+}
+
+static int posix_pool_ensure(void) {
+    pid_t cur = getpid();
+    if (g_pool.pid == cur && g_pool.n_threads > 0) {
+        return g_pool.n_threads;
+    }
+    if (g_pool.pid != 0 && g_pool.pid != cur) {
+        pthread_mutex_init(&g_pool.mu, NULL);
+        pthread_cond_init(&g_pool.start_cv, NULL);
+        pthread_cond_init(&g_pool.done_cv, NULL);
+        g_pool.n_threads = 0;
+        g_pool.gen = 0;
+        g_pool.pending = 0;
+        g_pool.job = NULL;
+    }
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    if (ncpu < 2) {
+        g_pool.pid = cur;
+        g_pool.n_threads = 0;
+        return 0;
+    }
+    int want = (int)(ncpu - 1);
+    if (want > POSIX_POOL_MAX) want = POSIX_POOL_MAX;
+    int created = 0;
+    for (int i = 0; i < want; i++) {
+        if (pthread_create(&g_pool.threads[created], NULL, posix_pool_worker, NULL) == 0) {
+            pthread_detach(g_pool.threads[created]);
+            created++;
+        }
+    }
+    g_pool.n_threads = created;
+    g_pool.pid = cur;
+    return created;
 }
 #endif
 
@@ -1030,8 +1163,81 @@ static void parallel_for(size_t total, size_t min_chunk, ChunkFn fn, void *ctx) 
     job.tile = tile;
     atomic_init(&job.cursor, 0);
     dispatch_apply_f(workers, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), &job, gcd_worker);
+#elif defined(_WIN32)
+    size_t ncpu = win_cpu_count();
+    size_t max_workers = (total < 1024) ? 4 : 8;
+    if (max_workers > ncpu) max_workers = ncpu;
+    size_t workers = total / min_chunk;
+    if (workers > max_workers) workers = max_workers;
+    if (workers < 2) {
+        fn(ctx, 0, total);
+        return;
+    }
+    size_t tile = total / (workers * 3);
+    if (tile < 8) tile = 8;
+    if (tile > 256) tile = 256;
+    ParallelJob job;
+    job.fn = fn;
+    job.ctx = ctx;
+    job.total = total;
+    job.tile = tile;
+    job.cursor = 0;
+    PTP_WORK work = CreateThreadpoolWork(win_tp_worker, &job, NULL);
+    if (!work) {
+        fn(ctx, 0, total);
+        return;
+    }
+    for (size_t i = 1; i < workers; i++) {
+        SubmitThreadpoolWork(work);
+    }
+    win_run_job(&job);
+    WaitForThreadpoolWorkCallbacks(work, FALSE);
+    CloseThreadpoolWork(work);
 #else
-    fn(ctx, 0, total);
+    size_t max_workers = (total < 1024) ? 4 : 8;
+    size_t workers = total / min_chunk;
+    if (workers > max_workers) workers = max_workers;
+    if (workers < 2) {
+        fn(ctx, 0, total);
+        return;
+    }
+    if (pthread_mutex_trylock(&g_pool.busy_mu) != 0) {
+        fn(ctx, 0, total);
+        return;
+    }
+    int avail = posix_pool_ensure();
+    if (avail < 1) {
+        pthread_mutex_unlock(&g_pool.busy_mu);
+        fn(ctx, 0, total);
+        return;
+    }
+    size_t used_workers = (size_t)avail + 1;
+    if (used_workers > workers) used_workers = workers;
+    size_t tile = total / (used_workers * 3);
+    if (tile < 8) tile = 8;
+    if (tile > 256) tile = 256;
+    ParallelJob job;
+    job.fn = fn;
+    job.ctx = ctx;
+    job.total = total;
+    job.tile = tile;
+    atomic_init(&job.cursor, 0);
+    pthread_mutex_lock(&g_pool.mu);
+    g_pool.job = &job;
+    g_pool.pending = avail;
+    g_pool.gen++;
+    pthread_cond_broadcast(&g_pool.start_cv);
+    pthread_mutex_unlock(&g_pool.mu);
+
+    posix_run_job(&job);
+
+    pthread_mutex_lock(&g_pool.mu);
+    while (g_pool.pending > 0) {
+        pthread_cond_wait(&g_pool.done_cv, &g_pool.mu);
+    }
+    g_pool.job = NULL;
+    pthread_mutex_unlock(&g_pool.mu);
+    pthread_mutex_unlock(&g_pool.busy_mu);
 #endif
 }
 
@@ -2136,7 +2342,7 @@ static PyObject *py_trace(PyObject *self, PyObject *args) {
     ctx.err = (int64_t *)PyArray_DATA(err_a);
     ctx.vig = (int64_t *)PyArray_DATA(vig_a);
 
-    size_t min_chunk = (P_vars > 0) ? (size_t)(256 / (P_vars > 1 ? P_vars : 1)) : 512;
+    size_t min_chunk = (P_vars > 0) ? (size_t)(256 / (P_vars > 1 ? P_vars : 1)) : 256;
     if (min_chunk < 16) min_chunk = 16;
 
     Py_BEGIN_ALLOW_THREADS

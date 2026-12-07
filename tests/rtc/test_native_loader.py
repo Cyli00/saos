@@ -138,3 +138,49 @@ def test_cache_key_changes_with_machine_and_lives_outside_package(monkeypatch, t
     cache = native._cache_dir()
     assert cache == tmp_path
     assert cache != native._DIR
+
+
+def test_linux_compile_links_pthread(monkeypatch, tmp_path):
+    _reset(monkeypatch)
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return SimpleNamespace(returncode=1, stdout="", stderr="stop")
+
+    monkeypatch.setattr(native.sys, "platform", "linux")
+    monkeypatch.setattr(native.subprocess, "run", fake_run)
+    assert native._compile(tmp_path / "_native_test.so", "/usr/bin/gcc", "/np/inc") is False
+    assert "-pthread" in captured["cmd"]
+    assert "-lm" in captured["cmd"]
+
+
+def test_native_kernel_parallel_trace_matches_numba_fallback():
+    import numpy as np
+    from rtc import kernel
+    from saos.backend.rtc import RtcBackend
+
+    if kernel._NATIVE is None:
+        return
+    backend = RtcBackend(None, standalone=True)
+    backend.load(Path("tests/fixtures/cases/sequential.zmx"))
+    packed = backend._system(1).packed()
+    rng = np.random.default_rng(7)
+    n = 1024
+    r = np.sqrt(rng.random(n)) * 8.0
+    th = rng.random(n) * 2 * np.pi
+    x0 = r * np.cos(th)
+    y0 = r * np.sin(th)
+    z0 = np.zeros(n)
+    d = np.tile(np.array([0.0, 0.05, np.sqrt(1 - 0.05**2)]), (n, 1))
+    out_nat, err_nat, vig_nat, _ = kernel.trace(packed, x0, y0, z0, d)
+    saved = kernel._NATIVE
+    try:
+        kernel._NATIVE = None
+        out_py, err_py, vig_py, _ = kernel.trace(packed, x0, y0, z0, d)
+    finally:
+        kernel._NATIVE = saved
+    assert np.array_equal(err_nat, err_py)
+    assert np.array_equal(vig_nat, vig_py)
+    assert np.allclose(out_nat, out_py, rtol=1e-12, atol=1e-12, equal_nan=True)
+
