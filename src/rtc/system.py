@@ -639,11 +639,17 @@ class OpticalSystem:
                 and self.lens.field_type == "ANGLE" and not self.lens.ray_aiming
                 and not np.any(self.lens.vignetting))
 
+    @property
+    def posed_expd_probe(self):
+        return (self.has_pose and self.lens.aperture_type in ("EPD", "FLOA")
+                and self.lens.field_type in ("ANGLE", "OP1")
+                and not np.any(self.lens.vignetting))
+
     def exit_pupil(self) -> tuple[float, float]:
         if self.stop is None:
             return 0.0, 1.0
-        if self.posed_exit_probe:
-            from .trace import _trace_block
+        if self.posed_expd_probe:
+            from .trace import trace
 
             primary = self.primary_system()
             if primary is not self:
@@ -653,7 +659,7 @@ class OpticalSystem:
                 if not np.isfinite(z):
                     return z, float("inf")
                 step = .001
-                block = _trace_block(self, [0., 0.], [0., step])
+                block = trace(self, [0., 0.], [0., step])
                 if np.any(block.error) or np.any(block.n[:, -1] == 0):
                     raise ValueError("exit pupil sampling rays missed the image")
                 t = (z - block.z[:, -1]) / block.n[:, -1]
@@ -715,7 +721,11 @@ class OpticalSystem:
 
                 block = aimed_exit_probe(self, 0., py[0], 0.)
             elif self.lens.aperture_type == "CONE":
-                slope = py * np.tan(np.deg2rad(self.lens.aperture_value))
+                angle = np.deg2rad(self.lens.aperture_value)
+                slope = py * np.tan(angle)
+                if self.lens.apodization == "CosineCubed":
+                    # 余弦三次切趾按立体角发射，轴上斜率比均匀锥角缩 2*sin(a/2)/a（OpticStudio 24.1 实测）
+                    slope = slope * (2.0 * np.sin(angle / 2.0) / angle)
                 cosine = np.cos(np.arctan(slope))
                 direction = np.column_stack((px, np.sqrt(1 - cosine*cosine), cosine))
                 start = px, px, np.full_like(px, -self.object_thickness), direction

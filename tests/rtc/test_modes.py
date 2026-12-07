@@ -101,6 +101,9 @@ def test_pupil_power_and_geometric_sampling(name, tmp_path):
     truth = data["photometry"]
     if np.isfinite(backend.lens.surface(0).thickness):
         assert backend.unreconciled({"GENC", "GENF"}) == ["GENC", "GENF"]
+    if "operands" in data and "EXPD" in data["operands"]:
+        assert backend.operand("EXPD", 0, 0, []) == pytest.approx(data["operands"]["EXPD"], rel=1e-9, abs=0.)
+        assert "EXPD" not in backend.unreconciled(["EXPD"])
     rows = np.asarray(truth["batch"])
     np.testing.assert_allclose(backend.trace_batch(rows[:, :5], 5).intensity, rows[:, 5], atol=2e-15, rtol=0)
     for op, surf, args in (("RSCE", 3, [0, 1]), ("CENY", 5, [3, 0, 10]), ("GMTA", 1, [3, .15, 1, 1])):

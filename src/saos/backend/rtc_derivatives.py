@@ -833,7 +833,7 @@ class Prescription:
             f = -h * sys.items[-2].sign / (slope * nimage)
             return f if op == "EFFL" else f / (2 * radius)
         z = self.exit_position()
-        if sys.posed_exit_probe:
+        if sys.posed_expd_probe:
             image = sys.items[-1].index
             rays = self.at(self.trace(sys, [0., 0.], [0., .001], 0., 0., surfaces=[image]), image)
             t = (z - rays["z"]) / rays["n"]

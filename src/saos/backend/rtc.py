@@ -806,14 +806,15 @@ class RtcBackend(Backend):
                         any(getattr(it.shape, "real_paraxial_operand", False) for it in system.items)):
                     known = known - {"PARY", "PATY"}
             posed = any(s.has_pose for s in lens.surfaces)
-            if posed and not self._system(lens.primary_wave).posed_exit_probe:
-                known = known - WAVE_ANALYSES - SAMPLED_MTF - {"EXPD", "RWCE", "RWCH", "RWRH"}
+            if posed:
+                primary = self._system(lens.primary_wave)
+                if not primary.posed_exit_probe:
+                    known = known - WAVE_ANALYSES - SAMPLED_MTF - {"RWCE", "RWCH", "RWRH"}
+                if not primary.posed_expd_probe:
+                    known = known - {"EXPD"}
             if (not posed and lens.ray_aiming and not lens.direct_stop_aim and
                     (not lens.pupil_shift_calibrated or any(lens.pupil_shift[1:]) or lens.aiming_enhanced or lens.aiming_robust)):
                 known = known - {"EXPP", "EXPD"}
-            if (lens.aperture_type == "CONE" and math.isfinite(lens.surface(0).thickness)
-                    and lens.apodization == "CosineCubed"):
-                known = known - {"EXPD"}
         return sorted(used - known)
 
     def provenance(self, single: bool = False) -> dict[str, Any]:
