@@ -1203,6 +1203,28 @@ def _serve_one(daemon: Daemon, conn: Connection) -> None:
     conn.send_bytes(encode(response))
 
 
+def _acquire_unix_lock(lock_path: Path):
+    import fcntl
+
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = lock_path.open("a+", encoding="utf-8")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        raise
+    return fh
+
+
+def _release_unix_lock(fh) -> None:
+    if fh is None:
+        return
+    try:
+        fh.close()
+    except OSError:
+        pass
+
+
 def serve(token: str = "") -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -1214,6 +1236,17 @@ def serve(token: str = "") -> int:
     ddir.mkdir(parents=True, exist_ok=True)
     error_file = ddir / "start_error.json"
     error_file.unlink(missing_ok=True)
+
+    address = config.pipe_address()
+    family = config.pipe_family()
+    unix_lock = None
+    if family == "AF_UNIX":
+        sock_path = Path(address)
+        try:
+            unix_lock = _acquire_unix_lock(sock_path.with_suffix(".lock"))
+        except OSError as exc:
+            write_json(error_file, SaosError(ErrorCode.DAEMON_ALREADY_RUNNING, f"the socket is in use: {address} ({exc})").to_dict())
+            return 1
 
     name = config.backend_name()
     log.info(_t("后台进程 %s 启动，后端 %s", "daemon %s starting, backend %s"), os.getpid(), name)
@@ -1236,17 +1269,17 @@ def serve(token: str = "") -> int:
             backend = make_backend(name)
             zos_info = backend.start()
     except SaosError as exc:
+        _release_unix_lock(unix_lock)
         log.error(_t("启动失败：%s", "start failed: %s"), exc.message)
         write_json(error_file, exc.to_dict())
         return 1
     except Exception as exc:
+        _release_unix_lock(unix_lock)
         log.exception(_t("启动失败", "start failed"))
         write_json(error_file, SaosError(ErrorCode.DAEMON_START_FAILED, str(exc)).to_dict())
         return 1
 
     authkey = secrets.token_bytes(32)
-    address = config.pipe_address()
-    family = config.pipe_family()
     if family == "AF_UNIX":
         sock_path = Path(address)
         if sock_path.exists():
@@ -1255,6 +1288,7 @@ def serve(token: str = "") -> int:
                 backend.close()
                 if eager is not None:
                     eager[0].close()
+                _release_unix_lock(unix_lock)
                 write_json(error_file, SaosError(ErrorCode.DAEMON_ALREADY_RUNNING, f"the socket is in use: {address}").to_dict())
                 return 1
             sock_path.unlink(missing_ok=True)
@@ -1264,6 +1298,7 @@ def serve(token: str = "") -> int:
         backend.close()
         if eager is not None:
             eager[0].close()
+        _release_unix_lock(unix_lock)
         write_json(error_file, SaosError(ErrorCode.DAEMON_ALREADY_RUNNING, f"the named pipe is in use: {exc}").to_dict())
         return 1
 
@@ -1299,6 +1334,7 @@ def serve(token: str = "") -> int:
         config.daemon_authkey_file().unlink(missing_ok=True)
         if registry_entry is not None:
             registry_entry.unlink(missing_ok=True)
+        _release_unix_lock(unix_lock)
         log.info(_t("已退出", "stopped"))
     return 0
 

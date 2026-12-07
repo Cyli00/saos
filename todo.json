@@ -15,13 +15,6 @@
       "detail": "rtc 上 `lens save` 出现过一次 `VERIFY_FAILED`（`sph2.zmx differs after reloading from the state before saving`，2026-11-07 评测任务 evalafter），原因没查。"
     },
     {
-      "id": 77,
-      "priority": "P1",
-      "area": "saos",
-      "topic": "daemon",
-      "detail": "POSIX 下 daemon 启动是“查 socket → 删除 → 绑定”，没有锁；两个并发启动时后者可能删掉前者的 socket，前者成为连不上的孤儿进程。Windows 的命名管道天然排他。用锁文件（fcntl.flock）包住绑定。"
-    },
-    {
       "id": 9,
       "priority": "P1",
       "area": "saos",

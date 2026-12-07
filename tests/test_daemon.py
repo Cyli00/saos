@@ -160,3 +160,52 @@ def test_compare_surfaces_detects_changes():
     fields = {d["field"] for d in compare_surfaces(a, c)}
     assert fields == {"radius", "material"}
     assert compare_surfaces(a, a + a)[0]["field"] == "num_surfaces"
+
+
+def test_unix_daemon_startup_lock_prevents_socket_unlink_on_contention(monkeypatch, tmp_path):
+    import json
+    from saos import config, daemon
+    from saos.protocol import ErrorCode
+
+    sock = tmp_path / "saos.sock"
+    sock.write_text("active", encoding="utf-8")
+    monkeypatch.setenv("SAOS_HOME", str(tmp_path))
+    monkeypatch.setattr(config, "pipe_family", lambda: "AF_UNIX")
+    monkeypatch.setattr(config, "pipe_address", lambda: str(sock))
+
+    def contested(_lock_path):
+        raise BlockingIOError("already locked")
+
+    started_backend = []
+    monkeypatch.setattr(daemon, "_acquire_unix_lock", contested)
+    monkeypatch.setattr(daemon, "make_backend", lambda name: started_backend.append(name))
+
+    rc = daemon.serve("tok123")
+    assert rc == 1
+    assert sock.exists()
+    assert started_backend == []
+    err = json.loads((config.daemon_dir() / "start_error.json").read_text(encoding="utf-8"))
+    assert err["code"] == ErrorCode.DAEMON_ALREADY_RUNNING
+
+
+def test_acquire_unix_lock_uses_nonblocking_exclusive_flock(monkeypatch, tmp_path):
+    import sys
+    from types import SimpleNamespace
+    from saos import daemon
+
+    calls = []
+    fake_fcntl = SimpleNamespace(
+        LOCK_EX=2,
+        LOCK_NB=4,
+        flock=lambda fd, op: calls.append((fd, op)),
+    )
+    monkeypatch.setitem(sys.modules, "fcntl", fake_fcntl)
+    lock_path = tmp_path / "sub" / "saos.lock"
+    fh = daemon._acquire_unix_lock(lock_path)
+    try:
+        assert lock_path.is_file()
+        assert len(calls) == 1 and calls[0][1] == (2 | 4)
+    finally:
+        daemon._release_unix_lock(fh)
+    assert fh.closed
+
